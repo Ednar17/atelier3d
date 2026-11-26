@@ -117,11 +117,40 @@ describe('CartService', () => {
     TestBed.flushEffects();
     tick(200);
     http.expectOne('api/orders/quote').flush({ lines: [], totalCents: 980, currency: 'EUR', needsReview: false });
+    cart.email.set('client@exemple.fr');
     cart.checkout();
     http.expectOne('api/orders').flush({ error: 'Référence inconnue.' }, { status: 422, statusText: 'Unprocessable' });
     expect(cart.error()).toBe('Référence inconnue.');
     expect(cart.items().length).toBe(1);
     expect(cart.busy()).toBeFalse();
+  }));
+
+  it('exige une adresse e-mail plausible avant d’envoyer la commande, et la transmet nettoyée', fakeAsync(() => {
+    start();
+    tick(200);
+    cart.add(item());
+    TestBed.flushEffects();
+    tick(200);
+    http.expectOne('api/orders/quote').flush({ lines: [], totalCents: 980, currency: 'EUR', needsReview: false });
+
+    for (const bad of ['', 'pas-une-adresse', 'a@b', 'a b@c.fr', 'a@b@c.fr', '<x>@y.fr']) {
+      cart.email.set(bad);
+      expect(cart.emailValid()).withContext(bad).toBeFalse();
+      cart.checkout();
+      http.expectNone('api/orders');
+      expect(cart.error()).toContain('adresse e-mail valide');
+    }
+
+    cart.email.set('  Camille@Exemple.fr ');
+    cart.name.set('  Camille Martin  ' + 'x'.repeat(200));
+    expect(cart.emailValid()).toBeTrue();
+    cart.checkout();
+    const order = http.expectOne('api/orders');
+    expect(order.request.body.contact.email).toBe('Camille@Exemple.fr');
+    expect(order.request.body.contact.name.length).toBe(120);
+    expect(order.request.body.items.length).toBe(1);
+    expect(cart.error()).toBe('');
+    expect(localStorage.getItem('atelier3d.cart.v2')).not.toContain('Exemple');   // jamais stockée dans le navigateur
   }));
 
   it('vide le panier une fois la commande enregistrée', fakeAsync(() => {
@@ -131,6 +160,7 @@ describe('CartService', () => {
     TestBed.flushEffects();
     tick(200);
     http.expectOne('api/orders/quote').flush({ lines: [], totalCents: 980, currency: 'EUR', needsReview: false });
+    cart.email.set('client@exemple.fr');
     cart.checkout();
     http.expectOne('api/orders').flush({ id: 'abc', status: 'pending_payment', lines: [], totalCents: 980, currency: 'EUR', needsReview: false });
     TestBed.flushEffects();

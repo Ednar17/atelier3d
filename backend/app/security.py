@@ -132,8 +132,10 @@ class RateLimiter:
 
     def _client(self, request: Request) -> str:
         # X-Forwarded-For n'est cru que derrière un proxy de confiance, sinon il est falsifiable.
+        # On lit la DERNIÈRE adresse : c'est celle qu'a ajoutée notre proxy. Les précédentes
+        # viennent du client lui-même, qui peut y écrire ce qu'il veut pour échapper à la limite.
         if self.trust_proxy:
-            forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+            forwarded = request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
             if forwarded:
                 return forwarded
         return request.client.host if request.client else "inconnu"

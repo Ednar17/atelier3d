@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from .catalog import Catalog
 from .models import Order, OrderLine
 from .pricing import Estimate, estimate_fdm
-from .schemas import Geometry, OrderLineOut, OrderQuote, OrderRequest, PrintItem, PrintOptions, ProductItem
+from .schemas import Geometry, OrderCreateRequest, OrderLineOut, OrderQuote, OrderRequest, PrintItem, PrintOptions, ProductItem
 
 
 class OrderError(Exception):
@@ -72,10 +72,11 @@ def quote_order(catalog: Catalog, order: OrderRequest) -> OrderQuote:
     )
 
 
-def create_order(session: Session, catalog: Catalog, request: OrderRequest) -> tuple[Order, OrderQuote]:
+def create_order(session: Session, catalog: Catalog, request: OrderCreateRequest) -> tuple[Order, OrderQuote]:
     """Prépare la commande au prix recalculé. L'appelant valide la transaction (commit)."""
     quote = quote_order(catalog, request)
-    order = Order(total_cents=quote.total_cents, currency=quote.currency, needs_review=quote.needs_review)
+    order = Order(total_cents=quote.total_cents, currency=quote.currency, needs_review=quote.needs_review,
+                  customer_email=request.contact.email, customer_name=request.contact.name)
     order.lines = [
         OrderLine(**line.model_dump(), spec=item.model_dump(mode="json", by_alias=True))
         for line, item in zip(quote.lines, request.items, strict=True)

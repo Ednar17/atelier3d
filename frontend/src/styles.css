@@ -63,7 +63,7 @@ button, input, select { font: inherit; color: inherit; }
 .btn:disabled { opacity: .4; cursor: not-allowed; transform: none; box-shadow: none; }
 .link { background: none; border: 0; padding: 0; color: var(--muted); text-decoration: underline; cursor: pointer; font-size: 13px; }
 .field { display: block; font-size: 13px; font-weight: 600; margin-top: 12px; }
-.field select, .field input[type=number] { display: block; width: 100%; margin-top: 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-weight: 400; }
+.field select, .field input[type=number], .field input[type=email], .field input[type=text] { display: block; width: 100%; margin-top: 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-weight: 400; }
 .field input[type=range] { display: block; width: 100%; margin-top: 6px; accent-color: var(--accent); }
 .field output { font-family: var(--mono); color: var(--accent-ink); }
 .switch { display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
@@ -264,3 +264,9 @@ button, input, select { font: inherit; color: inherit; }
   #tiers tr { display: table-row; }
   #tiers td { display: table-cell; width: auto; }
 }
+
+/* Coordonnées au moment de commander */
+.cart-panel footer .field { margin-top: 10px; }
+.contact-note { margin: 6px 0 12px; }
+.admin-order .contact { margin-top: 4px; }
+.admin-order .row .btn { margin-left: 12px; }

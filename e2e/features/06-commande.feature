@@ -17,6 +17,15 @@ Fonctionnalité: Passer commande en toute sécurité
     Et une commande supplémentaire existe en base de données
     Et le panier est vide
 
+  Scénario: Sans adresse e-mail valide, la commande ne part pas
+    Étant donné que je suis sur la boutique
+    Quand j'ajoute le produit "Crochet mural" au panier
+    Alors la commande ne peut pas être validée
+    Et le panier explique à quoi sert l'adresse e-mail
+    Quand je saisis l'adresse e-mail "pas-une-adresse" pour la commande
+    Alors la commande ne peut pas être validée
+    Et aucune commande n'est enregistrée en base de données
+
   Scénario: La pièce sur mesure est commandée au prix annoncé par le devis
     Étant donné que je suis sur la page de devis
     Et que j'ai chargé la pièce d'exemple

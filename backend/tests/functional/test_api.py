@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import Order, OrderLine, Product
-from tests.conftest import make_client
+from tests.conftest import CONTACT, make_client
 
 
 # ── Catalogue ──────────────────────────────────────────────────────────────
@@ -24,7 +24,7 @@ def test_produit_desactive_absent_du_catalogue_et_non_commandable(client, produc
     with Session(client.app.state.engine) as s, s.begin():
         s.get(Product, "crochet").active = False
     assert "crochet" not in {p["id"] for p in client.get("/api/config").json()["products"]}
-    assert client.post("/api/orders", json={"items": [product_item]}).status_code == 422
+    assert client.post("/api/orders", json={"contact": CONTACT, "items": [product_item]}).status_code == 422
 
 
 # ── Devis d'impression ─────────────────────────────────────────────────────
@@ -56,12 +56,12 @@ def test_chiffrage_commande_mixte(client, product_item, print_item):
 
 
 def test_un_prix_envoye_par_le_client_est_refuse(client, product_item):
-    r = client.post("/api/orders", json={"items": [{**product_item, "unitCents": 1}]})
+    r = client.post("/api/orders", json={"contact": CONTACT, "items": [{**product_item, "unitCents": 1}]})
     assert r.status_code == 422
 
 
 def test_commande_enregistree_au_prix_du_serveur(client, product_item, print_item):
-    r = client.post("/api/orders", json={"items": [product_item, print_item]})
+    r = client.post("/api/orders", json={"contact": CONTACT, "items": [product_item, print_item]})
     assert r.status_code == 201
     created = r.json()
     assert created["status"] == "pending_payment" and len(created["id"]) == 36
@@ -76,19 +76,19 @@ def test_commande_enregistree_au_prix_du_serveur(client, product_item, print_ite
 
 def test_commande_invalide_rien_n_est_enregistre(client, product_item):
     bad = {**product_item, "id": "inexistant"}
-    assert client.post("/api/orders", json={"items": [product_item, bad]}).status_code == 422
+    assert client.post("/api/orders", json={"contact": CONTACT, "items": [product_item, bad]}).status_code == 422
     with Session(client.app.state.engine) as s:
         assert s.scalars(select(Order)).all() == []
 
 
 def test_injection_sql_dans_une_reference_sans_effet(client, product_item):
-    r = client.post("/api/orders", json={"items": [{**product_item, "id": "x'; DROP TABLE orders; --"}]})
+    r = client.post("/api/orders", json={"contact": CONTACT, "items": [{**product_item, "id": "x'; DROP TABLE orders; --"}]})
     assert r.status_code == 422
-    assert client.post("/api/orders", json={"items": [product_item]}).status_code == 201  # la table existe toujours
+    assert client.post("/api/orders", json={"contact": CONTACT, "items": [product_item]}).status_code == 201  # la table existe toujours
 
 
 def test_erreur_de_validation_sans_echo_de_l_entree(client, product_item):
-    r = client.post("/api/orders", json={"items": [{**product_item, "qty": "<script>alert(1)</script>"}]})
+    r = client.post("/api/orders", json={"contact": CONTACT, "items": [{**product_item, "qty": "<script>alert(1)</script>"}]})
     assert r.status_code == 422
     assert r.json() == {"error": "Requête invalide.", "fields": ["items.0.product.qty"]}
     assert "script" not in r.text
@@ -111,9 +111,9 @@ def test_hsts_uniquement_derriere_un_proxy_https_de_confiance(client):
 
 
 def test_origine_etrangere_refusee(client, product_item):
-    r = client.post("/api/orders", json={"items": [product_item]}, headers={"origin": "https://site-pirate.example"})
+    r = client.post("/api/orders", json={"contact": CONTACT, "items": [product_item]}, headers={"origin": "https://site-pirate.example"})
     assert r.status_code == 403
-    ok = client.post("/api/orders", json={"items": [product_item]}, headers={"origin": "http://testserver"})
+    ok = client.post("/api/orders", json={"contact": CONTACT, "items": [product_item]}, headers={"origin": "http://testserver"})
     assert ok.status_code == 201
 
 
@@ -138,9 +138,9 @@ def test_corps_trop_volumineux(client):
 
 def test_limite_de_debit_sur_les_commandes(product_item):
     limited = make_client(order_limit_per_minute=3)
-    codes = [limited.post("/api/orders", json={"items": [product_item]}).status_code for _ in range(5)]
+    codes = [limited.post("/api/orders", json={"contact": CONTACT, "items": [product_item]}).status_code for _ in range(5)]
     assert codes == [201, 201, 201, 429, 429]
-    assert limited.post("/api/orders", json={"items": [product_item]}).headers["retry-after"] == "60"
+    assert limited.post("/api/orders", json={"contact": CONTACT, "items": [product_item]}).headers["retry-after"] == "60"
 
 
 def test_methodes_et_routes_inconnues(client):

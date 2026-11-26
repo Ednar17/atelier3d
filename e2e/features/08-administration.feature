@@ -71,6 +71,18 @@ Fonctionnalité: Régler soi-même les prix et le catalogue
     Quand je me connecte à l'administration
     Et que j'ouvre l'onglet "Commandes" de l'administration
     Alors la liste des commandes contient une commande de "Crochet mural"
+    Et cette commande indique l'adresse e-mail du client
+
+  Scénario: Supprimer une commande efface les coordonnées du client
+    Étant donné que je suis sur la boutique
+    Et que j'ajoute le produit "Crochet mural" au panier
+    Et que je valide la commande
+    Et que la commande est enregistrée avec un numéro
+    Quand je me connecte à l'administration
+    Et que j'ouvre l'onglet "Commandes" de l'administration
+    Et que je supprime la commande la plus récente
+    Alors l'administration affiche un message commençant par "Commande"
+    Et une commande de moins existe en base de données
 
   Scénario: Se déconnecter referme l'administration
     Étant donné que je suis connecté à l'administration

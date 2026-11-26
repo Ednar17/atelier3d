@@ -15,6 +15,8 @@ export interface CartItem {
 const KEY = 'atelier3d.cart.v2';
 export const MAX_ITEMS = 50;
 export const MAX_QTY = 500;
+/** Même contrôle de forme que le serveur (backend/app/schemas.py) : il aura de toute façon le dernier mot. */
+const EMAIL = /^[^@\s<>"',;]+@[^@\s<>"',;]+\.[^@\s<>"',;.]{2,}$/;
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -56,6 +58,10 @@ export class CartService {
   readonly placed = signal<OrderCreated | null>(null);
   readonly busy = signal(false);
   readonly count = computed(() => this.items().reduce((n, i) => n + i.order.qty, 0));
+  /** Coordonnées saisies au moment de commander. Gardées en mémoire seulement, jamais dans le navigateur. */
+  readonly email = signal('');
+  readonly name = signal('');
+  readonly emailValid = computed(() => EMAIL.test(this.email().trim()));
 
   private requote$ = new Subject<OrderItem[]>();
 
@@ -102,9 +108,14 @@ export class CartService {
 
   checkout(): void {
     if (this.busy() || !this.items().length) return;
+    if (!this.emailValid()) {
+      this.error.set('Indiquez une adresse e-mail valide pour que nous puissions vous recontacter.');
+      return;
+    }
     this.busy.set(true);
     this.error.set('');
-    this.api.createOrder(this.items().map((i) => i.order)).subscribe({
+    const contact = { email: this.email().trim(), name: this.name().trim().slice(0, 120) };
+    this.api.createOrder(this.items().map((i) => i.order), contact).subscribe({
       next: (order) => {
         this.busy.set(false);
         this.items.set([]);

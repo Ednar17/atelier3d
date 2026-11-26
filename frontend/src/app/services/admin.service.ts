@@ -19,7 +19,7 @@ export interface AdminState {
 }
 export interface AdminOrder {
   id: string; status: string; totalCents: number; currency: string; needsReview: boolean;
-  createdAt: string; lines: OrderLine[];
+  customerEmail: string; customerName: string; createdAt: string; lines: OrderLine[];
 }
 export interface AdminOrders { total: number; orders: AdminOrder[] }
 
@@ -37,6 +37,11 @@ export class AdminService {
 
   save(kind: AdminKind, id: string, body: Record<string, unknown>): Observable<AdminItem> {
     return this.http.put<AdminItem>(`api/admin/${kind}/${encodeURIComponent(id)}`, body);
+  }
+
+  /** Efface une commande et les coordonnées de son client (droit à l'effacement). */
+  removeOrder(id: string): Observable<void> {
+    return this.http.delete<void>(`api/admin/orders/${encodeURIComponent(id)}`);
   }
 
   remove(kind: AdminKind, id: string): Observable<void> {

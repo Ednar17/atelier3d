@@ -75,6 +75,9 @@ class Order(Base):
     total_cents: Mapped[int] = mapped_column(Integer)
     currency: Mapped[str] = mapped_column(String(3), default="EUR")
     needs_review: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Coordonnées laissées par le client pour être recontacté (données personnelles : voir ARCHITECTURE.md).
+    customer_email: Mapped[str] = mapped_column(String(254), default="", server_default="")
+    customer_name: Mapped[str] = mapped_column(String(120), default="", server_default="")
     # Indexé : l'administration liste les commandes de la plus récente à la plus ancienne.
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True)
     lines: Mapped[list["OrderLine"]] = relationship(back_populates="order", cascade="all, delete-orphan")

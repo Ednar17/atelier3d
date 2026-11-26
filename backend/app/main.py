@@ -20,7 +20,7 @@ from .admin import build_admin_router
 from .catalog import Catalog, CatalogCache
 from .db import init_db, make_engine
 from .orders import OrderError, create_order, estimate_print, quote_order
-from .schemas import ConfigOut, OrderCreated, OrderQuote, OrderRequest, PrintEstimate, PrintQuoteRequest
+from .schemas import ConfigOut, OrderCreated, OrderCreateRequest, OrderQuote, OrderRequest, PrintEstimate, PrintQuoteRequest
 from .security import BodyLimitMiddleware, RateLimiter, SecurityHeadersMiddleware, json_only, same_origin
 from .settings import Settings, load_settings
 from .workshop import PRINTER, TECHNOLOGIES
@@ -91,7 +91,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return quote_order(catalog, body)
 
     @api.post("/orders", response_model=OrderCreated, status_code=201, dependencies=[Depends(order_limit), *write_guards])
-    def place_order(body: OrderRequest, session: Session = Depends(get_session), catalog: Catalog = Depends(get_catalog)):
+    def place_order(body: OrderCreateRequest, session: Session = Depends(get_session), catalog: Catalog = Depends(get_catalog)):
         order, quoted = create_order(session, catalog, body)
         created = OrderCreated(id=order.id, status=order.status, **quoted.model_dump())
         # Validation AVANT de répondre : si l'enregistrement échoue, le client reçoit une

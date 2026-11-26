@@ -166,6 +166,8 @@ class AdminOrder(_Out):
     total_cents: int
     currency: str
     needs_review: bool
+    customer_email: str
+    customer_name: str
     created_at: datetime
     lines: list[OrderLineOut]
 
@@ -257,6 +259,16 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
         recent = session.scalars(
             select(Order).options(joinedload(Order.lines)).order_by(Order.created_at.desc()).limit(100)).unique().all()
         return AdminOrders(total=session.scalar(select(func.count()).select_from(Order)), orders=recent)
+
+    @router.delete("/orders/{order_id}", status_code=204, dependencies=deletes)
+    def delete_order(order_id: Annotated[str, Field(pattern=r"^[0-9a-f-]{36}$")], session: Session = Depends(get_session)):
+        # Efface la commande, ses lignes et les coordonnées du client (droit à l'effacement).
+        order = session.get(Order, order_id)
+        if order is None:
+            raise HTTPException(404, "Introuvable")
+        session.delete(order)
+        session.commit()
+        log.info("administration : suppression de la commande %s", order_id[:8])
 
     # ── Tarifs ──
     @router.put("/pricing", response_model=PricingOut, dependencies=writes)

@@ -56,7 +56,18 @@ import { CartService } from '../services/cart.service';
             <span>Total</span>
             <strong class="cart-total">{{ cart.quote() ? euro(cart.quote()!.totalCents) : cart.items().length ? '…' : euro(0) }}</strong>
           </div>
-          <button class="btn primary checkout" [disabled]="!cart.quote() || cart.busy()" (click)="cart.checkout()">Valider la commande</button>
+          @if (cart.items().length) {
+            <label class="field small" for="order-email">Votre e-mail, pour vous recontacter
+              <input id="order-email" type="email" autocomplete="email" inputmode="email" maxlength="254" required
+                     [value]="cart.email()" (input)="cart.email.set($any($event.target).value)" />
+            </label>
+            <label class="field small" for="order-name">Votre nom (facultatif)
+              <input id="order-name" type="text" autocomplete="name" maxlength="120"
+                     [value]="cart.name()" (input)="cart.name.set($any($event.target).value)" />
+            </label>
+            <p class="muted small contact-note">Ces informations servent uniquement à vous recontacter au sujet de cette commande.</p>
+          }
+          <button class="btn primary checkout" [disabled]="!cart.quote() || cart.busy() || !cart.emailValid()" (click)="cart.checkout()">Valider la commande</button>
           @if (cart.error()) {
             <p class="cart-msg bad small" role="alert">{{ cart.error() }}</p>
           }

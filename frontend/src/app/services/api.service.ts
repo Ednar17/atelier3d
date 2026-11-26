@@ -1,9 +1,9 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import { Observable } from 'rxjs';
-import { AppConfig, OrderCreated, OrderItem, OrderQuote, PrintEstimate, PrintQuoteRequest } from '../core/models';
+import { AppConfig, Contact, OrderCreated, OrderItem, OrderQuote, PrintEstimate, PrintQuoteRequest } from '../core/models';
 
-const VERSION_KEY = 'atelier3d.catalogue.v';
+const CATALOGUE_ENTRY = 'atelier3d.catalogue.v';
 
 /** Seul point de contact avec le serveur : les composants ne connaissent pas les URL. */
 @Injectable({ providedIn: 'root' })
@@ -37,7 +37,7 @@ export class ApiService {
 
   private recall(): string {
     try {
-      return /^\d{1,16}$/.exec(localStorage.getItem(VERSION_KEY) ?? '')?.[0] ?? '';
+      return /^\d{1,16}$/.exec(localStorage.getItem(CATALOGUE_ENTRY) ?? '')?.[0] ?? '';
     } catch {
       return '';   // stockage indisponible : on se contente du cache normal
     }
@@ -45,7 +45,7 @@ export class ApiService {
 
   private remember(version: string): void {
     try {
-      localStorage.setItem(VERSION_KEY, version);
+      localStorage.setItem(CATALOGUE_ENTRY, version);
     } catch { /* stockage indisponible */ }
   }
 
@@ -57,7 +57,7 @@ export class ApiService {
     return this.http.post<OrderQuote>('api/orders/quote', { items });
   }
 
-  createOrder(items: OrderItem[]): Observable<OrderCreated> {
-    return this.http.post<OrderCreated>('api/orders', { items });
+  createOrder(items: OrderItem[], contact: Contact): Observable<OrderCreated> {
+    return this.http.post<OrderCreated>('api/orders', { items, contact });
   }
 }

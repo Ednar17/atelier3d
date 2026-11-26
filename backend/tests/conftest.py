@@ -6,6 +6,9 @@ from app.main import create_app
 from app.settings import Settings
 
 
+CONTACT = {"email": "client@exemple.fr", "name": "Camille Martin"}
+
+
 def make_client(**overrides) -> TestClient:
     # Cache du catalogue coupé par défaut : chaque test voit la base telle qu'il vient de la modifier.
     settings = Settings(**{"database_url": "sqlite://", "static_dir": None, "catalog_ttl_seconds": 0, **overrides})

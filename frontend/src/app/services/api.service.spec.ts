@@ -68,9 +68,10 @@ describe('ApiService', () => {
     const items = [{ type: 'product' as const, id: 'crochet', color: 'noir', qty: 2 }];
     api.quoteOrder(items).subscribe();
     expect(http.expectOne('api/orders/quote').request.body).toEqual({ items });
-    api.createOrder(items).subscribe();
+    const contact = { email: 'client@exemple.fr', name: 'Camille' };
+    api.createOrder(items, contact).subscribe();
     const order = http.expectOne('api/orders');
-    expect(order.request.body).toEqual({ items });
+    expect(order.request.body).toEqual({ items, contact });
     expect(JSON.stringify(order.request.body)).not.toMatch(/cents|price/i);
   });
 });
@@ -170,6 +171,7 @@ describe('CartService — cas limites', () => {
 
   it('ne lance pas deux commandes à la fois et ignore un panier vide', () => {
     const { cart, http } = start();
+    cart.email.set('client@exemple.fr');
     cart.checkout();
     http.expectNone('api/orders');
     cart.add(item);
@@ -180,6 +182,7 @@ describe('CartService — cas limites', () => {
 
   it('distingue serveur injoignable et refus sans message', () => {
     const { cart, http } = start();
+    cart.email.set('client@exemple.fr');
     cart.add(item);
     cart.checkout();
     http.expectOne('api/orders').error(new ProgressEvent('error'));

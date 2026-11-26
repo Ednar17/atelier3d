@@ -121,8 +121,18 @@
             <article class="admin-order" [attr.data-id]="order.id">
               <div class="row">
                 <span><b class="mono">{{ order.id.slice(0, 8).toUpperCase() }}</b> · {{ date(order.createdAt) }}</span>
-                <strong class="price">{{ euro(order.totalCents) }}</strong>
+                <span>
+                  <strong class="price">{{ euro(order.totalCents) }}</strong>
+                  <button class="btn small ghost delete-order" (click)="removeOrder(order)" [disabled]="busy()">Supprimer</button>
+                </span>
               </div>
+              <p class="small contact">
+                @if (order.customerEmail) {
+                  Client : {{ order.customerName || 'nom non précisé' }} — <a class="customer-email" [href]="'mailto:' + order.customerEmail">{{ order.customerEmail }}</a>
+                } @else {
+                  <span class="muted">Commande passée avant la saisie des coordonnées.</span>
+                }
+              </p>
               <p class="small"><span class="tag">{{ status(order.status) }}</span>
                 @if (order.needsReview) { <span class="tag warn">Mesures à vérifier</span> }
               </p>

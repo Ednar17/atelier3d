@@ -4,7 +4,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { Observable } from 'rxjs';
 import { KINDS, KindDef, centsToEuros, emptyItem, errorMessage, eurosToCents, slugify, toBody, toNumber } from '../core/admin-fields';
 import { euro } from '../core/format';
-import { AdminItem, AdminOrders, AdminPricing, AdminService, AdminState } from '../services/admin.service';
+import { AdminItem, AdminOrder, AdminOrders, AdminPricing, AdminService, AdminState } from '../services/admin.service';
 import { ApiService } from '../services/api.service';
 
 type Tab = 'pricing' | 'orders' | KindDef['kind'];
@@ -81,9 +81,9 @@ export class AdminComponent {
     this.admin.state().subscribe({ next: (s) => this.state.set(s), error: (e) => this.fail(e) });
   }
 
-  open(tab: Tab): void {
+  open(tab: Tab, keepMessage = false): void {
     this.tab.set(tab);
-    this.message.set(null);
+    if (!keepMessage) this.message.set(null);
     if (tab === 'orders') this.admin.orders().subscribe({ next: (o) => this.orders.set(o), error: (e) => this.fail(e) });
   }
 
@@ -166,6 +166,12 @@ export class AdminComponent {
   /** Nom affiché d'une ligne : « name » pour la plupart des types, « label » pour les qualités. */
   private title(item: AdminItem): string {
     return String(item['name'] ?? item['label']);
+  }
+
+  // ── Commandes ──
+  removeOrder(order: AdminOrder): void {
+    this.run(this.admin.removeOrder(order.id), `Commande ${order.id.slice(0, 8).toUpperCase()} supprimée, coordonnées du client comprises.`,
+      () => this.open('orders', true));
   }
 
   // ── Commun ──

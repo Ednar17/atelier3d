@@ -7,7 +7,7 @@ import app.main as main_module
 from app.catalog import CatalogCache
 from app.db import init_db, make_engine
 from app.models import Order, OrderLine, Product
-from tests.conftest import make_client
+from tests.conftest import CONTACT, make_client
 
 
 def count_selects(client) -> list[str]:
@@ -56,7 +56,7 @@ def test_une_modification_en_base_apparait_apres_expiration_ou_invalidation(prod
     client.app.state.catalog_cache.invalidate()
     assert price() == before + 100
     # Le prix facturé suit la même copie que le prix affiché.
-    order = client.post("/api/orders", json={"items": [product_item]}).json()
+    order = client.post("/api/orders", json={"contact": CONTACT, "items": [product_item]}).json()
     assert order["totalCents"] == (before + 100) * product_item["qty"]
 
 
@@ -76,7 +76,7 @@ def test_le_catalogue_public_est_cachable_mais_jamais_un_devis_ni_une_commande(p
     client = make_client(catalog_ttl_seconds=60)
     assert client.get("/api/config").headers["cache-control"] == "public, max-age=60"
     assert client.post("/api/orders/quote", json={"items": [product_item]}).headers["cache-control"] == "no-store"
-    assert client.post("/api/orders", json={"items": [product_item]}).headers["cache-control"] == "no-store"
+    assert client.post("/api/orders", json={"contact": CONTACT, "items": [product_item]}).headers["cache-control"] == "no-store"
     assert make_client().get("/api/config").headers["cache-control"] == "no-store"   # cache coupé
 
 
@@ -91,7 +91,7 @@ def test_la_sonde_de_vie_ne_touche_pas_la_base_la_sonde_de_disponibilite_si(clie
 
 # ── Transactions ───────────────────────────────────────────────────────────
 def test_une_commande_et_ses_lignes_sont_ecrites_ensemble(client, product_item, print_item):
-    assert client.post("/api/orders", json={"items": [product_item, print_item]}).status_code == 201
+    assert client.post("/api/orders", json={"contact": CONTACT, "items": [product_item, print_item]}).status_code == 201
     assert orders_in_db(client) == (1, 2)
 
 
@@ -103,7 +103,7 @@ def test_une_panne_apres_l_ecriture_annule_toute_la_commande(client, product_ite
         raise RuntimeError("panne simulée")      # …puis la requête échoue avant la validation
 
     monkeypatch.setattr(main_module, "create_order", crash_after_write)
-    r = client.post("/api/orders", json={"items": [product_item, print_item]})
+    r = client.post("/api/orders", json={"contact": CONTACT, "items": [product_item, print_item]})
     assert r.status_code == 500 and r.json() == {"error": "Erreur interne."}
     assert orders_in_db(client) == (0, 0)
 
@@ -113,7 +113,7 @@ def test_un_echec_de_validation_en_base_est_signale_au_client_et_rien_n_est_gard
         raise RuntimeError("connexion à la base perdue")
 
     monkeypatch.setattr(Session, "commit", failing_commit)
-    r = client.post("/api/orders", json={"items": [product_item]})
+    r = client.post("/api/orders", json={"contact": CONTACT, "items": [product_item]})
     monkeypatch.undo()
     # Le client ne reçoit jamais « commande enregistrée » si l'enregistrement a échoué.
     assert r.status_code == 500
@@ -122,7 +122,7 @@ def test_un_echec_de_validation_en_base_est_signale_au_client_et_rien_n_est_gard
 
 def test_une_ligne_invalide_fait_echouer_toute_la_commande(client, product_item):
     bad = {**product_item, "id": "inconnu"}
-    assert client.post("/api/orders", json={"items": [product_item, bad]}).status_code == 422
+    assert client.post("/api/orders", json={"contact": CONTACT, "items": [product_item, bad]}).status_code == 422
     assert orders_in_db(client) == (0, 0)
 
 
@@ -131,7 +131,8 @@ def test_aucune_requete_ne_garde_de_connexion_a_la_base(tmp_path, product_item, 
     # Base sur fichier : un vrai groupe de connexions, dont on peut compter les emprunts.
     client = make_client(database_url=f"sqlite:///{(tmp_path / 'test.db').as_posix()}", order_limit_per_minute=1000)
     for _ in range(30):  # plus que la taille du groupe : une fuite bloquerait ici
-        r = client.get(path) if path == "/api/config" else client.post(path, json={"items": [product_item]})
+        body = {"items": [product_item], **({"contact": CONTACT} if path == "/api/orders" else {})}
+        r = client.get(path) if path == "/api/config" else client.post(path, json=body)
         assert r.status_code in (200, 201)
     assert client.app.state.engine.pool.checkedout() == 0
     client.app.state.engine.dispose()

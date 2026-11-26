@@ -1,7 +1,7 @@
 // Étapes des scénarios d'administration : le gérant règle ses prix et son catalogue.
 import { After, Before, Given, Then, When } from '@cucumber/cucumber';
 import { expect } from '@playwright/test';
-import { ADMIN_PASSWORD } from '../support/fixtures.mjs';
+import { ADMIN_PASSWORD, CLIENT_EMAIL } from '../support/fixtures.mjs';
 
 const TEST_PRODUCT = 'dessous-de-verre';
 const slug = (name) => name.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
@@ -206,4 +206,23 @@ Then('la liste des commandes contient une commande de {string}', async function 
   await expect(this.page.locator('#admin-orders .admin-order').first()).toBeVisible();
   await expect(this.page.locator('#admin-orders .admin-order', { hasText: name }).first()).toBeVisible();
   await expect(this.page.locator('#orders-total')).toContainText('commande');
+});
+
+Then('cette commande indique l\'adresse e-mail du client', async function () {
+  const link = this.page.locator('#admin-orders .admin-order').first().locator('.customer-email');
+  await expect(link).toHaveText(CLIENT_EMAIL);
+  await expect(link).toHaveAttribute('href', `mailto:${CLIENT_EMAIL}`);
+});
+
+When('je supprime la commande la plus récente', async function () {
+  const first = this.page.locator('#admin-orders .admin-order').first();
+  await expect(first).toBeVisible();
+  this.ordersBeforeDelete = this.server.countOrders();
+  this.deletedOrder = await first.getAttribute('data-id');
+  await first.locator('.delete-order').click();
+});
+
+Then('une commande de moins existe en base de données', async function () {
+  await expect(this.page.locator(`#admin-orders .admin-order[data-id="${this.deletedOrder}"]`)).toHaveCount(0);
+  expect(this.server.countOrders()).toBe(this.ordersBeforeDelete - 1);
 });

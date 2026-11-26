@@ -133,3 +133,8 @@ const profile = [[0, 0], [40, 0], [40, 4], [10, 4], [10, 44], [50, 44], [50, 50]
 const stepPath = path.join(dir, 'equerre.step');
 writeFileSync(stepPath, stepPrism(profile, 20, 'equerre'), 'ascii');
 console.log(`${stepPath} : solide B-rep, ${profile.length + 2} faces`);
+
+// Fichier d'essai des tests : un cube de 10 mm au format STEP, versionné dans e2e/support/.
+const cubePath = path.join(ROOT, 'e2e', 'support', 'cube-10mm.step');
+writeFileSync(cubePath, stepPrism([[0, 0], [10, 0], [10, 10], [0, 10]], 10, 'cube-10mm'), 'ascii');
+console.log(`${cubePath} : cube de 10 mm pour les tests`);

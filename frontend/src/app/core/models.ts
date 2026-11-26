@@ -31,6 +31,9 @@ export type OrderItem =
   | { type: 'product'; id: string; color: string; qty: number }
   | { type: 'print'; name: string; geometry: GeometryMetrics; options: PrintOptions; qty: number };
 
+/** Comment recontacter le client : seule donnée personnelle demandée. */
+export interface Contact { email: string; name: string }
+
 export interface OrderLine {
   type: 'product' | 'print'; name: string; details: string; qty: number;
   unitCents: number; feeCents: number; totalCents: number; verified: boolean;

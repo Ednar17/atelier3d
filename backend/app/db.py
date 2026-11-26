@@ -1,5 +1,5 @@
 """Connexion à la base, création du schéma et données de départ."""
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -53,9 +53,37 @@ def make_engine(url: str) -> Engine:
     return create_engine(url, pool_pre_ping=True, pool_size=5, max_overflow=5)
 
 
+# Ajouts de schéma pour les bases créées par une version antérieure. `create_all` crée les tables
+# manquantes mais ne touche jamais une table existante : chaque ajout est donc rejoué ici, et
+# seulement s'il manque. Pour une évolution plus lourde (renommage, changement de type), passer
+# à un outil de migration dédié (Alembic).
+ADDED_COLUMNS = (
+    ("orders", "customer_email", "VARCHAR(254) NOT NULL DEFAULT ''"),
+    ("orders", "customer_name", "VARCHAR(120) NOT NULL DEFAULT ''"),
+)
+ADDED_INDEXES = (
+    "CREATE INDEX IF NOT EXISTS ix_orders_created_at ON orders (created_at)",
+)
+
+
+def upgrade_schema(engine: Engine) -> list[str]:
+    """Met une base existante au niveau du code. Renvoie la liste de ce qui a été ajouté."""
+    done = []
+    with engine.begin() as connection:
+        for table, column, definition in ADDED_COLUMNS:
+            existing = {c["name"] for c in inspect(connection).get_columns(table)}
+            if column not in existing:
+                connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {definition}"))
+                done.append(f"{table}.{column}")
+        for statement in ADDED_INDEXES:
+            connection.execute(text(statement))
+    return done
+
+
 def init_db(engine: Engine) -> sessionmaker[Session]:
-    """Crée les tables manquantes et le catalogue de départ. Idempotent."""
+    """Crée les tables manquantes, met à niveau les anciennes et pose le catalogue de départ. Idempotent."""
     Base.metadata.create_all(engine)
+    upgrade_schema(engine)
     factory = sessionmaker(engine, expire_on_commit=False)
     with factory.begin() as session:
         for model, rows in SEED.items():

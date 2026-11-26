@@ -16,6 +16,7 @@ MAX_QTY = 500
 MAX_AREA = 5e6  # mm²
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+_EMAIL = re.compile(r"[^@\s<>\"',;]+@[^@\s<>\"',;]+\.[^@\s<>\"',;.]{2,}")
 
 
 class _In(BaseModel):
@@ -81,6 +82,32 @@ OrderItem = Annotated[ProductItem | PrintItem, Field(discriminator="type")]
 
 class OrderRequest(_In):
     items: list[OrderItem] = Field(min_length=1, max_length=MAX_LINES)
+
+
+class Contact(_In):
+    """Comment joindre le client au sujet de sa commande. Seule donnée personnelle collectée."""
+    email: str = Field(min_length=3, max_length=254)
+    name: str = Field(default="", max_length=120)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, v: str) -> str:
+        # Contrôle de forme seulement (une adresse, un domaine, pas de séparateur ni de balise) :
+        # seul un message envoyé à l'adresse prouverait qu'elle existe.
+        v = v.strip().lower()
+        if not _EMAIL.fullmatch(v):
+            raise ValueError("adresse e-mail invalide")
+        return v
+
+    @field_validator("name")
+    @classmethod
+    def clean_contact_name(cls, v: str) -> str:
+        return _CONTROL.sub("", v).strip()
+
+
+class OrderCreateRequest(OrderRequest):
+    """Passer commande : le panier, plus de quoi recontacter le client (le devis, lui, reste anonyme)."""
+    contact: Contact
 
 
 # ── Sorties ────────────────────────────────────────────────────────────────

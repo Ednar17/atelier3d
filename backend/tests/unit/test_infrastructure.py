@@ -117,11 +117,22 @@ def test_x_forwarded_for_n_est_cru_que_derriere_un_proxy_de_confiance():
         untrusted(request_from("9.9.9.9", "2.2.2.2"))    # changer l'en-tête ne contourne pas la limite
 
     trusted = RateLimiter(1, trust_proxy=True)
-    trusted(request_from("9.9.9.9", "1.1.1.1, 9.9.9.9"))
-    trusted(request_from("9.9.9.9", "2.2.2.2"))          # deux vrais clients derrière le même proxy
+    trusted(request_from("10.0.0.1", "1.1.1.1"))          # le proxy annonce le client 1.1.1.1
+    trusted(request_from("10.0.0.1", "2.2.2.2"))          # un autre client, derrière le même proxy
     with pytest.raises(Exception):
-        trusted(request_from("9.9.9.9", "1.1.1.1"))
+        trusted(request_from("10.0.0.1", "1.1.1.1"))
     trusted(request_from("8.8.8.8"))                      # sans en-tête : adresse de connexion
+
+
+def test_un_client_ne_peut_pas_falsifier_son_adresse_derriere_le_proxy():
+    """Le client écrit ce qu'il veut dans X-Forwarded-For ; seule l'adresse ajoutée en dernier par
+    notre proxy compte. Sinon, changer l'en-tête à chaque requête rendrait la limite inutile."""
+    limiter = RateLimiter(1, trust_proxy=True)
+    limiter(request_from("10.0.0.1", "faux-1, 3.3.3.3"))
+    with pytest.raises(Exception):
+        limiter(request_from("10.0.0.1", "faux-2, 3.3.3.3"))
+    with pytest.raises(Exception):
+        limiter(request_from("10.0.0.1", "8.8.8.8, faux-3 ,  3.3.3.3 "))
 
 
 def test_la_memoire_de_la_limite_de_debit_est_bornee(monkeypatch):
@@ -219,3 +230,27 @@ def test_position_choisie_a_la_creation():
     client.post("/api/admin/login", json={"password": PASSWORD})
     assert client.put("/api/admin/products/premier", json={**PRODUCT, "position": 0}).json()["position"] == 0
     assert client.put("/api/admin/products/suivant", json=PRODUCT).json()["position"] == 8
+
+
+# ── Mise à niveau d'une base créée par une version antérieure ──────────────
+def test_une_ancienne_base_est_mise_a_niveau_sans_perdre_ses_commandes(tmp_path):
+    from sqlalchemy import inspect, text
+
+    from app.db import upgrade_schema
+
+    engine = make_engine(f"sqlite:///{(tmp_path / 'ancienne.db').as_posix()}")
+    with engine.begin() as connection:               # schéma des commandes d'avant l'ajout du contact
+        connection.execute(text(
+            "CREATE TABLE orders (id VARCHAR(36) PRIMARY KEY, status VARCHAR(30), total_cents INTEGER NOT NULL, "
+            "currency VARCHAR(3), needs_review BOOLEAN, created_at DATETIME)"))
+        connection.execute(text("INSERT INTO orders VALUES ('ancienne-commande', 'pending_payment', 980, 'EUR', 0, '2026-01-01')"))
+
+    init_db(engine)                                  # démarrage de la nouvelle version
+    columns = {c["name"] for c in inspect(engine).get_columns("orders")}
+    assert {"customer_email", "customer_name"} <= columns
+    assert any(i["column_names"] == ["created_at"] for i in inspect(engine).get_indexes("orders"))
+    with engine.connect() as connection:
+        row = connection.execute(text("SELECT total_cents, customer_email FROM orders")).one()
+    assert tuple(row) == (980, "")                   # la commande d'origine est intacte
+    assert upgrade_schema(engine) == []              # rejouer la mise à niveau ne fait plus rien
+    engine.dispose()

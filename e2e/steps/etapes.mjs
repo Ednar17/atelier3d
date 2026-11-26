@@ -1,7 +1,7 @@
 // Étapes des scénarios Gherkin. Chaque phrase pilote le site comme le ferait un client.
 import { Given, Then, When } from '@cucumber/cucumber';
 import { expect } from '@playwright/test';
-import { brokenFile, parseEuro, stepFile, stlFile } from '../support/fixtures.mjs';
+import { CLIENT_EMAIL, brokenFile, parseEuro, stepFile, stlFile } from '../support/fixtures.mjs';
 
 const CART_KEY = 'atelier3d.cart.v2';
 
@@ -327,7 +327,22 @@ When('je valide la commande', async function () {
   await expect(cartTotal(this.page)).toContainText('€');
   this.cartTotal = parseEuro(await cartTotal(this.page).innerText());
   this.ordersBefore = this.server.countOrders();
+  await drawer(this.page).locator('#order-email').fill(CLIENT_EMAIL);
   await drawer(this.page).getByRole('button', { name: 'Valider la commande' }).click();
+});
+
+When('je saisis l\'adresse e-mail {string} pour la commande', async function (email) {
+  await expect(cartTotal(this.page)).toContainText('€');
+  this.ordersBefore = this.server.countOrders();
+  await drawer(this.page).locator('#order-email').fill(email);
+});
+
+Then('la commande ne peut pas être validée', async function () {
+  await expect(drawer(this.page).getByRole('button', { name: 'Valider la commande' })).toBeDisabled();
+});
+
+Then('le panier explique à quoi sert l\'adresse e-mail', async function () {
+  await expect(drawer(this.page).locator('.contact-note')).toContainText('uniquement à vous recontacter');
 });
 
 Then('la commande est enregistrée avec un numéro', async function () {

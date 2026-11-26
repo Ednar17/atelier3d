@@ -82,3 +82,23 @@ def test_nom_de_fichier_tronque_et_vide_refuse(print_item):
     assert len(order({**print_item, "name": "a" * 200}).items[0].name) == 120
     with pytest.raises(ValidationError):
         order({**print_item, "name": "\x00\x01 "})
+
+
+# ── Coordonnées du client ──────────────────────────────────────────────────
+def test_une_commande_exige_une_adresse_e_mail_plausible():
+    from app.schemas import OrderCreateRequest
+
+    item = {"type": "product", "id": "crochet", "color": "noir", "qty": 1}
+    ok = OrderCreateRequest.model_validate({"items": [item], "contact": {"email": " Client@Exemple.FR ", "name": " Zoé\x07 "}})
+    assert ok.contact.email == "client@exemple.fr" and ok.contact.name == "Zoé"
+    assert OrderCreateRequest.model_validate({"items": [item], "contact": {"email": "a@b.fr"}}).contact.name == ""
+    bad_contacts = [
+        None, {}, {"email": ""}, {"email": "sans-arobase"}, {"email": "a@b"}, {"email": "a b@c.fr"},
+        {"email": "a@b@c.fr"}, {"email": "<script>@x.fr"}, {"email": "a@b.fr, autre@x.fr"}, {"email": "x" * 250 + "@b.fr"},
+        {"email": "a@b.fr", "name": "x" * 121}, {"email": "a@b.fr", "telephone": "0600000000"}, {"email": 42},
+    ]
+    for contact in bad_contacts:
+        with pytest.raises(ValidationError):
+            OrderCreateRequest.model_validate({"items": [item], "contact": contact})
+    with pytest.raises(ValidationError):
+        OrderCreateRequest.model_validate({"items": [item]})          # contact obligatoire

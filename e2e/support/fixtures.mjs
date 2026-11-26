@@ -1,5 +1,4 @@
-// Fichiers d'essai : les STL sont fabriqués à la volée, le STEP est celui fourni
-// avec la bibliothèque de lecture (un cube de 10 mm).
+// Fichiers d'essai : les STL sont fabriqués à la volée, le STEP est un cube de 10 mm versionné.
 import { randomBytes, scryptSync } from 'node:crypto';
 import { devices } from '@playwright/test';
 import { readFileSync } from 'node:fs';
@@ -26,10 +25,12 @@ export function stlCube(size) {
 
 export const stlFile = (size, name = `cube-${size}mm.stl`) => ({ name, mimeType: 'model/stl', buffer: stlCube(size) });
 
+// Cube de 10 mm au format STEP, fabriqué par e2e/tools/make-example.mjs et versionné ici :
+// les tests ne dépendent d'aucun fichier caché dans node_modules.
 export const stepFile = () => ({
   name: 'cube-10mm.stp',
   mimeType: 'model/step',
-  buffer: readFileSync(path.join(ROOT, 'frontend', 'node_modules', 'occt-import-js', 'test', 'testfiles', 'cube-10x10mm', 'Cube 10x10.stp')),
+  buffer: readFileSync(path.join(ROOT, 'e2e', 'support', 'cube-10mm.step')),
 });
 
 export const brokenFile = (name) => ({ name, mimeType: 'application/octet-stream', buffer: Buffer.from('ceci n’est pas un modèle 3D') });
@@ -57,6 +58,9 @@ export const engineOf = (profile) => (PROFILES[profile]?.defaultBrowserType === 
  * PW_CHANNEL=chromium (ou vide) pour le Chromium fourni avec Playwright, comme en intégration continue.
  */
 export const CHANNEL = ['', 'chromium'].includes(process.env.PW_CHANNEL ?? 'msedge') ? '' : (process.env.PW_CHANNEL ?? 'msedge');
+
+/** Adresse saisie par le client fictif des tests au moment de commander. */
+export const CLIENT_EMAIL = 'camille.martin@exemple.fr';
 
 // Mot de passe administrateur des tests : une valeur d'essai, propre au banc de test.
 export const ADMIN_PASSWORD = 'mot-de-passe-des-tests-e2e';

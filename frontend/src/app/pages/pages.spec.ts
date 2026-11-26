@@ -115,8 +115,25 @@ describe('panneau du panier', () => {
     await wait(450);
     http.expectOne('api/orders/quote').flush(QUOTE);
     fixture.detectChanges();
-    (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('.checkout')!.click();
-    http.expectOne('api/orders').flush({ error: 'Référence inconnue.' }, { status: 422, statusText: 'Refus' });
+    const el = fixture.nativeElement as HTMLElement;
+    const checkout = el.querySelector<HTMLButtonElement>('.checkout')!;
+    expect(checkout.disabled).withContext('sans e-mail').toBeTrue();
+    const type = (selector: string, value: string): void => {
+      const field = el.querySelector<HTMLInputElement>(selector)!;
+      field.value = value;
+      field.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+    };
+    type('#order-email', 'pas-une-adresse');
+    expect(checkout.disabled).withContext('e-mail invalide').toBeTrue();
+    type('#order-email', 'camille@exemple.fr');
+    type('#order-name', 'Camille Martin');
+    expect(checkout.disabled).toBeFalse();
+    expect(text(fixture, '.contact-note')).toContain('uniquement à vous recontacter');
+    checkout.click();
+    const sent = http.expectOne('api/orders');
+    expect(sent.request.body.contact).toEqual({ email: 'camille@exemple.fr', name: 'Camille Martin' });
+    sent.flush({ error: 'Référence inconnue.' }, { status: 422, statusText: 'Refus' });
     fixture.detectChanges();
     expect(text(fixture, '.cart-msg.bad')).toBe('Référence inconnue.');
 
@@ -126,6 +143,7 @@ describe('panneau du panier', () => {
     expect(text(fixture, '.order-id')).toBe('ABCDEF12');
     expect(text(fixture, '.order-total')).toContain('9,80');
     expect(text(fixture, '.cart-msg.ok')).toContain('contrôlées à réception');
+    expect(el.querySelector('#order-email')).withContext('panier vidé : plus de formulaire').toBeNull();
   });
 });
 
@@ -349,7 +367,21 @@ describe('écran d’administration', () => {
     el.querySelector<HTMLButtonElement>('[data-tab="orders"]')!.click();
     fixture.detectChanges();
     expect(text(fixture, '#admin-orders')).toContain('Chargement');
-    http.expectOne('api/admin/orders').flush({ total: 1, orders: [{ id: 'abcdef12-34', status: 'pending_payment', totalCents: 980, currency: 'EUR', needsReview: true, createdAt: '2026-11-26T10:30:00Z', lines: QUOTE.lines }] });
+    const order = { id: 'abcdef12-34', status: 'pending_payment', totalCents: 980, currency: 'EUR', needsReview: true, customerEmail: 'camille@exemple.fr', customerName: 'Camille Martin', createdAt: '2026-11-26T10:30:00Z', lines: QUOTE.lines };
+    http.expectOne('api/admin/orders').flush({ total: 2, orders: [order, { ...order, id: 'ancienne-00', customerEmail: '', customerName: '' }, { ...order, id: 'sans-nom-000', customerName: '' }] });
+    fixture.detectChanges();
+    expect(el.querySelector<HTMLAnchorElement>('.customer-email')!.getAttribute('href')).toBe('mailto:camille@exemple.fr');
+    expect(text(fixture, '.admin-order .contact')).toContain('Camille Martin');
+    expect(all(fixture, '.admin-order .contact')[1].textContent).toContain('avant la saisie des coordonnées');
+    expect(all(fixture, '.admin-order .contact')[2].textContent).toContain('nom non précisé');
+
+    el.querySelector<HTMLButtonElement>('.delete-order')!.click();
+    const removed = http.expectOne('api/admin/orders/abcdef12-34');
+    expect(removed.request.method).toBe('DELETE');
+    removed.flush(null);
+    expect(c.message()?.text).toBe('Commande ABCDEF12 supprimée, coordonnées du client comprises.');   // le message reste affiché
+    http.expectOne('api/admin/orders').flush({ total: 1, orders: [order] });
+    http.match(() => true);
     fixture.detectChanges();
     expect(text(fixture, '.admin-order')).toContain('ABCDEF12');
     expect(text(fixture, '.admin-order')).toContain('En attente de paiement');

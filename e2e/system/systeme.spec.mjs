@@ -52,10 +52,10 @@ test.describe('Sécurité', () => {
   test('l’API refuse un prix imposé, une origine étrangère et un corps trop gros', async ({ request }) => {
     const item = { type: 'product', id: 'crochet', color: 'noir', qty: 1 };
     const before = countOrders();
-    expect((await request.post('/api/orders', { data: { items: [{ ...item, unitCents: 1 }] } })).status()).toBe(422);
-    expect((await request.post('/api/orders', { data: { items: [item] }, headers: { origin: 'https://pirate.example' } })).status()).toBe(403);
+    expect((await request.post('/api/orders', { data: { contact: { email: 'camille.martin@exemple.fr' }, items: [{ ...item, unitCents: 1 }] } })).status()).toBe(422);
+    expect((await request.post('/api/orders', { data: { contact: { email: 'camille.martin@exemple.fr' }, items: [item] }, headers: { origin: 'https://pirate.example' } })).status()).toBe(403);
     expect((await request.post('/api/orders', { data: 'x'.repeat(70_000), headers: { 'content-type': 'application/json' } })).status()).toBe(413);
-    expect((await request.post('/api/orders', { data: { items: [{ ...item, id: "x' OR 1=1 --" }] } })).status()).toBe(422);
+    expect((await request.post('/api/orders', { data: { contact: { email: 'camille.martin@exemple.fr' }, items: [{ ...item, id: "x' OR 1=1 --" }] } })).status()).toBe(422);
     expect(countOrders()).toBe(before);
   });
 
@@ -82,6 +82,7 @@ test.describe('Intégration navigateur ↔ API ↔ base', () => {
     expect(parseEuro(await total.innerText())).toBe(quoted);
 
     const before = countOrders();
+    await page.locator('#order-email').fill('camille.martin@exemple.fr');
     await page.getByRole('button', { name: 'Valider la commande' }).click();
     await expect(page.locator('.order-id')).toHaveText(/^[0-9A-F]{8}$/);
     expect(parseEuro(await page.locator('.order-total').innerText())).toBe(quoted);

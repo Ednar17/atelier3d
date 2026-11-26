@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import event
 
 from app.admin_auth import COOKIE, hash_password, issue_token, token_is_valid, verify_password
-from tests.conftest import make_client
+from tests.conftest import CONTACT, make_client
 
 PASSWORD = "mot-de-passe-de-test-1234"       # valeur de test, jamais utilisée hors des tests
 HASH = hash_password(PASSWORD)
@@ -147,7 +147,7 @@ def test_etat_complet_avec_les_tarifs_internes(admin):
 
 def test_les_commandes_sont_lues_avec_leurs_lignes_en_une_requete(admin, product_item, print_item):
     for _ in range(3):
-        assert admin.post("/api/orders", json={"items": [product_item, print_item]}).status_code == 201
+        assert admin.post("/api/orders", json={"contact": CONTACT, "items": [product_item, print_item]}).status_code == 201
     selects = []
     event.listen(admin.app.state.engine, "before_cursor_execute",
                  lambda conn, cur, statement, *rest: selects.append(statement) if statement.lstrip().upper().startswith("SELECT") else None)
@@ -292,3 +292,36 @@ def test_session_expiree_apres_la_duree_configuree():
     assert client.get("/api/admin/session").status_code == 200
     time.sleep(1.2)
     assert client.get("/api/admin/session").status_code == 401
+
+
+# ── Commandes : coordonnées du client et droit à l'effacement ──────────────
+def test_les_coordonnees_du_client_sont_visibles_du_seul_administrateur(admin, product_item):
+    created = admin.post("/api/orders", json={"contact": {"email": "  Camille.Martin@Exemple.FR ", "name": " Camille\x00 Martin "}, "items": [product_item]})
+    assert created.status_code == 201
+    assert "exemple" not in created.text.lower()     # la réponse publique ne renvoie pas les coordonnées
+    order = admin.get("/api/admin/orders").json()["orders"][0]
+    assert order["customerEmail"] == "camille.martin@exemple.fr" and order["customerName"] == "Camille Martin"
+    admin.post("/api/admin/logout", json={})
+    assert admin.get("/api/admin/orders").status_code == 401
+
+
+def test_supprimer_une_commande_efface_aussi_ses_lignes_et_ses_coordonnees(admin, product_item, print_item):
+    from sqlalchemy import func, select
+    from sqlalchemy.orm import Session
+
+    from app.models import Order, OrderLine
+
+    ids = [admin.post("/api/orders", json={"contact": CONTACT, "items": [product_item, print_item]}).json()["id"] for _ in range(2)]
+    assert admin.delete(f"/api/admin/orders/{ids[0]}").status_code == 204
+    with Session(admin.app.state.engine) as s:
+        assert s.scalar(select(func.count()).select_from(Order)) == 1
+        assert s.scalar(select(func.count()).select_from(OrderLine)) == 2
+    assert [o["id"] for o in admin.get("/api/admin/orders").json()["orders"]] == [ids[1]]
+    assert admin.delete(f"/api/admin/orders/{ids[0]}").status_code == 404
+    assert admin.delete("/api/admin/orders/pas-un-identifiant").status_code == 422
+    assert admin.delete(f"/api/admin/orders/{ids[1]}", headers={"origin": "https://pirate.example"}).status_code == 403
+
+
+def test_supprimer_une_commande_exige_une_session(anonymous, product_item):
+    order_id = anonymous.post("/api/orders", json={"contact": CONTACT, "items": [product_item]}).json()["id"]
+    assert anonymous.delete(f"/api/admin/orders/{order_id}").status_code == 401
