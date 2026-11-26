@@ -63,6 +63,8 @@ describe('administration — messages d’erreur', () => {
     expect(errorMessage(0, null)).toContain('Serveur injoignable');
     expect(errorMessage(401, { error: 'Connexion requise.' })).toContain('Session expirée');
     expect(errorMessage(429, {})).toContain('Trop de tentatives');
+    expect(errorMessage(403, { error: 'Mot de passe actuel incorrect.' })).toBe('Mot de passe actuel incorrect.');
+    expect(errorMessage(403, { error: 'Origine refusée.' })).toBe('Origine refusée.');
     expect(errorMessage(422, { error: 'Requête invalide.', fields: ['priceCents', 'name'] })).toBe('Saisie refusée : priceCents, name.');
     expect(errorMessage(422, { error: 'Requête invalide.', fields: [] })).toBe('Requête invalide.');
     expect(errorMessage(409, { error: 'Impossible de supprimer le dernier élément.' })).toBe('Impossible de supprimer le dernier élément.');

@@ -8,8 +8,12 @@ Fonctionnalité: Régler soi-même les prix et le catalogue
   Scénario: L'administration reste fermée sans le bon mot de passe
     Étant donné que je suis sur la page d'administration
     Quand je saisis le mot de passe administrateur "ce-n-est-pas-le-bon"
-    Alors l'administration affiche le message "Mot de passe incorrect."
+    Alors l'administration affiche le message "Identifiant ou mot de passe incorrect."
     Et les réglages de l'atelier ne sont pas visibles
+
+  Scénario: Les identifiants de départ sont signalés comme provisoires
+    Étant donné que je suis connecté à l'administration
+    Alors l'administration m'invite à remplacer les identifiants de départ
 
   Scénario: Un visiteur ne peut pas lire les réglages sans être connecté
     Quand un visiteur interroge directement les réglages de l'administration

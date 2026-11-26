@@ -28,9 +28,9 @@ Ensuite, ouvrez le dossier **`installation`** et lancez le script :
 | **Windows** | Clic droit sur `installer.ps1` → **Exécuter avec PowerShell** |
 | **Linux, macOS** | Dans un terminal ouvert dans ce dossier : `sh installer.sh` |
 
-Le script vous pose **une seule question** — le mot de passe que vous voulez pour
-l'administration (12 caractères minimum) — puis il télécharge le logiciel, crée la base de
-données, démarre le site et affiche son adresse : **http://localhost:8000**.
+Le script vous demande **l'identifiant et le mot de passe** que vous voulez pour
+l'administration (mot de passe de 12 caractères minimum), puis il télécharge le logiciel, crée la
+base de données, démarre le site et affiche son adresse : **http://localhost:8000**.
 
 Rien n'est à compiler. Votre mot de passe n'est écrit nulle part : seule son empreinte est
 conservée. Pour mettre à jour le site ou changer ce mot de passe, relancez simplement le script.
@@ -46,7 +46,12 @@ Le détail (arrêt, sauvegarde, ouverture sur Internet) est dans
 ## 2. Utiliser l'administration
 
 Allez sur **http://localhost:8000/admin** (lien « Administration » en bas de chaque page) et
-entrez votre mot de passe. La session se ferme seule au bout de 8 heures.
+entrez votre identifiant et votre mot de passe. La session se ferme seule au bout de 8 heures.
+
+**Si le site vous a été livré déjà installé**, des identifiants de départ vous ont été remis par
+la personne qui l'a installé. Un bandeau vous rappelle alors de les remplacer : ouvrez l'onglet
+**Compte**, choisissez votre identifiant et un mot de passe de 12 caractères ou plus, confirmez
+avec le mot de passe actuel. Faites-le avant d'ouvrir le site au public.
 
 | Onglet | Ce que vous pouvez faire |
 |---|---|
@@ -55,7 +60,8 @@ entrez votre mot de passe. La session se ferme seule au bout de 8 heures.
 | **Matières** | Prix au kilo, densité, vitesse d'impression relative, description affichée au client. |
 | **Qualités** | Les hauteurs de couche proposées (rapide, standard, fin…). |
 | **Couleurs** | Les teintes proposées. |
-| **Commandes** | Les 100 dernières commandes, avec leur détail et leur total. |
+| **Commandes** | Les 100 dernières commandes : détail, total, e-mail du client pour le recontacter ; suppression d'une commande et de ses coordonnées. |
+| **Compte** | Changer votre identifiant et votre mot de passe. Mot de passe oublié : relancez le script d'installation. |
 
 Trois choses à retenir :
 
@@ -100,9 +106,10 @@ Deux fichiers d'essai sont fournis dans le dossier `example` : `potence.stl` et 
 |---|---|
 | Paiement en ligne | Non branché. Il faudra un prestataire de paiement et un compte à votre nom. |
 | Vérification des pièces sur mesure | Le prix repose sur des mesures faites dans le navigateur du client. Chaque commande concernée est marquée « Mesures à vérifier » : contrôlez le fichier avant de fabriquer. |
-| Suivi des commandes | L'administration les affiche ; elle ne permet pas encore de changer leur état ni d'écrire au client. |
+| Suivi des commandes | L'administration affiche les commandes et l'e-mail du client ; elle ne permet pas encore de changer leur état ni d'envoyer des e-mails : vous écrivez au client depuis votre messagerie. |
 | Impression résine et découpe laser | Annoncées « bientôt » sur le site, pas encore chiffrées. |
-| Comptes clients | Aucun : le site ne collecte aucune donnée personnelle pour l'instant. |
+| Comptes clients | Aucun. La seule donnée personnelle collectée est l'e-mail (et le nom, facultatif) laissé à la commande. |
+| Mentions légales, CGV, politique de confidentialité | À rédiger et à ajouter par vos soins : elles sont obligatoires pour vendre en ligne, et le site collecte un e-mail. |
 
 ---
 

@@ -227,7 +227,7 @@ def test_outil_mot_de_passe_refuse_saisies_differentes_ou_trop_courtes(monkeypat
 def test_position_choisie_a_la_creation():
     from tests.functional.test_admin import HASH, PASSWORD, PRODUCT
     client = make_client(admin_password_hash=HASH)
-    client.post("/api/admin/login", json={"password": PASSWORD})
+    client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD})
     assert client.put("/api/admin/products/premier", json={**PRODUCT, "position": 0}).json()["position"] == 0
     assert client.put("/api/admin/products/suivant", json=PRODUCT).json()["position"] == 8
 

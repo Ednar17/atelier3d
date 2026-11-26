@@ -21,6 +21,8 @@ class Settings:
     catalog_ttl_seconds: float = 60
     # Empreinte du mot de passe administrateur (python -m app.admin_password). Vide : /admin désactivé.
     admin_password_hash: str = ""
+    # Identifiant de départ de l'administrateur (il le change ensuite depuis l'écran « Compte »).
+    admin_username: str = "admin"
     admin_session_hours: float = 8
     admin_login_limit_per_minute: int = 5
 
@@ -38,6 +40,7 @@ def load_settings() -> Settings:
         order_limit_per_minute=int(env.get("ORDER_LIMIT_PER_MINUTE", defaults.order_limit_per_minute)),
         catalog_ttl_seconds=max(0.0, float(env.get("CATALOG_TTL_SECONDS", defaults.catalog_ttl_seconds))),
         admin_password_hash=env.get("ADMIN_PASSWORD_HASH", "").strip(),
+        admin_username=env.get("ADMIN_USERNAME", "").strip() or defaults.admin_username,
         admin_session_hours=float(env.get("ADMIN_SESSION_HOURS", defaults.admin_session_hours)),
         admin_login_limit_per_minute=int(env.get("ADMIN_LOGIN_LIMIT_PER_MINUTE", defaults.admin_login_limit_per_minute)),
     )

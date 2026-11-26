@@ -56,15 +56,21 @@ if (-not $settings['POSTGRES_PASSWORD']) {
 # Installation automatisée (sans personne devant l'écran) : la variable d'environnement
 # ATELIER3D_ADMIN_PASSWORD fournit le mot de passe ; aucune question n'est alors posée.
 $unattended = [bool]$env:ATELIER3D_ADMIN_PASSWORD
+$reset = $false
 $ask = $unattended -or -not $settings['ADMIN_PASSWORD_HASH']
 if (-not $ask) {
     $ask = (Read-Host 'Un mot de passe d''administration existe déjà. Le changer ? (o/N)') -match '^[oOyY]'
 }
 while ($ask) {
     if ($unattended) {
+        if ($env:ATELIER3D_ADMIN_USERNAME) { $settings['ADMIN_USERNAME'] = $env:ATELIER3D_ADMIN_USERNAME }
         $first = $env:ATELIER3D_ADMIN_PASSWORD
         if ($first.Length -lt 12) { Stop-Install 'ATELIER3D_ADMIN_PASSWORD doit faire 12 caractères minimum.' }
     } else {
+        $proposed = if ($settings['ADMIN_USERNAME']) { $settings['ADMIN_USERNAME'] } else { 'admin' }
+        $typed = (Read-Host "Identifiant de l'administrateur (Entrée pour « $proposed »)").Trim()
+        if ($typed -and $typed -notmatch '^[A-Za-z0-9._@-]{3,64}$') { Write-Host 'Identifiant invalide : 3 à 64 lettres, chiffres, point, tiret ou arobase.' -ForegroundColor Yellow; continue }
+        $settings['ADMIN_USERNAME'] = if ($typed) { $typed } else { $proposed }
         $first = Read-Secret 'Choisissez le mot de passe d''administration (12 caractères minimum, rien ne s''affiche)'
         if ($first.Length -lt 12) { Write-Host 'Trop court : 12 caractères minimum.' -ForegroundColor Yellow; continue }
         if ($first -cne (Read-Secret 'Confirmez-le')) { Write-Host 'Les deux saisies diffèrent.' -ForegroundColor Yellow; continue }
@@ -76,6 +82,7 @@ while ($ask) {
     $first = $null
     if ($LASTEXITCODE -ne 0 -or "$hash" -notmatch '^scrypt:') { Stop-Install 'Le mot de passe n''a pas pu être enregistré.' }
     $settings['ADMIN_PASSWORD_HASH'] = "$hash".Trim()
+    $reset = $true
     $ask = $false
 }
 
@@ -89,11 +96,17 @@ Write-Host 'Démarrage du site...'
 docker compose up -d --wait
 if ($LASTEXITCODE -ne 0) { Stop-Install 'Le site n''a pas démarré. Lancez « docker compose logs web » dans ce dossier pour voir pourquoi.' }
 
+# Identifiants (re)choisis ici : ils remplacent ceux qui auraient été changés depuis l'écran « Compte ».
+# C'est aussi la réponse à un mot de passe oublié.
+if ($reset) { docker compose exec -T db psql -q -U atelier3d -d atelier3d -c "DELETE FROM admin_account" *> $null }
+
 $port = if ($settings['PORT']) { $settings['PORT'] } else { '8000' }
 Write-Host ''
 Write-Host 'Atelier 3D est installé et démarré.' -ForegroundColor Green
 Write-Host "  Le site           : http://localhost:$port"
 Write-Host "  L'administration  : http://localhost:$port/admin"
+$login = if ($settings['ADMIN_USERNAME']) { $settings['ADMIN_USERNAME'] } else { 'admin' }
+Write-Host "  Identifiant       : $login (modifiable ensuite dans l'onglet Compte)"
 Write-Host ''
 Write-Host 'Il redémarre tout seul avec l''ordinateur (tant que Docker Desktop se lance au démarrage).'
 Write-Host 'Pour l''arrêter : docker compose down     Pour le mettre à jour : relancez ce script.'

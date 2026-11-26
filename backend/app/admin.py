@@ -15,7 +15,8 @@ from pydantic import Field, StrictBool, StrictInt, StrictStr, field_validator, m
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
-from .admin_auth import COOKIE, issue_token, token_is_valid, verify_password
+from .account import AccountError, Credentials, change_credentials, check_login, current_credentials
+from .admin_auth import COOKIE, MIN_PASSWORD_LENGTH, issue_token, token_is_valid
 from .catalog import CatalogCache
 from .models import Color, Material, Order, PricingRules, Product, Quality
 from .schemas import MAX_QTY, OrderLineOut, Ref, _In, _Out
@@ -45,8 +46,24 @@ Position = Annotated[StrictInt, Field(ge=0, le=10_000)]
 
 
 # ── Entrées ────────────────────────────────────────────────────────────────
+Username = Annotated[StrictStr, Field(min_length=3, max_length=64, pattern=r"^[A-Za-z0-9._@-]+$")]
+
+
 class LoginIn(_In):
+    username: Annotated[StrictStr, Field(min_length=1, max_length=64)]
     password: Annotated[StrictStr, Field(min_length=1, max_length=1024)]
+
+
+class AccountIn(_In):
+    current_password: Annotated[StrictStr, Field(min_length=1, max_length=1024)]
+    username: Username
+    new_password: Annotated[StrictStr, Field(min_length=MIN_PASSWORD_LENGTH, max_length=1024)] | None = None
+
+
+class AccountOut(_Out):
+    authenticated: bool = True
+    username: str
+    provisional: bool      # identifiants de départ encore en place : à remplacer
 
 
 class DiscountTier(_In):
@@ -197,17 +214,20 @@ RESOURCES = (
 
 def build_admin_router(settings: Settings, get_session: Callable, catalog_cache: CatalogCache,
                        write_guards: Sequence) -> APIRouter:
-    stored_hash = settings.admin_password_hash
     login_limit = RateLimiter(settings.admin_login_limit_per_minute, trust_proxy=settings.trust_proxy)
 
-    def enabled() -> None:
+    def credentials(session: Session = Depends(get_session)) -> Credentials:
+        # Lus à chaque requête d'administration : un changement de compte vaut immédiatement.
+        found = current_credentials(session, settings)
         # Sans mot de passe configuré, l'administration n'existe pas : même réponse qu'une URL inconnue.
-        if not stored_hash:
+        if not found.enabled:
             raise HTTPException(404, "Introuvable")
+        return found
 
-    def require_admin(request: Request) -> None:
-        if not token_is_valid(request.cookies.get(COOKIE), stored_hash):
+    def require_admin(request: Request, account: Credentials = Depends(credentials)) -> Credentials:
+        if not token_is_valid(request.cookies.get(COOKIE), account.password_hash):
             raise HTTPException(401, "Connexion requise.")
+        return account
 
     def is_https(request: Request) -> bool:
         forwarded = settings.trust_proxy and request.headers.get("x-forwarded-proto") == "https"
@@ -218,30 +238,47 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
         catalog_cache.invalidate()
         log.info("administration : %s %s", action, target)
 
-    router = APIRouter(prefix="/admin", dependencies=[Depends(enabled)])
+    router = APIRouter(prefix="/admin", dependencies=[Depends(credentials)])
     guarded = [Depends(require_admin)]
     writes = [Depends(require_admin), *write_guards]
     # Une suppression n'a pas de corps JSON : session + contrôle de l'origine suffisent.
     deletes = [Depends(require_admin), Depends(same_origin)]
 
+    def open_session(request: Request, response: Response, password_hash: str) -> None:
+        lifetime = int(settings.admin_session_hours * 3600)
+        response.set_cookie(COOKIE, issue_token(password_hash, lifetime), max_age=lifetime, path="/api/admin",
+                            httponly=True, samesite="strict", secure=is_https(request))
+
     # ── Session ──
     @router.post("/login", status_code=204, dependencies=[Depends(login_limit), *write_guards])
-    def login(body: LoginIn, request: Request, response: Response):
-        if not verify_password(body.password, stored_hash):
+    def login(body: LoginIn, request: Request, response: Response, account: Credentials = Depends(credentials)):
+        if not check_login(account, body.username, body.password):
             log.warning("administration : échec de connexion depuis %s", request.client.host if request.client else "inconnu")
-            raise HTTPException(401, "Mot de passe incorrect.")
-        lifetime = int(settings.admin_session_hours * 3600)
-        response.set_cookie(COOKIE, issue_token(stored_hash, lifetime), max_age=lifetime, path="/api/admin",
-                            httponly=True, samesite="strict", secure=is_https(request))
+            raise HTTPException(401, "Identifiant ou mot de passe incorrect.")    # sans dire lequel
+        open_session(request, response, account.password_hash)
         log.info("administration : connexion")
 
     @router.post("/logout", status_code=204, dependencies=[Depends(same_origin)])
     def logout(response: Response):
         response.delete_cookie(COOKIE, path="/api/admin", httponly=True, samesite="strict")
 
-    @router.get("/session", dependencies=guarded)
-    def session_status():
-        return {"authenticated": True}
+    @router.get("/session", response_model=AccountOut)
+    def session_status(account: Credentials = Depends(require_admin)):
+        return AccountOut(username=account.username, provisional=account.provisional)
+
+    # ── Compte ──
+    @router.put("/account", response_model=AccountOut, dependencies=[Depends(login_limit), *writes])
+    def update_account(body: AccountIn, request: Request, response: Response, session: Session = Depends(get_session)):
+        try:
+            updated = change_credentials(session, settings, current_password=body.current_password,
+                                         username=body.username, new_password=body.new_password)
+        except AccountError as error:
+            raise HTTPException(error.status, error.message) from error
+        session.commit()
+        # Le changement de mot de passe invalide toutes les sessions : on rouvre celle de l'auteur.
+        open_session(request, response, updated.password_hash)
+        log.info("administration : changement des identifiants")
+        return AccountOut(username=updated.username, provisional=False)
 
     # ── Lecture ──
     @router.get("/state", response_model=AdminState, dependencies=guarded)

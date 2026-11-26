@@ -67,6 +67,16 @@ class PricingRules(Base):
         "support_removal_fee_cents >= 0 AND min_unit_cents >= 0 AND waste_factor >= 1"),)
 
 
+class AdminAccount(Base):
+    """Identifiants choisis par l'administrateur depuis l'écran « Compte » : une seule ligne (id = 1).
+    Tant qu'elle n'existe pas, ce sont les identifiants de la configuration qui valent."""
+    __tablename__ = "admin_account"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    username: Mapped[str] = mapped_column(String(64))
+    password_hash: Mapped[str] = mapped_column(String(200))   # empreinte scrypt, jamais le mot de passe
+    __table_args__ = (CheckConstraint("id = 1"),)
+
+
 class Order(Base):
     __tablename__ = "orders"
     # Identifiant aléatoire (UUID v4) : impossible à deviner ou à énumérer.

@@ -29,7 +29,7 @@ def anonymous():
 @pytest.fixture
 def admin():
     client = admin_client()
-    assert client.post("/api/admin/login", json={"password": PASSWORD}).status_code == 204
+    assert client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD}).status_code == 204
     return client
 
 
@@ -62,7 +62,7 @@ def test_jeton_de_session_signe_et_a_duree_limitee():
 def test_sans_mot_de_passe_configure_l_administration_n_existe_pas(client):
     for method, path in (("get", "/api/admin/state"), ("get", "/api/admin/session"), ("get", "/api/admin/orders")):
         assert getattr(client, method)(path).status_code == 404
-    assert client.post("/api/admin/login", json={"password": PASSWORD}).status_code == 404
+    assert client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD}).status_code == 404
 
 
 def test_toutes_les_routes_exigent_une_session(anonymous):
@@ -78,35 +78,35 @@ def test_toutes_les_routes_exigent_une_session(anonymous):
 
 
 def test_connexion_refusee_avec_un_mauvais_mot_de_passe(anonymous):
-    r = anonymous.post("/api/admin/login", json={"password": "pas-le-bon-mot-de-passe"})
+    r = anonymous.post("/api/admin/login", json={"username": "admin", "password": "pas-le-bon-mot-de-passe"})
     assert r.status_code == 401 and "set-cookie" not in r.headers
     assert anonymous.get("/api/admin/state").status_code == 401
-    assert anonymous.post("/api/admin/login", json={"password": ""}).status_code == 422
-    assert anonymous.post("/api/admin/login", json={"password": PASSWORD, "admin": True}).status_code == 422
+    assert anonymous.post("/api/admin/login", json={"username": "admin", "password": ""}).status_code == 422
+    assert anonymous.post("/api/admin/login", json={"username": "admin", "password": PASSWORD, "admin": True}).status_code == 422
 
 
 def test_cookie_de_session_protege(anonymous):
-    r = anonymous.post("/api/admin/login", json={"password": PASSWORD})
+    r = anonymous.post("/api/admin/login", json={"username": "admin", "password": PASSWORD})
     cookie = r.headers["set-cookie"]
     assert cookie.startswith(f"{COOKIE}=")
     assert "HttpOnly" in cookie and "SameSite=strict" in cookie and "Path=/api/admin" in cookie
     assert "Secure" not in cookie                                    # HTTP local
     assert PASSWORD not in cookie and HASH not in cookie
-    assert anonymous.get("/api/admin/session").json() == {"authenticated": True}
+    assert anonymous.get("/api/admin/session").json() == {"authenticated": True, "username": "admin", "provisional": True}
 
 
 def test_cookie_secure_derriere_un_proxy_https():
     client = admin_client(trust_proxy=True)
-    r = client.post("/api/admin/login", json={"password": PASSWORD}, headers={"x-forwarded-proto": "https"})
+    r = client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD}, headers={"x-forwarded-proto": "https"})
     assert "Secure" in r.headers["set-cookie"]
 
 
 def test_les_tentatives_de_connexion_sont_limitees():
     client = admin_client(admin_login_limit_per_minute=3)
-    codes = [client.post("/api/admin/login", json={"password": f"essai-numero-{i}"}).status_code for i in range(5)]
+    codes = [client.post("/api/admin/login", json={"username": "admin", "password": f"essai-numero-{i}"}).status_code for i in range(5)]
     assert codes == [401, 401, 401, 429, 429]
     # Même le bon mot de passe attend la fin de la fenêtre : la force brute est plafonnée.
-    assert client.post("/api/admin/login", json={"password": PASSWORD}).status_code == 429
+    assert client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD}).status_code == 429
 
 
 def test_deconnexion(admin):
@@ -125,7 +125,7 @@ def test_ecritures_refusees_depuis_un_autre_site_ou_sans_json(admin):
     pirate = {"origin": "https://pirate.example"}
     assert admin.put("/api/admin/pricing", json=PRICING, headers=pirate).status_code == 403
     assert admin.delete("/api/admin/products/crochet", headers=pirate).status_code == 403
-    assert admin.post("/api/admin/login", json={"password": PASSWORD}, headers=pirate).status_code == 403
+    assert admin.post("/api/admin/login", json={"username": "admin", "password": PASSWORD}, headers=pirate).status_code == 403
     assert admin.put("/api/admin/pricing", content="x", headers={"content-type": "text/plain"}).status_code == 415
     assert "crochet" in {p["id"] for p in admin.get("/api/admin/state").json()["products"]}
 
@@ -155,13 +155,13 @@ def test_les_commandes_sont_lues_avec_leurs_lignes_en_une_requete(admin, product
     assert data["total"] == 3 and len(data["orders"]) == 3
     assert all(len(o["lines"]) == 2 and o["status"] == "pending_payment" for o in data["orders"])
     assert data["orders"][0]["lines"][0]["name"] == "Crochet mural"
-    assert len(selects) == 2          # une jointure commandes + lignes, et le compte total
+    assert len(selects) == 3          # le compte administrateur, une jointure commandes + lignes, le total
 
 
 # ── Tarifs ─────────────────────────────────────────────────────────────────
 def test_modifier_les_tarifs_change_les_devis_immediatement(print_item):
     client = admin_client(catalog_ttl_seconds=60)                    # cache actif, comme en production
-    client.post("/api/admin/login", json={"password": PASSWORD})
+    client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD})
     quote = lambda: client.post("/api/quotes/print", json={k: print_item[k] for k in ("geometry", "options", "qty")}).json()
     before = quote()
     assert client.put("/api/admin/pricing", json={**PRICING, "machineHourlyCents": 500, "setupFeeCents": 450}).status_code == 200
@@ -288,7 +288,7 @@ def test_une_panne_pendant_l_enregistrement_ne_laisse_rien(admin, monkeypatch):
 
 def test_session_expiree_apres_la_duree_configuree():
     client = admin_client(admin_session_hours=1 / 3600)             # une seconde
-    client.post("/api/admin/login", json={"password": PASSWORD})
+    client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD})
     assert client.get("/api/admin/session").status_code == 200
     time.sleep(1.2)
     assert client.get("/api/admin/session").status_code == 401
@@ -325,3 +325,101 @@ def test_supprimer_une_commande_efface_aussi_ses_lignes_et_ses_coordonnees(admin
 def test_supprimer_une_commande_exige_une_session(anonymous, product_item):
     order_id = anonymous.post("/api/orders", json={"contact": CONTACT, "items": [product_item]}).json()["id"]
     assert anonymous.delete(f"/api/admin/orders/{order_id}").status_code == 401
+
+
+# ── Compte : identifiant, et changement des identifiants par l'administrateur ──
+NEW_PASSWORD = "un-nouveau-mot-de-passe-solide"
+
+
+def test_il_faut_le_bon_identifiant_et_le_bon_mot_de_passe(anonymous):
+    for username, password in (("autre", PASSWORD), ("admin", "mauvais-mot-de-passe"), ("autre", "mauvais-mot-de-passe")):
+        r = anonymous.post("/api/admin/login", json={"username": username, "password": password})
+        assert r.status_code == 401
+        assert r.json() == {"error": "Identifiant ou mot de passe incorrect."}     # ne dit pas lequel
+    assert anonymous.post("/api/admin/login", json={"username": " ADMIN ", "password": PASSWORD}).status_code == 204   # casse et espaces tolérés
+    assert anonymous.post("/api/admin/login", json={"password": PASSWORD}).status_code == 422                            # identifiant obligatoire
+
+
+def test_identifiant_de_depart_configurable():
+    client = make_client(admin_password_hash=HASH, admin_username="gerant")
+    assert client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD}).status_code == 401
+    assert client.post("/api/admin/login", json={"username": "gerant", "password": PASSWORD}).status_code == 204
+    assert client.get("/api/admin/session").json() == {"authenticated": True, "username": "gerant", "provisional": True}
+
+
+def test_l_administrateur_remplace_ses_identifiants_de_depart(admin):
+    change = {"currentPassword": PASSWORD, "username": "camille", "newPassword": NEW_PASSWORD}
+    r = admin.put("/api/admin/account", json=change)
+    assert r.status_code == 200 and r.json() == {"authenticated": True, "username": "camille", "provisional": False}
+    assert NEW_PASSWORD not in r.text and "scrypt" not in r.text
+    # Sa session reste ouverte, avec les nouveaux identifiants…
+    assert admin.get("/api/admin/session").json() == {"authenticated": True, "username": "camille", "provisional": False}
+    # …et les anciens ne fonctionnent plus, même après un redémarrage (ils sont en base).
+    admin.post("/api/admin/logout", json={})
+    assert admin.post("/api/admin/login", json={"username": "admin", "password": PASSWORD}).status_code == 401
+    assert admin.post("/api/admin/login", json={"username": "camille", "password": PASSWORD}).status_code == 401
+    assert admin.post("/api/admin/login", json={"username": "camille", "password": NEW_PASSWORD}).status_code == 204
+
+
+def test_changer_le_mot_de_passe_ferme_les_autres_sessions(admin):
+    other = TestClientOnSameApp(admin)
+    assert other.post("/api/admin/login", json={"username": "admin", "password": PASSWORD}).status_code == 204
+    assert admin.put("/api/admin/account", json={"currentPassword": PASSWORD, "username": "admin", "newPassword": NEW_PASSWORD}).status_code == 200
+    assert other.get("/api/admin/state").status_code == 401          # l'autre navigateur est déconnecté
+    assert admin.get("/api/admin/state").status_code == 200          # celui qui a fait le changement reste connecté
+
+
+def test_changer_seulement_l_identifiant_une_fois_le_compte_personnalise(admin):
+    admin.put("/api/admin/account", json={"currentPassword": PASSWORD, "username": "camille", "newPassword": NEW_PASSWORD})
+    r = admin.put("/api/admin/account", json={"currentPassword": NEW_PASSWORD, "username": "camille.martin"})
+    assert r.status_code == 200 and r.json()["username"] == "camille.martin"
+    assert admin.put("/api/admin/account", json={"currentPassword": NEW_PASSWORD, "username": "camille.martin"}).json() == {"error": "Aucun changement demandé."}
+
+
+@pytest.mark.parametrize("change,status,message", [
+    ({"currentPassword": "pas-le-bon", "username": "camille", "newPassword": NEW_PASSWORD}, 403, "Mot de passe actuel incorrect."),
+    ({"currentPassword": PASSWORD, "username": "camille"}, 422, "Choisissez un nouveau mot de passe pour remplacer le mot de passe provisoire."),
+    ({"currentPassword": PASSWORD, "username": "camille", "newPassword": PASSWORD}, 422, "Le nouveau mot de passe doit être différent de l'actuel."),
+    ({"currentPassword": PASSWORD, "username": "camille", "newPassword": "trop-court"}, 422, "Requête invalide."),
+    ({"currentPassword": PASSWORD, "username": "ab", "newPassword": NEW_PASSWORD}, 422, "Requête invalide."),
+    ({"currentPassword": PASSWORD, "username": "<script>", "newPassword": NEW_PASSWORD}, 422, "Requête invalide."),
+    ({"currentPassword": PASSWORD, "username": "camille", "newPassword": NEW_PASSWORD, "role": "superadmin"}, 422, "Requête invalide."),
+    ({"username": "camille", "newPassword": NEW_PASSWORD}, 422, "Requête invalide."),
+])
+def test_changements_de_compte_refuses_sans_rien_modifier(admin, change, status, message):
+    r = admin.put("/api/admin/account", json=change)
+    assert r.status_code == status and r.json()["error"] == message
+    assert admin.get("/api/admin/session").json() == {"authenticated": True, "username": "admin", "provisional": True}
+
+
+def test_le_changement_de_compte_exige_une_session_et_la_meme_origine(anonymous, admin):
+    change = {"currentPassword": PASSWORD, "username": "pirate", "newPassword": NEW_PASSWORD}
+    assert anonymous.put("/api/admin/account", json=change).status_code == 401
+    assert admin.put("/api/admin/account", json=change, headers={"origin": "https://pirate.example"}).status_code == 403
+    assert admin.get("/api/admin/session").json()["username"] == "admin"
+
+
+def test_les_essais_sur_le_mot_de_passe_actuel_sont_limites():
+    client = admin_client(admin_login_limit_per_minute=3)
+    client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD})
+    codes = [client.put("/api/admin/account", json={"currentPassword": f"essai-{i}", "username": "x-y-z", "newPassword": NEW_PASSWORD}).status_code for i in range(4)]
+    assert codes == [403, 403, 429, 429]             # la connexion a déjà compté pour un essai
+
+
+def test_une_panne_pendant_le_changement_laisse_les_anciens_identifiants(admin, monkeypatch):
+    from sqlalchemy.orm import Session
+
+    def failing_commit(self):
+        raise RuntimeError("base injoignable")
+
+    monkeypatch.setattr(Session, "commit", failing_commit)
+    assert admin.put("/api/admin/account", json={"currentPassword": PASSWORD, "username": "camille", "newPassword": NEW_PASSWORD}).status_code == 500
+    monkeypatch.undo()
+    admin.post("/api/admin/logout", json={})
+    assert admin.post("/api/admin/login", json={"username": "admin", "password": PASSWORD}).status_code == 204
+
+
+def TestClientOnSameApp(client):
+    """Un second navigateur (cookies séparés) sur la même application."""
+    from fastapi.testclient import TestClient
+    return TestClient(client.app, raise_server_exceptions=False)

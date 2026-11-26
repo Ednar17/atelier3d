@@ -270,3 +270,9 @@ button, input, select { font: inherit; color: inherit; }
 .contact-note { margin: 6px 0 12px; }
 .admin-order .contact { margin-top: 4px; }
 .admin-order .row .btn { margin-left: 12px; }
+
+/* Compte administrateur */
+.notice.warn { border-color: #ffb02e80; background: #ffb02e14; }
+.admin-account { max-width: 420px; display: grid; gap: 6px; }
+.admin-account .field { margin-top: 10px; }
+.admin-account .btn { margin-top: 14px; justify-self: start; }

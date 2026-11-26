@@ -4,10 +4,11 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { Observable } from 'rxjs';
 import { KINDS, KindDef, centsToEuros, emptyItem, errorMessage, eurosToCents, slugify, toBody, toNumber } from '../core/admin-fields';
 import { euro } from '../core/format';
-import { AdminItem, AdminOrder, AdminOrders, AdminPricing, AdminService, AdminState } from '../services/admin.service';
+import { AdminAccount, AdminItem, AdminOrder, AdminOrders, AdminPricing, AdminService, AdminState } from '../services/admin.service';
 import { ApiService } from '../services/api.service';
 
-type Tab = 'pricing' | 'orders' | KindDef['kind'];
+type Tab = 'pricing' | 'orders' | 'account' | KindDef['kind'];
+const MIN_PASSWORD = 12;
 const PRICING_FIELDS: { key: keyof AdminPricing; id: string; label: string; hint: string }[] = [
   { key: 'machineHourlyCents', id: 'p-machine', label: 'Heure machine (€)', hint: 'Facturée au temps d’impression estimé.' },
   { key: 'setupFeeCents', id: 'p-setup', label: 'Préparation (€)', hint: 'Une fois par référence commandée.' },
@@ -31,6 +32,8 @@ export class AdminComponent {
 
   /** null : vérification en cours ; false : formulaire de connexion ; true : connecté. */
   authenticated = signal<boolean | null>(null);
+  /** Compte connecté : identifiant, et s'il s'agit encore des identifiants de départ. */
+  account = signal<AdminAccount | null>(null);
   unavailable = signal(false);
   busy = signal(false);
   message = signal<{ text: string; error: boolean } | null>(null);
@@ -43,7 +46,7 @@ export class AdminComponent {
 
   constructor() {
     this.admin.session().subscribe({
-      next: () => this.enter(),
+      next: (account) => this.enter(account),
       error: (e: HttpErrorResponse) => {
         this.unavailable.set(e.status === 404);
         this.authenticated.set(false);
@@ -52,26 +55,53 @@ export class AdminComponent {
   }
 
   // ── Session ──
-  login(event: Event, password: HTMLInputElement): void {
+  login(event: Event, username: HTMLInputElement, password: HTMLInputElement): void {
     event.preventDefault();
-    if (this.busy() || !password.value) return;
+    if (this.busy() || !username.value.trim() || !password.value) return;
     this.busy.set(true);
-    this.admin.login(password.value).subscribe({
-      next: () => { password.value = ''; this.busy.set(false); this.message.set(null); this.enter(); },
+    this.admin.login(username.value.trim(), password.value).subscribe({
+      next: () => {
+        password.value = '';
+        this.busy.set(false);
+        this.message.set(null);
+        this.admin.session().subscribe({ next: (account) => this.enter(account), error: (e) => this.fail(e) });
+      },
       error: (e: HttpErrorResponse) => { password.value = ''; this.busy.set(false); this.fail(e); },
     });
+  }
+
+  // ── Compte ──
+  /** Remplace identifiant et mot de passe. Les champs de mot de passe sont vidés dans tous les cas. */
+  saveAccount(event: Event, username: HTMLInputElement, fresh: HTMLInputElement, confirm: HTMLInputElement, current: HTMLInputElement): void {
+    event.preventDefault();
+    const [name, newPassword, currentPassword] = [username.value.trim(), fresh.value, current.value];
+    const problem =
+      !currentPassword ? 'Saisissez votre mot de passe actuel pour confirmer.'
+      : name.length < 3 ? 'L’identifiant doit faire au moins 3 caractères.'
+      : newPassword && newPassword.length < MIN_PASSWORD ? `Le nouveau mot de passe doit faire au moins ${MIN_PASSWORD} caractères.`
+      : newPassword !== confirm.value ? 'Les deux saisies du nouveau mot de passe diffèrent.'
+      : '';
+    if (problem) return this.message.set({ text: problem, error: true });
+    this.run(
+      this.admin.saveAccount({ currentPassword, username: name, ...(newPassword ? { newPassword } : {}) }),
+      'Identifiants enregistrés. Utilisez-les à votre prochaine connexion.',
+      (account) => this.account.set(account),
+      () => { fresh.value = ''; confirm.value = ''; current.value = ''; },
+    );
   }
 
   logout(): void {
     this.admin.logout().subscribe({ next: () => this.leave(), error: () => this.leave() });
   }
 
-  private enter(): void {
+  private enter(account: AdminAccount): void {
+    this.account.set(account);
     this.authenticated.set(true);
     this.reload();
   }
 
   private leave(): void {
+    this.account.set(null);
     this.authenticated.set(false);
     this.state.set(null);
     this.orders.set(null);
@@ -175,23 +205,24 @@ export class AdminComponent {
   }
 
   // ── Commun ──
-  private run<T>(call: Observable<T>, success: string, then: (result: T) => void): void {
+  private run<T>(call: Observable<T>, success: string, then: (result: T) => void, always: () => void = () => {}): void {
     if (this.busy()) return;
     this.busy.set(true);
     call.subscribe({
       next: (result) => {
+        always();
         this.busy.set(false);
         this.message.set({ text: success, error: false });
         then(result);
         this.api.refresh(true);   // la boutique et le configurateur de cet onglet voient le changement
       },
-      error: (e: HttpErrorResponse) => { this.busy.set(false); this.fail(e); },
+      error: (e: HttpErrorResponse) => { always(); this.busy.set(false); this.fail(e); },
     });
   }
 
   private fail(e: HttpErrorResponse): void {
     if (e.status === 401 && this.authenticated()) this.leave();
-    this.message.set({ text: e.status === 401 && !this.state() ? 'Mot de passe incorrect.' : errorMessage(e.status, e.error), error: true });
+    this.message.set({ text: e.status === 401 && !this.state() ? 'Identifiant ou mot de passe incorrect.' : errorMessage(e.status, e.error), error: true });
   }
 
   date(iso: string): string {

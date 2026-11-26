@@ -14,7 +14,7 @@ async function api(world, method, path, data) {
 }
 
 async function withAdminSession(world, action) {
-  await api(world, 'post', 'login', { password: ADMIN_PASSWORD });
+  await api(world, 'post', 'login', { username: 'admin', password: ADMIN_PASSWORD });
   try {
     return await action();
   } finally {
@@ -36,6 +36,7 @@ After({ tags: '@administration' }, async function () {
 
 async function login(world, password) {
   await world.page.goto(world.baseUrl + '/admin');
+  await world.page.locator('#admin-username').fill(world.adminUsername ?? 'admin');
   await world.page.locator('#admin-password').fill(password);
   await world.page.locator('#admin-login').click();
 }
@@ -51,6 +52,7 @@ Given('je suis sur la page d\'administration', async function () {
 });
 
 When('je saisis le mot de passe administrateur {string}', async function (password) {
+  await this.page.locator('#admin-username').fill('admin');
   await this.page.locator('#admin-password').fill(password);
   await this.page.locator('#admin-login').click();
 });
@@ -225,4 +227,11 @@ When('je supprime la commande la plus récente', async function () {
 Then('une commande de moins existe en base de données', async function () {
   await expect(this.page.locator(`#admin-orders .admin-order[data-id="${this.deletedOrder}"]`)).toHaveCount(0);
   expect(this.server.countOrders()).toBe(this.ordersBeforeDelete - 1);
+});
+
+Then('l\'administration m\'invite à remplacer les identifiants de départ', async function () {
+  await expect(this.page.locator('#admin-provisional')).toContainText('identifiants de départ');
+  await this.page.locator('#admin-provisional button').click();
+  await expect(this.page.locator('#acc-username')).toHaveValue('admin');
+  await expect(this.page.locator('#acc-current')).toBeVisible();
 });

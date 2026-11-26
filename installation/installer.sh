@@ -27,6 +27,8 @@ IMAGE="${ATELIER3D_IMAGE:-$(valeur ATELIER3D_IMAGE)}"
 IMAGE="${IMAGE:-ghcr.io/ednar17/atelier3d:latest}"
 BASE="$(valeur POSTGRES_PASSWORD)"
 ADMIN="$(valeur ADMIN_PASSWORD_HASH)"
+IDENTIFIANT="${ATELIER3D_ADMIN_USERNAME:-$(valeur ADMIN_USERNAME)}"
+IDENTIFIANT="${IDENTIFIANT:-admin}"
 
 # 3. Récupération du logiciel
 echo "Téléchargement du logiciel (quelques minutes la première fois)..."
@@ -42,6 +44,7 @@ esac
 # Installation automatisée (sans personne devant l'écran) : la variable d'environnement
 # ATELIER3D_ADMIN_PASSWORD fournit le mot de passe ; aucune question n'est alors posée.
 demander=oui
+remise_a_zero=non
 if [ -n "${ATELIER3D_ADMIN_PASSWORD:-}" ]; then
   [ "${#ATELIER3D_ADMIN_PASSWORD}" -ge 12 ] || arret "ATELIER3D_ADMIN_PASSWORD doit faire 12 caractères minimum."
 elif [ -n "$ADMIN" ]; then
@@ -53,6 +56,14 @@ while [ "$demander" = oui ]; do
   if [ -n "${ATELIER3D_ADMIN_PASSWORD:-}" ]; then
     premier="$ATELIER3D_ADMIN_PASSWORD"
   else
+  printf "Identifiant de l'administrateur (Entrée pour « %s ») : " "$IDENTIFIANT"
+  read -r saisi
+  if [ -n "$saisi" ]; then
+    case "$saisi" in
+      *[!A-Za-z0-9._@-]*|?|??) echo "Identifiant invalide : 3 à 64 lettres, chiffres, point, tiret ou arobase."; continue ;;
+    esac
+    IDENTIFIANT="$saisi"
+  fi
   printf "Choisissez le mot de passe d'administration (12 caractères minimum, rien ne s'affiche) : "
   stty -echo; read -r premier; stty echo; echo
   if [ "${#premier}" -lt 12 ]; then echo "Trop court : 12 caractères minimum."; continue; fi
@@ -64,15 +75,17 @@ while [ "$demander" = oui ]; do
   ADMIN="$(printf '%s\n' "$premier" | docker run --rm -i -w /app/backend "$IMAGE" python -c "import sys;from app.admin_auth import hash_password;print(hash_password(sys.stdin.buffer.readline().decode('utf-8-sig').rstrip('\r\n')))")" \
     || arret "Le mot de passe n'a pas pu être enregistré."
   premier=; second=
+  remise_a_zero=oui
   demander=non
 done
 
 # 6. Écriture des réglages (fichier .env, à ne jamais partager)
-autres="$( [ -f .env ] && grep -v '^#' .env | grep -v '^POSTGRES_PASSWORD=\|^ADMIN_PASSWORD_HASH=' || true )"
+autres="$( [ -f .env ] && grep -v '^#' .env | grep -v '^POSTGRES_PASSWORD=\|^ADMIN_PASSWORD_HASH=\|^ADMIN_USERNAME=' || true )"
 umask 077
 {
   echo "# Réglages d'Atelier 3D, créés par installer.sh. Ne partagez jamais ce fichier."
   echo "ADMIN_PASSWORD_HASH=$ADMIN"
+  echo "ADMIN_USERNAME=$IDENTIFIANT"
   echo "POSTGRES_PASSWORD=$BASE"
   [ -z "$autres" ] || printf '%s\n' "$autres"
 } > .env
@@ -81,12 +94,17 @@ umask 077
 echo "Démarrage du site..."
 docker compose up -d --wait || arret "Le site n'a pas démarré. Lancez « docker compose logs web » dans ce dossier pour voir pourquoi."
 
+# Identifiants (re)choisis ici : ils remplacent ceux qui auraient été changés depuis l'écran « Compte ».
+# C'est aussi la réponse à un mot de passe oublié.
+[ "$remise_a_zero" = non ] || docker compose exec -T db psql -q -U atelier3d -d atelier3d -c "DELETE FROM admin_account" >/dev/null 2>&1 || true
+
 PORT="$(valeur PORT)"; PORT="${PORT:-8000}"
 cat <<FIN
 
 Atelier 3D est installé et démarré.
   Le site           : http://localhost:$PORT
   L'administration  : http://localhost:$PORT/admin
+  Identifiant       : $IDENTIFIANT (modifiable ensuite dans l'onglet Compte)
 
 Il redémarre tout seul avec la machine (tant que Docker se lance au démarrage).
 Pour l'arrêter : docker compose down     Pour le mettre à jour : relancez ce script.

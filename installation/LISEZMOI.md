@@ -17,9 +17,9 @@ Un seul logiciel : **Docker**.
 | **Windows** | Clic droit sur `installer.ps1` → **Exécuter avec PowerShell**. |
 | **Linux, macOS** | Dans un terminal ouvert dans ce dossier : `sh installer.sh` |
 
-Le script vous pose **une seule question** : le mot de passe que vous voulez pour l'administration
-(12 caractères minimum ; rien ne s'affiche pendant la frappe, c'est normal). Il fait le reste et
-affiche l'adresse du site :
+Le script vous demande **l'identifiant et le mot de passe** que vous voulez pour l'administration
+(mot de passe de 12 caractères minimum ; rien ne s'affiche pendant la frappe, c'est normal). Il fait
+le reste et affiche l'adresse du site :
 
 - le site : **http://localhost:8000**
 - l'administration : **http://localhost:8000/admin**
@@ -29,7 +29,8 @@ affiche l'adresse du site :
 | Vous voulez… | Faites… |
 |---|---|
 | Mettre à jour le site | Relancez le script d'installation : il télécharge la dernière version et redémarre. Vos réglages et vos commandes sont conservés. |
-| Changer le mot de passe d'administration | Relancez le script et répondez `o` à la question « Le changer ? ». |
+| Changer vos identifiants | Dans l'administration, onglet **Compte** (il faut le mot de passe actuel). |
+| Mot de passe oublié | Relancez le script et répondez `o` à « Le changer ? » : les identifiants que vous y choisissez remplacent les anciens. |
 | Arrêter le site | Dans ce dossier : `docker compose down` |
 | Le redémarrer | Dans ce dossier : `docker compose up -d` |
 | Voir ce qui ne va pas | Dans ce dossier : `docker compose logs web` |

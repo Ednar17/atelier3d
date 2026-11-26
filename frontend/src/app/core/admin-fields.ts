@@ -81,6 +81,7 @@ export function errorMessage(status: number, body: unknown): string {
   if (status === 0) return 'Serveur injoignable. Réessayez dans un instant.';
   if (status === 401) return 'Session expirée : reconnectez-vous.';
   if (status === 429) return 'Trop de tentatives. Patientez une minute.';
+  if (status === 403 && typeof data.error === 'string' && data.error.startsWith('Mot de passe actuel')) return data.error;
   if (status === 422 && Array.isArray(data.fields) && data.fields.length) return `Saisie refusée : ${data.fields.join(', ')}.`;
   return typeof data.error === 'string' && data.error ? data.error : 'Enregistrement impossible.';
 }

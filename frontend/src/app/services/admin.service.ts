@@ -22,14 +22,18 @@ export interface AdminOrder {
   customerEmail: string; customerName: string; createdAt: string; lines: OrderLine[];
 }
 export interface AdminOrders { total: number; orders: AdminOrder[] }
+/** Compte connecté. provisional : identifiants de départ encore en place, à remplacer. */
+export interface AdminAccount { authenticated: boolean; username: string; provisional: boolean }
+export interface AccountChange { currentPassword: string; username: string; newPassword?: string }
 
 /** Appels de l'administration. La session tient dans un cookie HttpOnly : le code n'y a jamais accès. */
 @Injectable({ providedIn: 'root' })
 export class AdminService {
   private http = inject(HttpClient);
 
-  session(): Observable<unknown> { return this.http.get('api/admin/session'); }
-  login(password: string): Observable<void> { return this.http.post<void>('api/admin/login', { password }); }
+  session(): Observable<AdminAccount> { return this.http.get<AdminAccount>('api/admin/session'); }
+  login(username: string, password: string): Observable<void> { return this.http.post<void>('api/admin/login', { username, password }); }
+  saveAccount(change: AccountChange): Observable<AdminAccount> { return this.http.put<AdminAccount>('api/admin/account', change); }
   logout(): Observable<void> { return this.http.post<void>('api/admin/logout', {}); }
   state(): Observable<AdminState> { return this.http.get<AdminState>('api/admin/state'); }
   orders(): Observable<AdminOrders> { return this.http.get<AdminOrders>('api/admin/orders'); }

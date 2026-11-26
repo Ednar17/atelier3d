@@ -190,12 +190,13 @@ describe('boutique', () => {
 
 // ── Administration ─────────────────────────────────────────────────────────
 describe('écran d’administration', () => {
-  function open(session: 'ok' | 401 | 404 = 'ok') {
+  const ACCOUNT = { authenticated: true, username: 'admin', provisional: false };
+  function open(session: 'ok' | 'provisoire' | 401 | 404 = 'ok') {
     const context = setup(AdminComponent);
     flushConfig(context.http);
     const request = context.http.expectOne('api/admin/session');
-    if (session === 'ok') {
-      request.flush({ authenticated: true });
+    if (session === 'ok' || session === 'provisoire') {
+      request.flush({ ...ACCOUNT, provisional: session === 'provisoire' });
       context.http.expectOne('api/admin/state').flush(structuredClone(ADMIN_STATE));
     } else {
       request.flush({ error: 'x' }, { status: session, statusText: 'x' });
@@ -219,36 +220,126 @@ describe('écran d’administration', () => {
     expect(all(fixture, '#admin-password').length).toBe(0);
   });
 
-  it('demande le mot de passe, refuse le mauvais, vide le champ, puis ouvre les réglages', () => {
+  it('demande identifiant et mot de passe, refuse les mauvais, vide le mot de passe, puis ouvre les réglages', () => {
     const { fixture, http, c, el } = open(401);
     expect(all(fixture, '.admin-tabs').length).toBe(0);
+    const username = el.querySelector<HTMLInputElement>('#admin-username')!;
     const password = el.querySelector<HTMLInputElement>('#admin-password')!;
     const form = el.querySelector<HTMLFormElement>('form')!;
+    const submit = () => form.dispatchEvent(new Event('submit', { cancelable: true }));
 
-    form.dispatchEvent(new Event('submit', { cancelable: true }));        // champ vide : rien ne part
+    submit();                                        // champs vides : rien ne part
+    password.value = 'sans-identifiant';
+    submit();
+    username.value = '   ';
+    submit();
+    username.value = 'admin';
+    password.value = '';
+    submit();
     http.expectNone('api/admin/login');
 
     password.value = 'mauvais';
-    form.dispatchEvent(new Event('submit', { cancelable: true }));
-    form.dispatchEvent(new Event('submit', { cancelable: true }));        // double clic : une seule requête
-    http.expectOne('api/admin/login').flush({ error: 'Mot de passe incorrect.' }, { status: 401, statusText: 'x' });
+    submit();
+    submit();                                        // double clic : une seule requête
+    const refused = http.expectOne('api/admin/login');
+    expect(refused.request.body).toEqual({ username: 'admin', password: 'mauvais' });
+    refused.flush({ error: 'Identifiant ou mot de passe incorrect.' }, { status: 401, statusText: 'x' });
     fixture.detectChanges();
-    expect(text(fixture, '#admin-message')).toBe('Mot de passe incorrect.');
+    expect(text(fixture, '#admin-message')).toBe('Identifiant ou mot de passe incorrect.');
     expect(password.value).toBe('');
+    expect(username.value).toBe('admin');            // l'identifiant, lui, reste saisi
 
     password.value = 'encore-faux';
-    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    submit();
     http.expectOne('api/admin/login').flush({ error: 'Trop' }, { status: 429, statusText: 'x' });
     expect(c.message()?.text).toContain('Trop de tentatives');
 
+    username.value = '  admin  ';
     password.value = 'le-bon-mot-de-passe';
-    form.dispatchEvent(new Event('submit', { cancelable: true }));
-    http.expectOne('api/admin/login').flush(null);
+    submit();
+    const accepted = http.expectOne('api/admin/login');
+    expect(accepted.request.body.username).toBe('admin');
+    accepted.flush(null);
+    http.expectOne('api/admin/session').flush({ ...ACCOUNT, provisional: true });
     http.expectOne('api/admin/state').flush(structuredClone(ADMIN_STATE));
     fixture.detectChanges();
     expect(password.value).toBe('');
     expect(all(fixture, '#admin-pricing').length).toBe(1);
     expect(c.message()).toBeNull();
+    expect(text(fixture, '#admin-provisional')).toContain('identifiants de départ');
+  });
+
+  it('signale une session illisible juste après la connexion', () => {
+    const { http, c, el } = open(401);
+    el.querySelector<HTMLInputElement>('#admin-username')!.value = 'admin';
+    el.querySelector<HTMLInputElement>('#admin-password')!.value = 'le-bon-mot-de-passe';
+    el.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    http.expectOne('api/admin/login').flush(null);
+    http.expectOne('api/admin/session').error(new ProgressEvent('error'));
+    expect(c.message()?.text).toContain('Serveur injoignable');
+    expect(c.authenticated()).toBeFalse();
+  });
+
+  it('invite à remplacer les identifiants de départ, et les change depuis l’onglet Compte', () => {
+    const { fixture, http, c, el } = open('provisoire');
+    expect(text(fixture, '#admin-provisional')).toContain('identifiants de départ');
+    el.querySelector<HTMLButtonElement>('#admin-provisional button')!.click();
+    fixture.detectChanges();
+    expect(c.tab()).toBe('account');
+    const field = (id: string) => el.querySelector<HTMLInputElement>(id)!;
+    expect(field('#acc-username').value).toBe('admin');
+    expect(text(fixture, 'label[for="acc-new"]')).not.toContain('laissez vide');
+    const submit = () => {
+      el.querySelector<HTMLFormElement>('form.admin-account')!.dispatchEvent(new Event('submit', { cancelable: true }));
+      fixture.detectChanges();
+    };
+
+    submit();
+    expect(c.message()).toEqual({ text: 'Saisissez votre mot de passe actuel pour confirmer.', error: true });
+    field('#acc-current').value = 'mot-de-passe-de-depart';
+    field('#acc-username').value = 'ab';
+    submit();
+    expect(c.message()?.text).toBe('L’identifiant doit faire au moins 3 caractères.');
+    field('#acc-username').value = ' camille ';
+    field('#acc-new').value = 'court';
+    submit();
+    expect(c.message()?.text).toBe('Le nouveau mot de passe doit faire au moins 12 caractères.');
+    field('#acc-new').value = 'un-nouveau-mot-de-passe';
+    field('#acc-confirm').value = 'un-autre-mot-de-passe';
+    submit();
+    expect(c.message()?.text).toBe('Les deux saisies du nouveau mot de passe diffèrent.');
+    http.expectNone('api/admin/account');
+
+    field('#acc-confirm').value = 'un-nouveau-mot-de-passe';
+    submit();
+    const change = http.expectOne('api/admin/account');
+    expect(change.request.body).toEqual({ currentPassword: 'mot-de-passe-de-depart', username: 'camille', newPassword: 'un-nouveau-mot-de-passe' });
+    change.flush({ authenticated: true, username: 'camille', provisional: false });
+    http.match(() => true);
+    fixture.detectChanges();
+    expect(text(fixture, '#admin-message')).toContain('Identifiants enregistrés');
+    expect(all(fixture, '#admin-provisional').length).toBe(0);
+    expect([field('#acc-new').value, field('#acc-confirm').value, field('#acc-current').value]).toEqual(['', '', '']);
+    expect(field('#acc-username').value).toBe('camille');
+    expect(text(fixture, 'label[for="acc-new"]')).toContain('laissez vide');
+  });
+
+  it('change le seul identifiant, et vide les mots de passe même si le serveur refuse', () => {
+    const { fixture, http, c, el } = open();
+    el.querySelector<HTMLButtonElement>('[data-tab="account"]')!.click();
+    fixture.detectChanges();
+    const field = (id: string) => el.querySelector<HTMLInputElement>(id)!;
+    const submit = () => el.querySelector<HTMLFormElement>('form.admin-account')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    field('#acc-username').value = 'camille.martin';
+    field('#acc-current').value = 'pas-le-bon';
+    submit();
+    const change = http.expectOne('api/admin/account');
+    expect(change.request.body).toEqual({ currentPassword: 'pas-le-bon', username: 'camille.martin' });   // pas de nouveau mot de passe
+    change.flush({ error: 'Mot de passe actuel incorrect.' }, { status: 403, statusText: 'x' });
+    expect(c.message()).toEqual({ text: 'Mot de passe actuel incorrect.', error: true });
+    expect(field('#acc-current').value).toBe('');
+    expect(c.account()?.username).toBe('admin');
+    expect(c.authenticated()).toBeTrue();
   });
 
   it('modifie les tarifs en euros et en pourcentages, et envoie des centimes et des taux', () => {
@@ -467,7 +558,7 @@ describe('écran d’administration', () => {
   it('signale un état illisible au chargement', () => {
     const context = setup(AdminComponent);
     flushConfig(context.http);
-    context.http.expectOne('api/admin/session').flush({ authenticated: true });
+    context.http.expectOne('api/admin/session').flush({ authenticated: true, username: 'admin', provisional: false });
     context.http.expectOne('api/admin/state').error(new ProgressEvent('error'));
     expect(context.fixture.componentInstance.message()?.text).toContain('Serveur injoignable');
   });

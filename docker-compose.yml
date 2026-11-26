@@ -31,6 +31,7 @@ services:
       TRUST_PROXY: "0"
       # Empreinte du mot de passe de l'administration (voir README). Vide : /admin désactivé.
       ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:-}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
     ports:
       - "127.0.0.1:8000:8000"
       # « localhost » peut être résolu en IPv6 par le navigateur : on écoute aussi sur ::1.

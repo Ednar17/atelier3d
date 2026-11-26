@@ -54,9 +54,17 @@ l'impression FDM, plus tard la découpe laser et la résine. Exigences ajoutées
 6. **Catalogue en cache 60 s** (`CATALOG_TTL_SECONDS`), vidé à chaque écriture de
    l'administration. Avec plusieurs instances, les autres instances mettent jusqu'à 60 s à voir
    une modification : c'est assumé et documenté.
-7. **Mot de passe administrateur : empreinte scrypt dans la configuration**, jamais le mot de
-   passe. Session : jeton signé dans un cookie `HttpOnly`, `SameSite=Strict`, limité à
-   `/api/admin`. Sans empreinte configurée, `/api/admin/*` répond 404.
+7. **Compte administrateur.** Identifiants de départ dans la configuration (`ADMIN_USERNAME`,
+   `ADMIN_PASSWORD_HASH` : une empreinte scrypt, jamais le mot de passe). L'administrateur les
+   remplace depuis l'onglet « Compte » (mot de passe actuel exigé) ; ils passent alors en base
+   (table `admin_account`) et la configuration ne sert plus. Tant que ce n'est pas fait, le compte
+   est dit « provisoire » et l'écran le rappelle. Relancer le script d'installation avec un
+   nouveau mot de passe vide cette table : c'est la procédure « mot de passe oublié ».
+   Session : jeton signé dans un cookie `HttpOnly`, `SameSite=Strict`, limité à `/api/admin` ;
+   changer le mot de passe invalide toutes les sessions. Sans empreinte, `/api/admin/*` répond 404.
+8b. **Coordonnées du client.** Une commande exige un e-mail (nom facultatif), seule donnée
+   personnelle collectée. Il n'est visible que de l'administrateur, n'est jamais stocké dans le
+   navigateur, et disparaît avec la commande quand l'administrateur la supprime.
 8. **`/healthz` ne touche pas la base** (sonde périodique gratuite) ; `/readyz` la vérifie.
 9. **Couverture exigée à 100 %**, lignes et branches, des deux côtés. Un test qui manque fait
    échouer `npm test` et la CI.

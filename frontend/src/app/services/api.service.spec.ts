@@ -89,10 +89,14 @@ describe('AdminService', () => {
   it('appelle les bonnes routes avec les bonnes méthodes', () => {
     admin.session().subscribe();
     expect(http.expectOne('api/admin/session').request.method).toBe('GET');
-    admin.login('secret-de-test').subscribe();
+    admin.login('admin', 'secret-de-test').subscribe();
     const login = http.expectOne('api/admin/login');
     expect(login.request.method).toBe('POST');
-    expect(login.request.body).toEqual({ password: 'secret-de-test' });
+    expect(login.request.body).toEqual({ username: 'admin', password: 'secret-de-test' });
+    admin.saveAccount({ currentPassword: 'secret-de-test', username: 'camille', newPassword: 'un-nouveau-secret' }).subscribe();
+    const account = http.expectOne('api/admin/account');
+    expect(account.request.method).toBe('PUT');
+    expect(account.request.body).toEqual({ currentPassword: 'secret-de-test', username: 'camille', newPassword: 'un-nouveau-secret' });
     admin.logout().subscribe();
     expect(http.expectOne('api/admin/logout').request.method).toBe('POST');
     admin.state().subscribe((s) => expect(s).toEqual(ADMIN_STATE));

@@ -17,8 +17,10 @@
     @if (unavailable()) {
       <p id="admin-unavailable" class="notice bad">L’administration n’est pas activée sur ce site : aucun mot de passe administrateur n’est configuré.</p>
     } @else {
-      <form class="admin-login" (submit)="login($event, password)">
-        <label class="field" for="admin-password">Mot de passe administrateur</label>
+      <form class="admin-login" (submit)="login($event, username, password)">
+        <label class="field" for="admin-username">Identifiant</label>
+        <input #username id="admin-username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="64" />
+        <label class="field" for="admin-password">Mot de passe</label>
         <input #password id="admin-password" type="password" autocomplete="current-password" required maxlength="1024" />
         <button id="admin-login" class="btn primary block" type="submit" [disabled]="busy()">Se connecter</button>
         <p class="muted small">Cinq essais par minute. La session se ferme seule après 8 heures.</p>
@@ -27,13 +29,38 @@
   }
 
   @if (authenticated() && state(); as s) {
+    @if (account()?.provisional) {
+      <p id="admin-provisional" class="notice warn">
+        Vous utilisez les identifiants de départ. Choisissez les vôtres dans l’onglet
+        <button class="link" (click)="open('account')">Compte</button> avant d’ouvrir le site au public.
+      </p>
+    }
     <div class="chips admin-tabs" role="tablist">
       <button class="chip" data-tab="pricing" [class.active]="tab() === 'pricing'" (click)="open('pricing')">Tarifs</button>
       @for (k of kinds; track k.kind) {
         <button class="chip" [attr.data-tab]="k.kind" [class.active]="tab() === k.kind" (click)="open(k.kind)">{{ k.label }}</button>
       }
       <button class="chip" data-tab="orders" [class.active]="tab() === 'orders'" (click)="open('orders')">Commandes</button>
+      <button class="chip" data-tab="account" [class.active]="tab() === 'account'" (click)="open('account')">Compte</button>
     </div>
+
+    @if (tab() === 'account') {
+      <section class="admin-card" id="admin-account">
+        <h2>Votre compte</h2>
+        <form class="admin-account" (submit)="saveAccount($event, accUser, accNew, accConfirm, accCurrent)">
+          <label class="field" for="acc-username">Identifiant</label>
+          <input #accUser id="acc-username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required minlength="3" maxlength="64" [value]="account()?.username ?? ''" />
+          <label class="field" for="acc-new">Nouveau mot de passe <span class="muted">(12 caractères minimum{{ account()?.provisional ? '' : ' ; laissez vide pour le garder' }})</span></label>
+          <input #accNew id="acc-new" type="password" autocomplete="new-password" maxlength="1024" />
+          <label class="field" for="acc-confirm">Confirmez le nouveau mot de passe</label>
+          <input #accConfirm id="acc-confirm" type="password" autocomplete="new-password" maxlength="1024" />
+          <label class="field" for="acc-current">Mot de passe actuel, pour confirmer</label>
+          <input #accCurrent id="acc-current" type="password" autocomplete="current-password" required maxlength="1024" />
+          <button id="save-account" class="btn primary" type="submit" [disabled]="busy()">Enregistrer mes identifiants</button>
+          <p class="muted small">Changer le mot de passe déconnecte les autres appareils. Mot de passe oublié : relancez le script d’installation.</p>
+        </form>
+      </section>
+    }
 
     @if (tab() === 'pricing') {
       <section class="admin-card" id="admin-pricing">
