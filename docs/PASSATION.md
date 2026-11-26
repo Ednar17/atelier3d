@@ -68,9 +68,9 @@ Dernière exécution complète, en local (SQLite) puis sous Docker (image Linux 
 | Suite | Résultat |
 |---|---|
 | Backend, pytest | 169 passés, couverture 100 % |
-| Front, Karma | 98 passés, couverture 100 % |
-| Système, Playwright (ordinateur + mobile) | 28 passés |
-| Acceptation, Gherkin | 51 scénarios passés sur ordinateur, 51 sur mobile |
+| Front, Karma | 100 passés, couverture 100 % |
+| Système, Playwright (ordinateur, mobile, Pixel 7, iPhone 14) | 55 passés, 1 ignoré (hors connexion sur WebKit) |
+| Acceptation, Gherkin | 51 scénarios passés sur chacun des 4 profils (ordinateur, mobile, Pixel 7, iPhone 14) |
 | `ruff`, `pip-audit`, `npm audit` | aucune remarque, aucune faille connue |
 
 **À vérifier dans l'onglet Actions du dépôt GitHub** : la chaîne CI/CD a été écrite et sa
@@ -91,6 +91,11 @@ Trivy n'ont pas été exécutés en local. Le déploiement n'a pas de cible.
   étant instable sous Windows. Un service qui démarre un minuteur doit être créé **dans** le test
   `fakeAsync`, pas dans `beforeEach`.
 - **Tests système** : un seul exécutant (`workers: 1`), car ils comptent les commandes en base.
+- **Safari** : il ignore l'en-tête de requête `Cache-Control: no-cache`. Pour forcer le rechargement du
+  catalogue après une modification, `ApiService.refresh(true)` change l'adresse (`?v=…`).
+- **Prix affiché** : `quoting` est un état *calculé* (réglages affichés ≠ réglages du prix reçu), pas un
+  drapeau mis à jour après coup ; sinon le bouton d'ajout reste actif un instant sur un prix périmé.
+- **Tests 3D en CI** : rendu logiciel, donc lent ; délai Jasmine porté à 30 s (`karma.conf.cjs`).
 - **Champs numériques** : un champ vidé ne doit jamais devenir 0 (`toNumber` dans
   `frontend/src/app/core/admin-fields.ts`).
 - **Chemins longs sous Windows** : un environnement virtuel Python ne se crée pas dans un dossier

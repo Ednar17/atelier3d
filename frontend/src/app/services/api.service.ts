@@ -3,6 +3,8 @@ import { Injectable, inject, signal } from '@angular/core';
 import { Observable } from 'rxjs';
 import { AppConfig, OrderCreated, OrderItem, OrderQuote, PrintEstimate, PrintQuoteRequest } from '../core/models';
 
+const VERSION_KEY = 'atelier3d.catalogue.v';
+
 /** Seul point de contact avec le serveur : les composants ne connaissent pas les URL. */
 @Injectable({ providedIn: 'root' })
 export class ApiService {
@@ -16,14 +18,35 @@ export class ApiService {
     this.refresh();
   }
 
-  /** Recharge le catalogue (au démarrage, puis après une modification dans l'administration). */
+  /**
+   * Recharge le catalogue (au démarrage, puis après une modification dans l'administration).
+   *
+   * force : le catalogue vient d'être modifié depuis ce navigateur. On change alors l'adresse
+   * demandée (paramètre « v »), ce qui contourne la copie d'une minute gardée par le navigateur.
+   * Demander « sans cache » par un en-tête ne suffit pas : Safari n'en tient pas compte.
+   * La version est mémorisée pour que les pages suivantes de ce navigateur restent à jour.
+   */
   refresh(force = false): void {
-    // force : ignore la copie gardée une minute par le navigateur (après une modification).
-    const options = force ? { headers: { 'Cache-Control': 'no-cache' } } : {};
-    this.http.get<AppConfig>('api/config', options).subscribe({
+    if (force) this.remember(String(Date.now()));
+    const version = this.recall();
+    this.http.get<AppConfig>(version ? `api/config?v=${version}` : 'api/config').subscribe({
       next: (c) => { this.config.set(c); this.configError.set(false); },
       error: () => this.configError.set(true),
     });
+  }
+
+  private recall(): string {
+    try {
+      return /^\d{1,16}$/.exec(localStorage.getItem(VERSION_KEY) ?? '')?.[0] ?? '';
+    } catch {
+      return '';   // stockage indisponible : on se contente du cache normal
+    }
+  }
+
+  private remember(version: string): void {
+    try {
+      localStorage.setItem(VERSION_KEY, version);
+    } catch { /* stockage indisponible */ }
   }
 
   quotePrint(body: PrintQuoteRequest): Observable<PrintEstimate> {

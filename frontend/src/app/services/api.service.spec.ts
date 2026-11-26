@@ -10,6 +10,7 @@ describe('ApiService', () => {
   let http: HttpTestingController;
 
   beforeEach(() => {
+    localStorage.clear();
     TestBed.configureTestingModule({ providers: httpTesting() });
     api = TestBed.inject(ApiService);
     http = TestBed.inject(HttpTestingController);
@@ -17,7 +18,7 @@ describe('ApiService', () => {
 
   it('charge le catalogue une fois au démarrage, en laissant jouer le cache du navigateur', () => {
     const request = http.expectOne('api/config');
-    expect(request.request.headers.has('Cache-Control')).toBeFalse();
+    expect(request.request.method).toBe('GET');
     request.flush(CONFIG);
     expect(api.config()?.products.length).toBe(3);
     expect(api.configError()).toBeFalse();
@@ -26,12 +27,33 @@ describe('ApiService', () => {
   it('signale un catalogue indisponible puis se rétablit au rechargement', () => {
     http.expectOne('api/config').flush('panne', { status: 503, statusText: 'Indisponible' });
     expect(api.configError()).toBeTrue();
-    api.refresh(true);
-    const forced = http.expectOne('api/config');
-    expect(forced.request.headers.get('Cache-Control')).toBe('no-cache');   // après une modification en administration
-    forced.flush(CONFIG);
+    api.refresh();
+    http.expectOne('api/config').flush(CONFIG);
     expect(api.configError()).toBeFalse();
     expect(api.config()).toEqual(CONFIG);
+  });
+
+  it('après une modification, change l’adresse demandée pour contourner le cache de tout navigateur', () => {
+    http.expectOne('api/config').flush(CONFIG);
+    api.refresh(true);
+    const forced = http.expectOne((r) => r.url.startsWith('api/config?v='));
+    expect(forced.request.url).toMatch(/^api\/config\?v=\d+$/);
+    forced.flush({ ...CONFIG, products: [] });
+    expect(api.config()?.products).toEqual([]);
+    api.refresh();                                   // les chargements suivants gardent cette version
+    expect(http.expectOne((r) => r.url.startsWith('api/config')).request.url).toBe(forced.request.url);
+  });
+
+  it('ignore une version mémorisée invalide et fonctionne sans stockage', () => {
+    http.expectOne('api/config').flush(CONFIG);
+    localStorage.setItem('atelier3d.catalogue.v', '<script>');
+    api.refresh();
+    expect(http.expectOne((r) => r.url.startsWith('api/config')).request.url).toBe('api/config');
+    localStorage.removeItem('atelier3d.catalogue.v');
+    spyOn(Storage.prototype, 'getItem').and.throwError('stockage bloqué');
+    spyOn(Storage.prototype, 'setItem').and.throwError('stockage bloqué');
+    api.refresh(true);
+    expect(http.expectOne((r) => r.url.startsWith('api/config')).request.url).toBe('api/config');
   });
 
   it('n’envoie que des mesures et des références, jamais de prix', () => {
@@ -96,6 +118,7 @@ describe('CartService — cas limites', () => {
   const item = { key: 'product:crochet:noir', name: 'Crochet mural', details: 'Noir', order: { type: 'product' as const, id: 'crochet', color: 'noir', qty: 2 } };
 
   function start(): { cart: CartService; http: HttpTestingController } {
+    TestBed.resetTestingModule();                    // repart toujours d'un module neuf
     TestBed.configureTestingModule({ providers: httpTesting() });
     const cart = TestBed.inject(CartService);
     const http = TestBed.inject(HttpTestingController);

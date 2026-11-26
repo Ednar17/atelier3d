@@ -4,7 +4,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
-import { Subject, catchError, debounceTime, of, switchMap } from 'rxjs';
+import { Subject, catchError, debounceTime, map, of, switchMap } from 'rxjs';
 import * as THREE from 'three';
 import { decimal, duration, euro } from '../core/format';
 import { Analysis, Vec3, analyze, autoOrient, centerInPlace, transform } from '../core/geometry';
@@ -46,7 +46,26 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   analysis = signal<Analysis | null>(null);
   estimate = signal<PrintEstimate | null>(null);
   quoteError = signal('');
-  quoting = signal(false); // un devis est en cours : le prix affiché n'est plus à jour
+  /** Demande de devis correspondant aux réglages affichés ; null s'il n'y a rien à chiffrer. */
+  private request = computed<PrintQuoteRequest | null>(() => {
+    const a = this.analysis();
+    const options = this.options();
+    if (!a || !options.material || !this.fits()) return null;
+    return {
+      geometry: { volume: a.volume, area: a.area, height: this.size()[2], supportVolume: a.supportVolume },
+      options,
+      qty: this.qty(),
+    };
+  });
+  private requestKey = computed(() => JSON.stringify(this.request()));
+  /** Réglages auxquels correspond le prix actuellement affiché. */
+  private answeredKey = signal('null');
+  /**
+   * Vrai dès qu'un réglage a changé et tant que le serveur n'a pas répondu pour CES réglages :
+   * le prix affiché n'est alors plus à jour. Calculé (et non mis à jour après coup), il est donc
+   * exact à l'instant même de la saisie, dans tous les navigateurs.
+   */
+  quoting = computed(() => this.request() !== null && this.requestKey() !== this.answeredKey());
 
   rotStep = signal(90);
   scale = signal(100);
@@ -71,7 +90,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   private quat = new THREE.Quaternion();          // orientation choisie
   private initialQuat = new THREE.Quaternion();
   private frame = 0;
-  private quote$ = new Subject<PrintQuoteRequest>();
+  private quote$ = new Subject<{ key: string; body: PrintQuoteRequest }>();
 
   constructor() {
     // Valeurs par défaut dès que le catalogue arrive.
@@ -88,26 +107,22 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     this.quote$
       .pipe(
         debounceTime(120),
-        switchMap((req) => this.api.quotePrint(req).pipe(catchError(() => of(null)))),
+        switchMap(({ key, body }) => this.api.quotePrint(body).pipe(
+          catchError(() => of(null)),
+          map((est) => ({ key, est })),
+        )),
         takeUntilDestroyed(),
       )
-      .subscribe((est) => {
-        this.quoting.set(false);
+      .subscribe(({ key, est }) => {
+        this.answeredKey.set(key);
         this.estimate.set(est);
         this.quoteError.set(est ? '' : 'Prix momentanément indisponible. Réessayez dans un instant.');
       });
 
     // Tout réglage de prix relance un devis.
     effect(() => {
-      const a = this.analysis();
-      const options = this.options();
-      if (!a || !options.material || !this.fits()) return;
-      this.quoting.set(true);
-      this.quote$.next({
-        geometry: { volume: a.volume, area: a.area, height: this.size()[2], supportVolume: a.supportVolume },
-        options,
-        qty: this.qty(),
-      });
+      const body = this.request();
+      if (body) this.quote$.next({ key: this.requestKey(), body });
     });
   }
 

@@ -163,7 +163,10 @@ test.describe('Mobile et installation', () => {
     for (const icon of manifest.icons) expect((await request.get('/' + icon.src)).ok(), icon.src).toBe(true);
   });
 
-  test('le site redémarre hors connexion après une première visite', async ({ page, context }) => {
+  test('le site redémarre hors connexion après une première visite', async ({ page, context, browserName }) => {
+    // Le moteur WebKit fourni par Playwright plante quand on recharge une page hors connexion
+    // (« WebKit encountered an internal error ») : ce point reste à vérifier sur un vrai iPhone.
+    test.skip(browserName === 'webkit', 'non vérifiable avec le WebKit de test : à contrôler sur un vrai iPhone');
     await page.goto('/boutique');
     await page.evaluate(() => navigator.serviceWorker.ready);
     // On attend que le service worker ait mis l'application en cache.

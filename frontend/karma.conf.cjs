@@ -57,7 +57,8 @@ module.exports = function (config) {
       { 'launcher:Playwright': ['type', PlaywrightLauncher] },
       { 'reporter:resume-des-echecs': ['type', ResumeDesEchecs] },
     ],
-    client: { jasmine: { random: true }, clearContext: false },
+    // 30 s par test : sans carte graphique (intégration continue), le rendu 3D est logiciel et lent.
+    client: { jasmine: { random: true, timeoutInterval: 30000 }, clearContext: false },
     reporters: [process.env.CI ? 'dots' : 'progress', 'resume-des-echecs'],
     coverageReporter: {
       dir: require('path').join(__dirname, '..', 'reports', 'couverture-front'),

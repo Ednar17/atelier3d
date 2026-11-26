@@ -48,15 +48,16 @@ npm run test:front               # Jasmine/Karma, couverture exigée à 100 %
 npm run test:system              # Playwright : sécurité, intégration, performance, hors connexion
 npm run test:acceptance          # scénarios Gherkin, ordinateur
 npm run test:acceptance:mobile   # scénarios Gherkin, téléphone
+npm run test:appareils           # système + scénarios sur Pixel 7 (Android) et iPhone 14 (moteur de Safari)
 npm run test:docker              # système + acceptation contre l'image Linux et PostgreSQL
 ```
 
 | Niveau | Outil | Nombre | Portée |
 |---|---|---|---|
 | Unitaire et fonctionnel (back) | pytest | 169 | Prix, validation, API, base, transactions, cache, administration, défenses HTTP |
-| Unitaire (front) | Jasmine / Karma | 98 | Géométrie, supports, lecture de fichiers, visionneuse, panier, pages, administration |
-| Système | Playwright | 28 | Navigateur + API + base, ordinateur et mobile |
-| Acceptation | Cucumber (Gherkin, français) | 51 scénarios × 2 | Parcours client et gérant, ordinateur et mobile |
+| Unitaire (front) | Jasmine / Karma | 100 | Géométrie, supports, lecture de fichiers, visionneuse, panier, pages, administration |
+| Système | Playwright | 14 × 4 profils | Navigateur + API + base : ordinateur, mobile, Pixel 7, iPhone 14 |
+| Acceptation | Cucumber (Gherkin, français) | 51 scénarios × 4 profils | Parcours client et gérant : ordinateur, mobile, Pixel 7, iPhone 14 |
 
 Rapports dans `reports/` : couverture (`couverture-backend/`, `couverture-front/`), système
 (`systeme/`), acceptation (`acceptation.html`).
@@ -66,6 +67,10 @@ pile isolée (`atelier3d-test`, mots de passe jetables), joue les tests puis dé
 
 Les tests de bout en bout tournent par défaut sur une base SQLite jetable. Pour les jouer sur
 un PostgreSQL existant : `E2E_DATABASE_URL=postgresql+psycopg://…`.
+
+Le profil iPhone utilise WebKit, le moteur de Safari (`npx playwright install webkit`). C'est une
+bonne approximation d'iOS, pas un vrai appareil : le redémarrage hors connexion n'y est pas
+vérifiable (le moteur de test plante) et reste à contrôler sur un vrai iPhone.
 
 Navigateur des tests : Edge par défaut ; `PW_CHANNEL=chrome` pour Chrome ; `PW_CHANNEL=chromium`
 pour le Chromium fourni avec Playwright (`npx playwright install chromium`).

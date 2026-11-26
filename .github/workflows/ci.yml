@@ -225,10 +225,12 @@ jobs:
           python -m venv backend/.venv
           backend/.venv/bin/pip install -q -r backend/requirements.txt
           npm ci --no-audit --no-fund
-          npx playwright install --with-deps chromium
-      - run: npm run test:system                 # sécurité, intégration, performance, hors connexion
+          npx playwright install --with-deps chromium webkit
+      - run: npm run test:system                 # sécurité, intégration, performance, hors connexion ; ordinateur, mobile, Pixel, iPhone
       - run: npm run test:acceptance             # scénarios Gherkin, ordinateur
       - run: npm run test:acceptance:mobile      # scénarios Gherkin, téléphone
+      - run: npm run test:acceptance:pixel       # scénarios Gherkin, Android (Pixel 7)
+      - run: npm run test:acceptance:iphone      # scénarios Gherkin, iOS (iPhone 14, moteur de Safari)
       - if: always()
         uses: actions/upload-artifact@v4
         with:

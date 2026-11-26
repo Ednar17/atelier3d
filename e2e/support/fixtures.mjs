@@ -1,6 +1,7 @@
 // Fichiers d'essai : les STL sont fabriqués à la volée, le STEP est celui fourni
 // avec la bibliothèque de lecture (un cube de 10 mm).
 import { randomBytes, scryptSync } from 'node:crypto';
+import { devices } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { ROOT } from './python.mjs';
@@ -43,7 +44,13 @@ export function parseEuro(text) {
 export const PROFILES = {
   desktop: { viewport: { width: 1366, height: 820 } },
   mobile: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 },
+  // Appareils réels décrits par Playwright : taille d'écran, densité, tactile, identité du navigateur.
+  pixel: devices['Pixel 7'],       // Android, moteur de Chrome
+  iphone: devices['iPhone 14'],    // iOS, moteur de Safari (WebKit)
 };
+
+/** Moteur de navigateur à lancer pour un profil : WebKit pour l'iPhone, Chromium sinon. */
+export const engineOf = (profile) => (PROFILES[profile]?.defaultBrowserType === 'webkit' ? 'webkit' : 'chromium');
 
 /**
  * Navigateur utilisé : Edge (présent sur Windows) par défaut ; PW_CHANNEL=chrome pour Chrome ;

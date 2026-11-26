@@ -16,5 +16,8 @@ export default defineConfig({
   projects: [
     { name: 'ordinateur', use: { ...PROFILES.desktop, ...channel } },
     { name: 'mobile', use: { ...PROFILES.mobile, ...channel } },
+    // Appareils précis. L'iPhone tourne sur WebKit, le moteur de Safari : pas de « channel ».
+    { name: 'pixel', use: { ...PROFILES.pixel, ...channel } },
+    { name: 'iphone', use: { ...PROFILES.iphone } },
   ],
 });

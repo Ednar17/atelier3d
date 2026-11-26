@@ -18,6 +18,7 @@ const ITEM = { key: 'product:crochet:noir', name: 'Crochet mural', details: 'Noi
 
 function setup<T>(component: new (...args: never[]) => T): { fixture: ComponentFixture<T>; http: HttpTestingController; cart: CartService } {
   localStorage.clear();
+  TestBed.resetTestingModule();                      // repart toujours d'un module neuf
   TestBed.configureTestingModule({ providers: [...httpTesting(), provideRouter(routes)] });
   const fixture = TestBed.createComponent(component as never) as ComponentFixture<T>;
   const http = TestBed.inject(HttpTestingController);
@@ -263,7 +264,7 @@ describe('écran d’administration', () => {
     fixture.detectChanges();
     expect(text(fixture, '#admin-message')).toContain('Tarifs enregistrés');
     expect(text(fixture, '#tiers')).toContain('Aucune remise.');
-    expect(http.expectOne('api/config').request.headers.get('Cache-Control')).toBe('no-cache');   // le site se met à jour
+    expect(http.expectOne((r) => r.url.startsWith('api/config')).request.url).toMatch(/\?v=\d+$/);   // le site se met à jour, quel que soit le navigateur
   });
 
   it('modifie, ajoute et supprime un produit', () => {
@@ -282,7 +283,7 @@ describe('écran d’administration', () => {
     expect(save.request.body).toEqual({ name: 'Crochet renforcé', category: 'Maison', priceCents: 590, icon: 'box', description: 'Solide', active: false });
     save.flush({});
     http.expectOne('api/admin/state').flush(structuredClone(ADMIN_STATE));
-    http.match('api/config');
+    http.match((r) => r.url.startsWith('api/config'));
     fixture.detectChanges();
     expect(text(fixture, '#admin-message')).toBe('« Crochet renforcé » enregistré.');
 
@@ -305,7 +306,7 @@ describe('écran d’administration', () => {
     expect(created.request.body).toEqual(jasmine.objectContaining({ name: 'Dessous de verre', category: 'Maison', priceCents: 700, active: true }));
     created.flush({});
     http.expectOne('api/admin/state').flush(structuredClone(ADMIN_STATE));
-    http.match('api/config');
+    http.match((r) => r.url.startsWith('api/config'));
     fixture.detectChanges();
     expect(el.querySelector<HTMLInputElement>('tr.new .f-name')!.value).toBe('');    // formulaire remis à zéro
 
@@ -459,6 +460,7 @@ describe('page de devis', () => {
       await settle();
       const requests = context.http.match('api/quotes/print');
       const last = requests[requests.length - 1];
+      if (!last) throw new Error('aucune demande de devis n’est partie');
       if (answer) last.flush(answer); else last.flush('x', { status: 500, statusText: 'Panne' });
       context.fixture.detectChanges();
       return last.request.body;
@@ -487,7 +489,7 @@ describe('page de devis', () => {
     expect(c.loaded()).toBeTrue();
     expect(c.dims()).toBe('60,0 × 24,0 × 50,0 mm');
     expect(c.needsSupports()).toBeTrue();
-    expect(c.quoting()).toBeFalse();
+    expect(c.quoting()).toBeTrue();                  // pièce chargée, prix pas encore reçu : rien de commandable
     const body = await quote();
     expect(body.options).toEqual({ material: 'pla', quality: 'standard', color: 'orange', infill: 0.2, withSupports: true });
     expect(body.geometry.height).toBeCloseTo(50, 3);
@@ -495,6 +497,10 @@ describe('page de devis', () => {
     expect(JSON.stringify(body)).not.toMatch(/cents|price/i);
     expect(text(fixture, '#est-total')).toContain('8,95');
     expect(c.quoting()).toBeFalse();
+    c.setQty(event(3));
+    expect(c.quoting()).toBeTrue();                  // dès la saisie, avant même l'envoi au serveur
+    c.setQty(event(1));
+    expect(c.quoting()).toBeFalse();                 // retour aux réglages du prix affiché
     fixture.destroy();
   });
 

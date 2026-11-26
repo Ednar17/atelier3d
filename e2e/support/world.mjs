@@ -1,10 +1,10 @@
 // Contexte partagé par les étapes Gherkin : un serveur et un navigateur pour toute la
 // campagne, une page neuve (panier vide) par scénario.
 import { After, AfterAll, Before, BeforeAll, Status, World, setDefaultTimeout, setWorldConstructor } from '@cucumber/cucumber';
-import { chromium } from '@playwright/test';
+import { chromium, webkit } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { CHANNEL, PROFILES } from './fixtures.mjs';
+import { CHANNEL, PROFILES, engineOf } from './fixtures.mjs';
 import { ROOT } from './python.mjs';
 import { startServer } from './server.mjs';
 
@@ -14,7 +14,9 @@ let server, browser;
 
 BeforeAll({ timeout: 60_000 }, async () => {
   server = await startServer(Number(process.env.E2E_PORT ?? 8102));
-  browser = await chromium.launch(CHANNEL ? { channel: CHANNEL } : {});
+  // E2E_PROFILE=iphone : moteur de Safari (WebKit) ; sinon Chromium (Edge, Chrome ou celui de Playwright).
+  const profile = process.env.E2E_PROFILE ?? 'desktop';
+  browser = engineOf(profile) === 'webkit' ? await webkit.launch() : await chromium.launch(CHANNEL ? { channel: CHANNEL } : {});
 });
 
 AfterAll(async () => {
@@ -32,7 +34,8 @@ class AtelierWorld extends World {
 setWorldConstructor(AtelierWorld);
 
 Before(async function () {
-  this.context = await browser.newContext({ ...PROFILES[this.profile], locale: 'fr-FR', serviceWorkers: 'block' });
+  const { defaultBrowserType, ...device } = PROFILES[this.profile];
+  this.context = await browser.newContext({ ...device, locale: 'fr-FR', serviceWorkers: 'block' });
   this.page = await this.context.newPage();
   this.page.on('pageerror', (e) => this.problems.push(`exception : ${e.message}`));
   this.page.on('console', (m) => m.type() === 'error' && this.problems.push(`console : ${m.text()}`));

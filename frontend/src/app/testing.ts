@@ -55,7 +55,7 @@ export const httpTesting = (): (Provider | EnvironmentProviders)[] => [provideHt
 
 /** Répond à toutes les demandes de catalogue en attente. */
 export function flushConfig(http: HttpTestingController, config: AppConfig = CONFIG): void {
-  http.match('api/config').forEach((r) => r.flush(config));
+  http.match((r) => r.url.startsWith('api/config')).forEach((r) => r.flush(config));
   TestBed.flushEffects();
 }
 
