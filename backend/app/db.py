@@ -1,0 +1,74 @@
+"""Connexion à la base, création du schéma et données de départ."""
+from sqlalchemy import create_engine, select
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from .models import Base, Color, Material, PricingRules, Product, Quality
+from .pricing import cents
+from .workshop import PRICING
+
+# Données de départ (exemples à ajuster). Insérées uniquement si la base est vide.
+SEED = {
+    Material: [
+        dict(id="pla", name="PLA", density=1.24, price_per_kg_cents=2500, note="Standard, rigide, idéal pour la plupart des pièces"),
+        dict(id="petg", name="PETG", density=1.27, price_per_kg_cents=2800, note="Plus résistant, tient l’humidité et la chaleur modérée"),
+        dict(id="abs", name="ABS", density=1.04, price_per_kg_cents=3000, note="Résiste à la chaleur, pièces techniques"),
+        dict(id="asa", name="ASA", density=1.07, price_per_kg_cents=3500, note="Usage extérieur, résiste aux UV"),
+        dict(id="tpu", name="TPU", density=1.21, price_per_kg_cents=4200, speed_factor=0.5, note="Souple, type caoutchouc"),
+    ],
+    Quality: [
+        dict(id="standard", label="Standard — 0,20 mm", layer=0.20),
+        dict(id="draft", label="Rapide — 0,28 mm", layer=0.28),
+        dict(id="fine", label="Fin — 0,12 mm", layer=0.12),
+    ],
+    Color: [
+        dict(id="orange", name="Orange", hex="#f26b21"),
+        dict(id="gris", name="Gris", hex="#9aa3ad"),
+        dict(id="noir", name="Noir", hex="#2b2e33"),
+        dict(id="blanc", name="Blanc", hex="#eceff1"),
+        dict(id="bleu", name="Bleu", hex="#2f6fde"),
+        dict(id="vert", name="Vert", hex="#3aa66a"),
+        dict(id="rouge", name="Rouge", hex="#d63a3a"),
+    ],
+    Product: [
+        dict(id="support-tel", name="Support de téléphone", category="Bureau", price_cents=990, icon="phone", description="Incliné à 60°, compatible avec coque. PLA."),
+        dict(id="pot-geo", name="Cache-pot géométrique", category="Maison", price_cents=1450, icon="pot", description="Ø 12 cm, facettes low-poly. PETG, étanche."),
+        dict(id="range-cables", name="Range-câbles (lot de 6)", category="Bureau", price_cents=650, icon="cable", description="Clips adhésifs pour câbles jusqu’à 6 mm."),
+        dict(id="crochet", name="Crochet mural", category="Maison", price_cents=490, icon="hook", description="Charge jusqu’à 5 kg, vis fournies. PETG."),
+        dict(id="boite-vis", name="Boîte à compartiments", category="Atelier", price_cents=1200, icon="box", description="8 cases, couvercle clipsable, empilable."),
+        dict(id="porte-embouts", name="Porte-embouts magnétique", category="Atelier", price_cents=850, icon="bits", description="12 emplacements pour embouts 1/4\"."),
+        dict(id="lampe", name="Abat-jour spirale", category="Déco", price_cents=2400, icon="lamp", description="Imprimé en mode vase, lumière diffuse. Douille E27."),
+        dict(id="porte-cles", name="Porte-clés personnalisé", category="Déco", price_cents=550, icon="key", description="Texte au choix, jusqu’à 10 caractères."),
+    ],
+}
+
+
+def make_engine(url: str) -> Engine:
+    if url.startswith("sqlite"):
+        memory = url in ("sqlite://", "sqlite:///:memory:")
+        return create_engine(url, connect_args={"check_same_thread": False},
+                             **({"poolclass": StaticPool} if memory else {}))
+    # pool_pre_ping : une connexion coupée par le réseau est détectée et remplacée.
+    return create_engine(url, pool_pre_ping=True, pool_size=5, max_overflow=5)
+
+
+def init_db(engine: Engine) -> sessionmaker[Session]:
+    """Crée les tables manquantes et le catalogue de départ. Idempotent."""
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(engine, expire_on_commit=False)
+    with factory.begin() as session:
+        for model, rows in SEED.items():
+            if session.scalar(select(model).limit(1)) is None:
+                session.add_all(model(position=i, **row) for i, row in enumerate(rows))
+        if session.get(PricingRules, 1) is None:
+            session.add(PricingRules(
+                id=1,
+                machine_hourly_cents=cents(PRICING.machine_hourly),
+                setup_fee_cents=cents(PRICING.setup_fee),
+                support_removal_fee_cents=cents(PRICING.support_removal_fee),
+                min_unit_cents=cents(PRICING.min_unit_price),
+                waste_factor=PRICING.waste_factor,
+                discounts=[list(tier) for tier in PRICING.discounts],
+            ))
+    return factory

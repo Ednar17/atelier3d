@@ -1,0 +1,170 @@
+<main class="admin">
+  <div class="admin-head">
+    <div>
+      <p class="eyebrow">Espace réservé</p>
+      <h1>Administration</h1>
+    </div>
+    @if (authenticated()) {
+      <button id="admin-logout" class="btn ghost" (click)="logout()">Se déconnecter</button>
+    }
+  </div>
+
+  @if (message(); as m) {
+    <p id="admin-message" class="notice" [class.bad]="m.error" role="status">{{ m.text }}</p>
+  }
+
+  @if (authenticated() === false) {
+    @if (unavailable()) {
+      <p id="admin-unavailable" class="notice bad">L’administration n’est pas activée sur ce site : aucun mot de passe administrateur n’est configuré.</p>
+    } @else {
+      <form class="admin-login" (submit)="login($event, password)">
+        <label class="field" for="admin-password">Mot de passe administrateur</label>
+        <input #password id="admin-password" type="password" autocomplete="current-password" required maxlength="1024" />
+        <button id="admin-login" class="btn primary block" type="submit" [disabled]="busy()">Se connecter</button>
+        <p class="muted small">Cinq essais par minute. La session se ferme seule après 8 heures.</p>
+      </form>
+    }
+  }
+
+  @if (authenticated() && state(); as s) {
+    <div class="chips admin-tabs" role="tablist">
+      <button class="chip" data-tab="pricing" [class.active]="tab() === 'pricing'" (click)="open('pricing')">Tarifs</button>
+      @for (k of kinds; track k.kind) {
+        <button class="chip" [attr.data-tab]="k.kind" [class.active]="tab() === k.kind" (click)="open(k.kind)">{{ k.label }}</button>
+      }
+      <button class="chip" data-tab="orders" [class.active]="tab() === 'orders'" (click)="open('orders')">Commandes</button>
+    </div>
+
+    @if (tab() === 'pricing') {
+      <section class="admin-card" id="admin-pricing">
+        <h2>Règles de prix de l’impression</h2>
+        <div class="admin-grid">
+          @for (f of pricingFields; track f.key) {
+            <label class="field">{{ f.label }}
+              <input [id]="f.id" type="number" min="0" step="0.01" [value]="centsToEuros($any(s.pricing[f.key]))" (change)="setPrice(f.key, $any($event.target).value)" />
+              <span class="muted small">{{ f.hint }}</span>
+            </label>
+          }
+          <label class="field">Pertes de matière (%)
+            <input id="p-waste" type="number" min="0" max="100" step="0.5" [value]="wastePercent()" (change)="setWaste($any($event.target).value)" />
+            <span class="muted small">Purge, jupe, rebuts : ajoutés au poids de la pièce.</span>
+          </label>
+        </div>
+
+        <h3>Remises par quantité</h3>
+        <table class="admin-table" id="tiers">
+          <thead><tr><th>À partir de (pièces)</th><th>Remise (%)</th><th></th></tr></thead>
+          <tbody>
+            @for (t of s.pricing.discounts; track $index) {
+              <tr>
+                <td><input class="tier-qty" type="number" min="2" max="500" step="1" [value]="t.minQty" (change)="setTier($index, 'minQty', $any($event.target).value)" /></td>
+                <td><input class="tier-rate" type="number" min="1" max="90" step="1" [value]="t.rate * 100" (change)="setTier($index, 'rate', $any($event.target).value)" /></td>
+                <td><button class="btn small ghost tier-remove" (click)="removeTier($index)">Retirer</button></td>
+              </tr>
+            } @empty {
+              <tr><td colspan="3" class="muted">Aucune remise.</td></tr>
+            }
+          </tbody>
+        </table>
+        <div class="row wrap">
+          <button id="add-tier" class="btn small" (click)="addTier()" [disabled]="s.pricing.discounts.length >= 10">Ajouter une tranche</button>
+          <button id="save-pricing" class="btn primary" (click)="savePricing()" [disabled]="busy()">Enregistrer les tarifs</button>
+        </div>
+      </section>
+    }
+
+    @if (current(); as def) {
+      <section class="admin-card" [id]="'admin-' + def.kind">
+        <h2>{{ def.label }}</h2>
+        <div class="admin-scroll">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                @for (f of def.fields; track f.key) { <th [class.wide]="f.wide">{{ f.label }}</th> }
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (item of items(def); track item.id) {
+                <tr [attr.data-id]="item.id">
+                  @for (f of def.fields; track f.key) {
+                    <td [attr.data-label]="f.label">
+                      <ng-container *ngTemplateOutlet="cell; context: { def, item, f }" />
+                    </td>
+                  }
+                  <td class="actions">
+                    <button class="btn small primary save" (click)="save(def, item)" [disabled]="busy()">Enregistrer</button>
+                    <button class="btn small ghost delete" (click)="remove(def, item)" [disabled]="busy()">Supprimer</button>
+                  </td>
+                </tr>
+              }
+              <tr class="new" data-id="">
+                @for (f of def.fields; track f.key) {
+                  <td [attr.data-label]="f.label">
+                    <ng-container *ngTemplateOutlet="cell; context: { def, item: drafts()[def.kind], f }" />
+                  </td>
+                }
+                <td class="actions"><button class="btn small accent create" (click)="create(def)" [disabled]="busy()">Ajouter {{ def.singular }}</button></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    }
+
+    @if (tab() === 'orders') {
+      <section class="admin-card" id="admin-orders">
+        <h2>Commandes</h2>
+        @if (orders(); as o) {
+          <p class="muted small" id="orders-total">{{ o.total }} commande(s) au total — les 100 plus récentes sont affichées.</p>
+          @for (order of o.orders; track order.id) {
+            <article class="admin-order" [attr.data-id]="order.id">
+              <div class="row">
+                <span><b class="mono">{{ order.id.slice(0, 8).toUpperCase() }}</b> · {{ date(order.createdAt) }}</span>
+                <strong class="price">{{ euro(order.totalCents) }}</strong>
+              </div>
+              <p class="small"><span class="tag">{{ status(order.status) }}</span>
+                @if (order.needsReview) { <span class="tag warn">Mesures à vérifier</span> }
+              </p>
+              <ul class="small muted">
+                @for (line of order.lines; track $index) {
+                  <li>{{ line.qty }} × {{ line.name }} — {{ line.details }} — {{ euro(line.totalCents) }}</li>
+                }
+              </ul>
+            </article>
+          } @empty {
+            <p class="muted">Aucune commande pour l’instant.</p>
+          }
+        } @else {
+          <p class="muted">Chargement…</p>
+        }
+      </section>
+    }
+  }
+</main>
+
+<ng-template #cell let-def="def" let-item="item" let-f="f">
+  @switch (f.type) {
+    @case ('bool') {
+      <input type="checkbox" [class]="'f-' + f.key" [checked]="item[f.key]" (change)="edit(def, item, f.key, f.type, $event.target)" [attr.aria-label]="f.label" />
+    }
+    @case ('euro') {
+      <input type="number" min="0" step="0.01" [class]="'f-' + f.key" [value]="centsToEuros(item[f.key])" (change)="edit(def, item, f.key, f.type, $event.target)" [attr.aria-label]="f.label" />
+    }
+    @case ('number') {
+      <input type="number" min="0" [step]="f.step" [class]="'f-' + f.key" [value]="item[f.key]" (change)="edit(def, item, f.key, f.type, $event.target)" [attr.aria-label]="f.label" />
+    }
+    @case ('color') {
+      <input type="color" [class]="'f-' + f.key" [value]="item[f.key]" (change)="edit(def, item, f.key, f.type, $event.target)" [attr.aria-label]="f.label" />
+    }
+    @case ('icon') {
+      <select [class]="'f-' + f.key" (change)="edit(def, item, f.key, f.type, $event.target)" [attr.aria-label]="f.label">
+        <option value="" [selected]="!item[f.key]">Aucun</option>
+        @for (icon of state()!.icons; track icon) { <option [value]="icon" [selected]="icon === item[f.key]">{{ icon }}</option> }
+      </select>
+    }
+    @default {
+      <input type="text" [class]="'f-' + f.key" [value]="item[f.key]" (change)="edit(def, item, f.key, f.type, $event.target)" [attr.aria-label]="f.label" maxlength="300" />
+    }
+  }
+</ng-template>

@@ -1,0 +1,82 @@
+import { ChangeDetectionStrategy, Component, HostListener, inject } from '@angular/core';
+import { euro } from '../core/format';
+import { CartService } from '../services/cart.service';
+
+@Component({
+  selector: 'app-cart-drawer',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <aside class="cart-drawer" [class.open]="cart.open()">
+      <div class="cart-backdrop" (click)="cart.open.set(false)"></div>
+      <div class="cart-panel" role="dialog" aria-label="Panier">
+        <header>
+          <h2>Panier</h2>
+          <button class="link close" (click)="cart.open.set(false)">Fermer</button>
+        </header>
+
+        <div class="cart-items">
+          @for (item of cart.items(); track item.key; let i = $index) {
+            <div class="cart-item">
+              <div class="cart-item-main">
+                <!-- Interpolation Angular : le nom de fichier est toujours affiché comme du texte, jamais comme du HTML. -->
+                <strong>{{ item.name }}</strong>
+                <span class="tag">{{ item.order.type === 'print' ? 'Sur mesure' : 'Boutique' }}</span>
+                <div class="muted small">{{ item.details }}</div>
+              </div>
+              <div class="cart-item-side">
+                <div class="qty">
+                  <button aria-label="Diminuer" (click)="cart.setQty(i, item.order.qty - 1)">−</button>
+                  <span class="qty-value">{{ item.order.qty }}</span>
+                  <button aria-label="Augmenter" (click)="cart.setQty(i, item.order.qty + 1)">+</button>
+                </div>
+                <div class="line-total">{{ lineTotal(i) }}</div>
+                <button class="link" (click)="cart.remove(i)">Retirer</button>
+              </div>
+            </div>
+          } @empty {
+            @if (!cart.placed()) {
+              <p class="muted">Votre panier est vide.</p>
+            }
+          }
+
+          @if (cart.placed(); as order) {
+            <div class="cart-msg ok" role="status">
+              <strong>Commande enregistrée</strong>
+              <p>N° <span class="mono order-id">{{ order.id.slice(0, 8).toUpperCase() }}</span> — total vérifié par le serveur : <strong class="order-total">{{ euro(order.totalCents) }}</strong>.</p>
+              @if (order.needsReview) {
+                <p>Les pièces sur mesure seront contrôlées à réception du fichier.</p>
+              }
+              <p>Le paiement en ligne n’est pas encore branché : la commande reste en attente de paiement.</p>
+            </div>
+          }
+        </div>
+
+        <footer>
+          <div class="row">
+            <span>Total</span>
+            <strong class="cart-total">{{ cart.quote() ? euro(cart.quote()!.totalCents) : cart.items().length ? '…' : euro(0) }}</strong>
+          </div>
+          <button class="btn primary checkout" [disabled]="!cart.quote() || cart.busy()" (click)="cart.checkout()">Valider la commande</button>
+          @if (cart.error()) {
+            <p class="cart-msg bad small" role="alert">{{ cart.error() }}</p>
+          }
+        </footer>
+      </div>
+    </aside>
+  `,
+})
+export class CartDrawerComponent {
+  cart = inject(CartService);
+  euro = euro;
+
+  /** Montant de la ligne tel que calculé par le serveur (« … » en attendant sa réponse). */
+  lineTotal(index: number): string {
+    const quote = this.cart.quote();
+    return quote && quote.lines.length === this.cart.items().length ? euro(quote.lines[index].totalCents) : '…';
+  }
+
+  @HostListener('document:keydown.escape')
+  close(): void {
+    this.cart.open.set(false);
+  }
+}

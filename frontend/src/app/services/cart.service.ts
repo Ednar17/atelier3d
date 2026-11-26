@@ -1,0 +1,134 @@
+import { HttpErrorResponse } from '@angular/common/http';
+import { Injectable, computed, effect, inject, signal } from '@angular/core';
+import { Subject, catchError, debounceTime, of, switchMap } from 'rxjs';
+import { OrderCreated, OrderItem, OrderQuote } from '../core/models';
+import { ApiService } from './api.service';
+
+/** Une ligne de panier : ce que le client veut, sans aucun prix. */
+export interface CartItem {
+  key: string;        // identifie la référence : deux ajouts identiques fusionnent
+  name: string;
+  details: string;
+  order: OrderItem;   // la demande telle qu'elle partira au serveur (qty tenue à jour)
+}
+
+const KEY = 'atelier3d.cart.v2';
+export const MAX_ITEMS = 50;
+export const MAX_QTY = 500;
+
+const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/** Ne garde que les lignes bien formées : le stockage du navigateur est modifiable par l'utilisateur. */
+export function sanitizeItems(value: unknown): CartItem[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((i): i is CartItem => {
+      if (!isObject(i) || !isObject(i['order'])) return false;
+      const o = i['order'];
+      return (
+        typeof i['key'] === 'string' && i['key'].length <= 600 &&
+        typeof i['name'] === 'string' && i['name'].length > 0 && i['name'].length <= 255 &&
+        (o['type'] === 'product' || o['type'] === 'print') &&
+        Number.isInteger(o['qty']) && (o['qty'] as number) >= 1 && (o['qty'] as number) <= MAX_QTY
+      );
+    })
+    .slice(0, MAX_ITEMS)
+    .map((i) => ({ key: i.key, name: i.name, details: typeof i.details === 'string' ? i.details.slice(0, 300) : '', order: i.order }));
+}
+
+/** Ajoute une ligne (même clé = quantités additionnées, plafonnées). Fonction pure. */
+export function mergeItem(items: CartItem[], item: CartItem): CartItem[] {
+  const index = items.findIndex((i) => i.key === item.key);
+  if (index < 0) return items.length < MAX_ITEMS ? [...items, item] : items;
+  const qty = Math.min(MAX_QTY, items[index].order.qty + item.order.qty);
+  return items.map((i, k) => (k === index ? { ...i, order: { ...i.order, qty } } : i));
+}
+
+@Injectable({ providedIn: 'root' })
+export class CartService {
+  private api = inject(ApiService);
+
+  readonly items = signal<CartItem[]>(this.load());
+  readonly open = signal(false);
+  /** Prix du panier calculés par le serveur ; null tant qu'ils ne sont pas connus. */
+  readonly quote = signal<OrderQuote | null>(null);
+  readonly error = signal('');
+  readonly placed = signal<OrderCreated | null>(null);
+  readonly busy = signal(false);
+  readonly count = computed(() => this.items().reduce((n, i) => n + i.order.qty, 0));
+
+  private requote$ = new Subject<OrderItem[]>();
+
+  constructor() {
+    // Les prix affichés viennent toujours du serveur. debounce : un clic répété sur « + » ne
+    // déclenche qu'un appel ; switchMap : une réponse en retard n'écrase jamais une plus récente.
+    this.requote$
+      .pipe(
+        debounceTime(150),
+        switchMap((items) => (items.length ? this.api.quoteOrder(items).pipe(catchError((e) => of(this.fail(e)))) : of(null))),
+      )
+      .subscribe((q) => this.quote.set(q));
+
+    effect(() => {
+      const items = this.items();
+      try {
+        localStorage.setItem(KEY, JSON.stringify(items));
+      } catch { /* stockage indisponible : le panier vit en mémoire pour cette page */ }
+      this.quote.set(null);
+      this.requote$.next(items.map((i) => i.order));
+    });
+
+    // Panier modifié dans un autre onglet : on se resynchronise.
+    window.addEventListener('storage', (e) => e.key === KEY && this.items.set(this.load()));
+  }
+
+  add(item: CartItem): void {
+    this.placed.set(null);
+    this.error.set('');
+    this.items.update((items) => mergeItem(items, item));
+    this.open.set(true);
+  }
+
+  setQty(index: number, qty: number): void {
+    const bounded = Math.min(MAX_QTY, Math.max(1, Math.floor(qty)));
+    this.error.set('');
+    this.items.update((items) => items.map((i, k) => (k === index ? { ...i, order: { ...i.order, qty: bounded } } : i)));
+  }
+
+  remove(index: number): void {
+    this.error.set('');
+    this.items.update((items) => items.filter((_, k) => k !== index));
+  }
+
+  checkout(): void {
+    if (this.busy() || !this.items().length) return;
+    this.busy.set(true);
+    this.error.set('');
+    this.api.createOrder(this.items().map((i) => i.order)).subscribe({
+      next: (order) => {
+        this.busy.set(false);
+        this.items.set([]);
+        this.placed.set(order);
+      },
+      error: (e) => {
+        this.busy.set(false);
+        this.fail(e);
+      },
+    });
+  }
+
+  private fail(e: unknown): null {
+    const status = e instanceof HttpErrorResponse ? e.status : 0;
+    const message = e instanceof HttpErrorResponse && typeof e.error?.error === 'string' ? e.error.error : '';
+    this.error.set(status === 0 ? 'Serveur injoignable. Réessayez dans un instant.' : message || 'Commande refusée.');
+    return null;
+  }
+
+  private load(): CartItem[] {
+    try {
+      return sanitizeItems(JSON.parse(localStorage.getItem(KEY) ?? 'null'));
+    } catch {
+      return [];
+    }
+  }
+}

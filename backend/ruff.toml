@@ -1,0 +1,15 @@
+# Analyse statique du backend :  ruff check backend
+line-length = 175
+target-version = "py312"
+
+[lint]
+# E/W : style, F : erreurs réelles, B : pièges courants, S : sécurité (bandit), UP : syntaxe moderne
+select = ["E", "W", "F", "B", "S", "UP"]
+ignore = [
+    "B008",  # Depends(...) en valeur par défaut : c'est l'usage normal de FastAPI
+    "E731",  # petites fonctions lambda nommées, lisibles dans leur contexte
+]
+
+[lint.per-file-ignores]
+# Dans les tests : assert est l'outil de travail, et les mots de passe sont des valeurs d'essai.
+"**/tests/**" = ["S101", "S105", "S106", "S108", "B017", "B018", "E702"]

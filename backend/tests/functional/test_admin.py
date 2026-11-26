@@ -1,0 +1,294 @@
+"""Administration : authentification, droits, modification des tarifs et du catalogue."""
+import time
+
+import pytest
+from sqlalchemy import event
+
+from app.admin_auth import COOKIE, hash_password, issue_token, token_is_valid, verify_password
+from tests.conftest import make_client
+
+PASSWORD = "mot-de-passe-de-test-1234"       # valeur de test, jamais utilisée hors des tests
+HASH = hash_password(PASSWORD)
+
+PRICING = {"machineHourlyCents": 250, "setupFeeCents": 300, "supportRemovalFeeCents": 150,
+           "minUnitCents": 500, "wasteFactor": 1.08, "discounts": [{"minQty": 5, "rate": 0.05}]}
+MATERIAL = {"name": "Nylon", "density": 1.14, "pricePerKgCents": 6000, "speedFactor": 0.8, "note": "Technique"}
+PRODUCT = {"name": "Dessous de verre", "category": "Maison", "priceCents": 700, "icon": "box",
+           "description": "Lot de 4.", "active": True}
+
+
+def admin_client(**overrides):
+    return make_client(admin_password_hash=HASH, **overrides)
+
+
+@pytest.fixture
+def anonymous():
+    return admin_client()
+
+
+@pytest.fixture
+def admin():
+    client = admin_client()
+    assert client.post("/api/admin/login", json={"password": PASSWORD}).status_code == 204
+    return client
+
+
+# ── Empreinte et jetons ────────────────────────────────────────────────────
+def test_empreinte_du_mot_de_passe():
+    assert HASH.startswith("scrypt:") and PASSWORD not in HASH
+    assert hash_password(PASSWORD) != HASH                     # sel aléatoire : jamais deux fois la même
+    assert verify_password(PASSWORD, HASH)
+    assert not verify_password(PASSWORD + "x", HASH)
+    for broken in ("", "scrypt:zz:zz", "md5:00:00", "scrypt:00", "scrypt:00:"):
+        assert not verify_password(PASSWORD, broken)
+    assert not verify_password("x" * 2000, HASH)
+    with pytest.raises(ValueError):
+        hash_password("trop court")
+
+
+def test_jeton_de_session_signe_et_a_duree_limitee():
+    token = issue_token(HASH, 3600, now=1000)
+    assert token_is_valid(token, HASH, now=1000 + 3599)
+    assert not token_is_valid(token, HASH, now=1000 + 3601)            # expiré
+    assert not token_is_valid(token, hash_password(PASSWORD), now=1001)  # mot de passe changé
+    expires, nonce, signature = token.split(".")
+    assert not token_is_valid(f"{int(expires) + 99999}.{nonce}.{signature}", HASH, now=1001)  # durée falsifiée
+    for forged in (None, "", "a.b", "a.b.c", "1.2.3.4", "x" * 500):
+        assert not token_is_valid(forged, HASH, now=1001)
+    assert not token_is_valid(token, "", now=1001)
+
+
+# ── Accès ──────────────────────────────────────────────────────────────────
+def test_sans_mot_de_passe_configure_l_administration_n_existe_pas(client):
+    for method, path in (("get", "/api/admin/state"), ("get", "/api/admin/session"), ("get", "/api/admin/orders")):
+        assert getattr(client, method)(path).status_code == 404
+    assert client.post("/api/admin/login", json={"password": PASSWORD}).status_code == 404
+
+
+def test_toutes_les_routes_exigent_une_session(anonymous):
+    assert anonymous.get("/api/admin/state").status_code == 401
+    assert anonymous.get("/api/admin/orders").status_code == 401
+    assert anonymous.get("/api/admin/session").status_code == 401
+    assert anonymous.put("/api/admin/pricing", json=PRICING).status_code == 401
+    for segment in ("materials", "qualities", "colors", "products"):
+        assert anonymous.put(f"/api/admin/{segment}/x", json={}).status_code == 401
+        assert anonymous.delete(f"/api/admin/{segment}/x").status_code == 401
+    # Et rien n'a fuité : la réponse ne contient aucune donnée du catalogue.
+    assert anonymous.get("/api/admin/state").json() == {"error": "Connexion requise."}
+
+
+def test_connexion_refusee_avec_un_mauvais_mot_de_passe(anonymous):
+    r = anonymous.post("/api/admin/login", json={"password": "pas-le-bon-mot-de-passe"})
+    assert r.status_code == 401 and "set-cookie" not in r.headers
+    assert anonymous.get("/api/admin/state").status_code == 401
+    assert anonymous.post("/api/admin/login", json={"password": ""}).status_code == 422
+    assert anonymous.post("/api/admin/login", json={"password": PASSWORD, "admin": True}).status_code == 422
+
+
+def test_cookie_de_session_protege(anonymous):
+    r = anonymous.post("/api/admin/login", json={"password": PASSWORD})
+    cookie = r.headers["set-cookie"]
+    assert cookie.startswith(f"{COOKIE}=")
+    assert "HttpOnly" in cookie and "SameSite=strict" in cookie and "Path=/api/admin" in cookie
+    assert "Secure" not in cookie                                    # HTTP local
+    assert PASSWORD not in cookie and HASH not in cookie
+    assert anonymous.get("/api/admin/session").json() == {"authenticated": True}
+
+
+def test_cookie_secure_derriere_un_proxy_https():
+    client = admin_client(trust_proxy=True)
+    r = client.post("/api/admin/login", json={"password": PASSWORD}, headers={"x-forwarded-proto": "https"})
+    assert "Secure" in r.headers["set-cookie"]
+
+
+def test_les_tentatives_de_connexion_sont_limitees():
+    client = admin_client(admin_login_limit_per_minute=3)
+    codes = [client.post("/api/admin/login", json={"password": f"essai-numero-{i}"}).status_code for i in range(5)]
+    assert codes == [401, 401, 401, 429, 429]
+    # Même le bon mot de passe attend la fin de la fenêtre : la force brute est plafonnée.
+    assert client.post("/api/admin/login", json={"password": PASSWORD}).status_code == 429
+
+
+def test_deconnexion(admin):
+    assert admin.post("/api/admin/logout", json={}).status_code == 204
+    assert admin.get("/api/admin/state").status_code == 401
+
+
+def test_jeton_falsifie_ou_expire_refuse(anonymous):
+    anonymous.cookies.set(COOKIE, "9999999999.abcd.0000", path="/api/admin")
+    assert anonymous.get("/api/admin/state").status_code == 401
+    anonymous.cookies.set(COOKIE, issue_token(HASH, -10), path="/api/admin")
+    assert anonymous.get("/api/admin/state").status_code == 401
+
+
+def test_ecritures_refusees_depuis_un_autre_site_ou_sans_json(admin):
+    pirate = {"origin": "https://pirate.example"}
+    assert admin.put("/api/admin/pricing", json=PRICING, headers=pirate).status_code == 403
+    assert admin.delete("/api/admin/products/crochet", headers=pirate).status_code == 403
+    assert admin.post("/api/admin/login", json={"password": PASSWORD}, headers=pirate).status_code == 403
+    assert admin.put("/api/admin/pricing", content="x", headers={"content-type": "text/plain"}).status_code == 415
+    assert "crochet" in {p["id"] for p in admin.get("/api/admin/state").json()["products"]}
+
+
+def test_reponses_d_administration_jamais_mises_en_cache(admin):
+    for path in ("/api/admin/state", "/api/admin/orders", "/api/admin/session"):
+        assert admin.get(path).headers["cache-control"] == "no-store"
+
+
+# ── Lecture ────────────────────────────────────────────────────────────────
+def test_etat_complet_avec_les_tarifs_internes(admin):
+    state = admin.get("/api/admin/state").json()
+    assert state["pricing"]["machineHourlyCents"] == 250 and state["pricing"]["minUnitCents"] == 500
+    assert state["pricing"]["discounts"] == [{"minQty": 5, "rate": 0.05}, {"minQty": 10, "rate": 0.1}, {"minQty": 25, "rate": 0.15}]
+    assert {m["id"]: m["pricePerKgCents"] for m in state["materials"]}["pla"] == 2500
+    assert len(state["products"]) == 8 and all("active" in p for p in state["products"])
+    assert "phone" in state["icons"]
+
+
+def test_les_commandes_sont_lues_avec_leurs_lignes_en_une_requete(admin, product_item, print_item):
+    for _ in range(3):
+        assert admin.post("/api/orders", json={"items": [product_item, print_item]}).status_code == 201
+    selects = []
+    event.listen(admin.app.state.engine, "before_cursor_execute",
+                 lambda conn, cur, statement, *rest: selects.append(statement) if statement.lstrip().upper().startswith("SELECT") else None)
+    data = admin.get("/api/admin/orders").json()
+    assert data["total"] == 3 and len(data["orders"]) == 3
+    assert all(len(o["lines"]) == 2 and o["status"] == "pending_payment" for o in data["orders"])
+    assert data["orders"][0]["lines"][0]["name"] == "Crochet mural"
+    assert len(selects) == 2          # une jointure commandes + lignes, et le compte total
+
+
+# ── Tarifs ─────────────────────────────────────────────────────────────────
+def test_modifier_les_tarifs_change_les_devis_immediatement(print_item):
+    client = admin_client(catalog_ttl_seconds=60)                    # cache actif, comme en production
+    client.post("/api/admin/login", json={"password": PASSWORD})
+    quote = lambda: client.post("/api/quotes/print", json={k: print_item[k] for k in ("geometry", "options", "qty")}).json()
+    before = quote()
+    assert client.put("/api/admin/pricing", json={**PRICING, "machineHourlyCents": 500, "setupFeeCents": 450}).status_code == 200
+    after = quote()                                                  # le cache a été vidé par l'écriture
+    assert abs(after["machineCents"] - before["machineCents"] * 2) <= 1     # au centime d'arrondi près
+    assert after["setupCents"] == 450
+    assert client.get("/api/config").json()["minUnitCents"] == 500
+
+
+def test_remises_modifiables_et_triees(admin, print_item):
+    tiers = [{"minQty": 20, "rate": 0.3}, {"minQty": 2, "rate": 0.1}]
+    out = admin.put("/api/admin/pricing", json={**PRICING, "discounts": tiers}).json()
+    assert out["discounts"] == [{"minQty": 2, "rate": 0.1}, {"minQty": 20, "rate": 0.3}]
+    body = {k: print_item[k] for k in ("geometry", "options")}
+    assert admin.post("/api/quotes/print", json={**body, "qty": 1}).json()["discount"] == 0
+    assert admin.post("/api/quotes/print", json={**body, "qty": 3}).json()["discount"] == 0.1
+    assert admin.post("/api/quotes/print", json={**body, "qty": 20}).json()["discount"] == 0.3
+    assert admin.put("/api/admin/pricing", json={**PRICING, "discounts": []}).json()["discounts"] == []
+
+
+@pytest.mark.parametrize("change", [
+    {"machineHourlyCents": -1}, {"machineHourlyCents": 2.5}, {"machineHourlyCents": "250"},
+    {"setupFeeCents": 10_000_01}, {"wasteFactor": 0.5}, {"wasteFactor": 3}, {"minUnitCents": None},
+    {"discounts": [{"minQty": 1, "rate": 0.1}]}, {"discounts": [{"minQty": 5, "rate": 1.0}]},
+    {"discounts": [{"minQty": 5, "rate": 0.1}, {"minQty": 5, "rate": 0.2}]},
+    {"discounts": [{"minQty": 5, "rate": 0.1}] * 11}, {"inconnu": 1},
+])
+def test_tarifs_invalides_refuses_sans_rien_changer(admin, change):
+    before = admin.get("/api/admin/state").json()["pricing"]
+    assert admin.put("/api/admin/pricing", json={**PRICING, **change}).status_code == 422
+    assert admin.get("/api/admin/state").json()["pricing"] == before
+
+
+# ── Catalogue ──────────────────────────────────────────────────────────────
+def test_creer_modifier_supprimer_une_matiere(admin, print_item):
+    created = admin.put("/api/admin/materials/nylon", json=MATERIAL)
+    assert created.status_code == 200 and created.json()["position"] == 5
+    assert "nylon" in {m["id"] for m in admin.get("/api/config").json()["materials"]}
+    item = {**print_item, "options": {**print_item["options"], "material": "nylon"}}
+    cheap = admin.post("/api/orders/quote", json={"items": [item]}).json()["totalCents"]
+
+    assert admin.put("/api/admin/materials/nylon", json={**MATERIAL, "pricePerKgCents": 60000}).status_code == 200
+    assert admin.post("/api/orders/quote", json={"items": [item]}).json()["totalCents"] > cheap
+
+    assert admin.delete("/api/admin/materials/nylon").status_code == 204
+    assert admin.post("/api/orders/quote", json={"items": [item]}).status_code == 422
+    assert admin.delete("/api/admin/materials/nylon").status_code == 404
+
+
+def test_produit_cree_desactive_puis_supprime(admin):
+    assert admin.put("/api/admin/products/dessous-verre", json=PRODUCT).status_code == 200
+    item = {"type": "product", "id": "dessous-verre", "color": "noir", "qty": 3}
+    assert admin.post("/api/orders/quote", json={"items": [item]}).json()["totalCents"] == 2100
+
+    assert admin.put("/api/admin/products/dessous-verre", json={**PRODUCT, "active": False, "position": 0}).json()["position"] == 0
+    assert "dessous-verre" not in {p["id"] for p in admin.get("/api/config").json()["products"]}
+    assert admin.post("/api/orders/quote", json={"items": [item]}).status_code == 422
+    assert "dessous-verre" in {p["id"] for p in admin.get("/api/admin/state").json()["products"]}   # toujours visible pour l'admin
+
+    assert admin.delete("/api/admin/products/dessous-verre").status_code == 204
+    assert len(admin.get("/api/admin/state").json()["products"]) == 8
+
+
+def test_qualite_et_couleur(admin):
+    assert admin.put("/api/admin/qualities/ultra", json={"label": "Ultra — 0,08 mm", "layer": 0.08}).status_code == 200
+    assert admin.put("/api/admin/colors/violet", json={"name": "Violet", "hex": "#8a2be2"}).status_code == 200
+    config = admin.get("/api/config").json()
+    assert "ultra" in {q["id"] for q in config["qualities"]} and "violet" in {c["id"] for c in config["colors"]}
+    assert admin.delete("/api/admin/colors/violet").status_code == 204
+
+
+def test_impossible_de_supprimer_le_dernier_element_indispensable(admin):
+    for quality in ("draft", "fine"):
+        assert admin.delete(f"/api/admin/qualities/{quality}").status_code == 204
+    r = admin.delete("/api/admin/qualities/standard")
+    assert r.status_code == 409 and "dernier" in r.json()["error"]
+    assert [q["id"] for q in admin.get("/api/config").json()["qualities"]] == ["standard"]
+
+
+@pytest.mark.parametrize("segment,item_id,body", [
+    ("materials", "nylon", {**MATERIAL, "density": 0}),
+    ("materials", "nylon", {**MATERIAL, "pricePerKgCents": -5}),
+    ("materials", "nylon", {**MATERIAL, "speedFactor": 10}),
+    ("materials", "nylon", {**MATERIAL, "name": ""}),
+    ("materials", "nylon", {**MATERIAL, "name": "x" * 81}),
+    ("materials", "Nylon_66", MATERIAL),                       # identifiant hors [a-z0-9-]
+    ("materials", "x' OR 1=1 --", MATERIAL),
+    ("qualities", "ultra", {"label": "Ultra", "layer": 0}),
+    ("qualities", "ultra", {"label": "Ultra", "layer": 5}),
+    ("colors", "violet", {"name": "Violet", "hex": "violet"}),
+    ("colors", "violet", {"name": "Violet", "hex": "#8a2be2; background:url(x)"}),
+    ("products", "p", {**PRODUCT, "priceCents": 9.99}),
+    ("products", "p", {**PRODUCT, "icon": "<script>"}),
+    ("products", "p", {**PRODUCT, "active": "oui"}),
+    ("products", "p", {**PRODUCT, "prixCache": 1}),
+    ("products", "p", {**PRODUCT, "position": -1}),
+])
+def test_saisies_invalides_refusees(admin, segment, item_id, body):
+    before = admin.get("/api/admin/state").json()
+    assert admin.put(f"/api/admin/{segment}/{item_id}", json=body).status_code in (404, 422)
+    assert admin.get("/api/admin/state").json() == before
+
+
+def test_texte_nettoye_et_jamais_interprete(admin):
+    r = admin.put("/api/admin/products/p", json={**PRODUCT, "name": "  <b>Gras</b>\x00\x07  ", "description": "ligne\nsuivante"})
+    assert r.json()["name"] == "<b>Gras</b>" and r.json()["description"] == "lignesuivante"
+    # Stocké tel quel (c'est le front qui l'affiche comme du texte) ; aucun caractère de contrôle.
+    assert "\x00" not in admin.get("/api/config").text
+
+
+def test_une_panne_pendant_l_enregistrement_ne_laisse_rien(admin, monkeypatch):
+    from sqlalchemy.orm import Session
+
+    def failing_commit(self):
+        raise RuntimeError("base injoignable")
+
+    monkeypatch.setattr(Session, "commit", failing_commit)
+    assert admin.put("/api/admin/products/p", json=PRODUCT).status_code == 500
+    assert admin.put("/api/admin/pricing", json={**PRICING, "minUnitCents": 9999}).status_code == 500
+    monkeypatch.undo()
+    state = admin.get("/api/admin/state").json()
+    assert "p" not in {p["id"] for p in state["products"]} and state["pricing"]["minUnitCents"] == 500
+
+
+def test_session_expiree_apres_la_duree_configuree():
+    client = admin_client(admin_session_hours=1 / 3600)             # une seconde
+    client.post("/api/admin/login", json={"password": PASSWORD})
+    assert client.get("/api/admin/session").status_code == 200
+    time.sleep(1.2)
+    assert client.get("/api/admin/session").status_code == 401

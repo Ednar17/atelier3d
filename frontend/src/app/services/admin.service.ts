@@ -1,0 +1,45 @@
+import { HttpClient } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { Observable } from 'rxjs';
+import { OrderLine } from '../core/models';
+
+export interface DiscountTier { minQty: number; rate: number }
+export interface AdminPricing {
+  machineHourlyCents: number; setupFeeCents: number; supportRemovalFeeCents: number;
+  minUnitCents: number; wasteFactor: number; discounts: DiscountTier[];
+}
+/** Une ligne de catalogue vue par l'administrateur (les champs dépendent du type). */
+export type AdminItem = { id: string; position: number } & Record<string, string | number | boolean>;
+export type AdminKind = 'materials' | 'qualities' | 'colors' | 'products';
+
+export interface AdminState {
+  pricing: AdminPricing;
+  materials: AdminItem[]; qualities: AdminItem[]; colors: AdminItem[]; products: AdminItem[];
+  icons: string[];
+}
+export interface AdminOrder {
+  id: string; status: string; totalCents: number; currency: string; needsReview: boolean;
+  createdAt: string; lines: OrderLine[];
+}
+export interface AdminOrders { total: number; orders: AdminOrder[] }
+
+/** Appels de l'administration. La session tient dans un cookie HttpOnly : le code n'y a jamais accès. */
+@Injectable({ providedIn: 'root' })
+export class AdminService {
+  private http = inject(HttpClient);
+
+  session(): Observable<unknown> { return this.http.get('api/admin/session'); }
+  login(password: string): Observable<void> { return this.http.post<void>('api/admin/login', { password }); }
+  logout(): Observable<void> { return this.http.post<void>('api/admin/logout', {}); }
+  state(): Observable<AdminState> { return this.http.get<AdminState>('api/admin/state'); }
+  orders(): Observable<AdminOrders> { return this.http.get<AdminOrders>('api/admin/orders'); }
+  savePricing(pricing: AdminPricing): Observable<AdminPricing> { return this.http.put<AdminPricing>('api/admin/pricing', pricing); }
+
+  save(kind: AdminKind, id: string, body: Record<string, unknown>): Observable<AdminItem> {
+    return this.http.put<AdminItem>(`api/admin/${kind}/${encodeURIComponent(id)}`, body);
+  }
+
+  remove(kind: AdminKind, id: string): Observable<void> {
+    return this.http.delete<void>(`api/admin/${kind}/${encodeURIComponent(id)}`);
+  }
+}

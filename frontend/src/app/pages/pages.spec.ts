@@ -1,0 +1,657 @@
+import { HttpTestingController } from '@angular/common/http/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { Router, provideRouter } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
+import * as THREE from 'three';
+import { AppComponent } from '../app.component';
+import { appConfig } from '../app.config';
+import { routes } from '../app.routes';
+import { CartDrawerComponent } from '../components/cart-drawer.component';
+import { CartService } from '../services/cart.service';
+import { ADMIN_STATE, CONFIG, ESTIMATE, flushConfig, httpTesting, stlCube, wait } from '../testing';
+import { AdminComponent } from './admin.component';
+import { BoutiqueComponent } from './boutique.component';
+import { HomeComponent } from './home.component';
+
+const QUOTE = { lines: [{ type: 'product', name: 'Crochet mural', details: 'Noir', qty: 2, unitCents: 490, feeCents: 0, totalCents: 980, verified: true }], totalCents: 980, currency: 'EUR', needsReview: false };
+const ITEM = { key: 'product:crochet:noir', name: 'Crochet mural', details: 'Noir', order: { type: 'product' as const, id: 'crochet', color: 'noir', qty: 2 } };
+
+function setup<T>(component: new (...args: never[]) => T): { fixture: ComponentFixture<T>; http: HttpTestingController; cart: CartService } {
+  localStorage.clear();
+  TestBed.configureTestingModule({ providers: [...httpTesting(), provideRouter(routes)] });
+  const fixture = TestBed.createComponent(component as never) as ComponentFixture<T>;
+  const http = TestBed.inject(HttpTestingController);
+  return { fixture, http, cart: TestBed.inject(CartService) };
+}
+
+const text = (fixture: ComponentFixture<unknown>, selector: string): string =>
+  (fixture.nativeElement as HTMLElement).querySelector(selector)?.textContent?.trim() ?? '';
+const all = (fixture: ComponentFixture<unknown>, selector: string): HTMLElement[] =>
+  Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>(selector));
+
+// ── Application ────────────────────────────────────────────────────────────
+describe('application', () => {
+  it('affiche l’en-tête, ouvre le panier et compte les articles', () => {
+    const { fixture, http, cart } = setup(AppComponent);
+    flushConfig(http);
+    fixture.detectChanges();
+    expect(all(fixture, '.site-header nav a').map((a) => a.textContent?.trim())).toEqual(['Devis sur mesure', 'Boutique']);
+    expect(all(fixture, '#cart-count').length).toBe(0);
+    cart.add(ITEM);
+    cart.open.set(false);
+    fixture.detectChanges();
+    expect(text(fixture, '#cart-count')).toBe('2');
+    (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('#cart-btn')!.click();
+    expect(cart.open()).toBeTrue();
+  });
+
+  it('déclare ses fournisseurs et charge chaque page à la demande', async () => {
+    expect(appConfig.providers.length).toBeGreaterThan(3);
+    TestBed.configureTestingModule({ providers: [...httpTesting(), provideRouter(routes)] });
+    const harness = await RouterTestingHarness.create();
+    expect(await harness.navigateByUrl('/boutique')).toBeInstanceOf(BoutiqueComponent);
+    expect(await harness.navigateByUrl('/admin')).toBeInstanceOf(AdminComponent);
+    await harness.navigateByUrl('/adresse-inconnue');
+    expect(TestBed.inject(Router).url).toBe('/');
+    TestBed.inject(HttpTestingController).match(() => true);
+  });
+});
+
+// ── Panier ─────────────────────────────────────────────────────────────────
+describe('panneau du panier', () => {
+  it('affiche « … » tant que le serveur n’a pas chiffré, puis ses montants', async () => {
+    const { fixture, http, cart } = setup(CartDrawerComponent);
+    flushConfig(http);
+    fixture.detectChanges();
+    expect(text(fixture, '.cart-items')).toContain('Votre panier est vide.');
+    expect(text(fixture, '.cart-total')).toContain('0,00');
+
+    cart.add(ITEM);
+    fixture.detectChanges();
+    expect(text(fixture, '.line-total')).toBe('…');
+    expect(text(fixture, '.cart-total')).toBe('…');
+    expect((fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('.checkout')!.disabled).toBeTrue();
+
+    await wait(220);
+    http.expectOne('api/orders/quote').flush(QUOTE);
+    fixture.detectChanges();
+    expect(text(fixture, '.line-total')).toContain('9,80');
+    expect(text(fixture, '.cart-item .tag')).toBe('Boutique');
+  });
+
+  it('modifie les quantités, retire une ligne et se ferme', async () => {
+    const { fixture, http, cart } = setup(CartDrawerComponent);
+    flushConfig(http);
+    cart.add(ITEM);
+    cart.add({ ...ITEM, key: 'print:x', order: { type: 'print', name: 'x.stl', qty: 1, geometry: { volume: 1, area: 1, height: 1, supportVolume: 0 }, options: { material: 'pla', quality: 'standard', color: 'noir', infill: 0.2, withSupports: false } } });
+    fixture.detectChanges();
+    expect(all(fixture, '.cart-item .tag').map((t) => t.textContent)).toEqual(['Boutique', 'Sur mesure']);
+    const buttons = all(fixture, '.cart-item:first-child button');
+    buttons[1].click();                              // +
+    expect(cart.items()[0].order.qty).toBe(3);
+    fixture.detectChanges();
+    buttons[0].click();                              // −
+    expect(cart.items()[0].order.qty).toBe(2);
+    buttons[2].click();                              // Retirer
+    expect(cart.items().length).toBe(1);
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(cart.open()).toBeFalse();
+    cart.open.set(true);
+    (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('.cart-backdrop')!.click();
+    expect(cart.open()).toBeFalse();
+    cart.open.set(true);
+    (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('.close')!.click();
+    expect(cart.open()).toBeFalse();
+    await wait(220);
+    http.match(() => true);
+  });
+
+  it('confirme la commande avec le total du serveur, ou affiche son refus', async () => {
+    const { fixture, http, cart } = setup(CartDrawerComponent);
+    flushConfig(http);
+    cart.add(ITEM);
+    await wait(220);
+    http.expectOne('api/orders/quote').flush(QUOTE);
+    fixture.detectChanges();
+    (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('.checkout')!.click();
+    http.expectOne('api/orders').flush({ error: 'Référence inconnue.' }, { status: 422, statusText: 'Refus' });
+    fixture.detectChanges();
+    expect(text(fixture, '.cart-msg.bad')).toBe('Référence inconnue.');
+
+    cart.checkout();
+    http.expectOne('api/orders').flush({ ...QUOTE, id: 'abcdef12-0000', status: 'pending_payment', needsReview: true });
+    fixture.detectChanges();
+    expect(text(fixture, '.order-id')).toBe('ABCDEF12');
+    expect(text(fixture, '.order-total')).toContain('9,80');
+    expect(text(fixture, '.cart-msg.ok')).toContain('contrôlées à réception');
+  });
+});
+
+// ── Boutique ───────────────────────────────────────────────────────────────
+describe('boutique', () => {
+  it('liste les produits, filtre par catégorie et ajoute au panier dans la couleur choisie', () => {
+    const { fixture, http, cart } = setup(BoutiqueComponent);
+    fixture.detectChanges();
+    expect(all(fixture, '.product').length).toBe(0);            // catalogue pas encore arrivé
+    expect(fixture.componentInstance.colors()).toEqual([]);
+    flushConfig(http);
+    fixture.detectChanges();
+    expect(all(fixture, '.product').length).toBe(3);
+    expect(all(fixture, '#filters .chip').map((c) => c.textContent?.trim())).toEqual(['Tout', 'Maison', 'Atelier', 'Déco']);
+    expect(all(fixture, '.thumb svg > *').length).toBeGreaterThan(3);   // pictogrammes dessinés
+
+    all(fixture, '#filters .chip')[2].click();
+    fixture.detectChanges();
+    expect(all(fixture, '.product h3').map((h) => h.textContent)).toEqual(['Boîte']);
+
+    const select = (fixture.nativeElement as HTMLElement).querySelector<HTMLSelectElement>('.product select')!;
+    expect(select.value).toBe('blanc');                          // couleur de vitrine du 2ᵉ produit
+    select.value = 'noir';
+    select.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('.product .add')!.click();
+    expect(cart.items()[0]).toEqual({ key: 'product:boite:noir', name: 'Boîte', details: 'Noir', order: { type: 'product', id: 'boite', color: 'noir', qty: 1 } });
+  });
+
+  it('prévient quand le catalogue est indisponible', () => {
+    const { fixture, http } = setup(BoutiqueComponent);
+    http.expectOne('api/config').flush('x', { status: 500, statusText: 'Panne' });
+    fixture.detectChanges();
+    expect(text(fixture, '.error')).toContain('momentanément indisponible');
+  });
+
+  it('retombe sur la première couleur si la couleur de vitrine n’existe plus', () => {
+    const { fixture, http } = setup(BoutiqueComponent);
+    flushConfig(http, { ...CONFIG, colors: [{ id: 'violet', name: 'Violet', hex: '#8a2be2' }] });
+    fixture.detectChanges();
+    expect(fixture.componentInstance.colorOf(CONFIG.products[0]).id).toBe('violet');
+  });
+});
+
+// ── Administration ─────────────────────────────────────────────────────────
+describe('écran d’administration', () => {
+  function open(session: 'ok' | 401 | 404 = 'ok') {
+    const context = setup(AdminComponent);
+    flushConfig(context.http);
+    const request = context.http.expectOne('api/admin/session');
+    if (session === 'ok') {
+      request.flush({ authenticated: true });
+      context.http.expectOne('api/admin/state').flush(structuredClone(ADMIN_STATE));
+    } else {
+      request.flush({ error: 'x' }, { status: session, statusText: 'x' });
+    }
+    context.fixture.detectChanges();
+    current = context.fixture;
+    return { ...context, c: context.fixture.componentInstance, el: context.fixture.nativeElement as HTMLElement };
+  }
+  let current: ComponentFixture<AdminComponent>;
+  /** Saisit une valeur comme le ferait le gérant, puis laisse l'écran se mettre à jour. */
+  const input = (el: HTMLElement, selector: string, value: string | boolean): void => {
+    const field = el.querySelector<HTMLInputElement>(selector)!;
+    if (typeof value === 'boolean') field.checked = value; else field.value = value;
+    field.dispatchEvent(new Event('change'));
+    current.detectChanges();
+  };
+
+  it('indique que l’administration n’est pas activée quand aucun mot de passe n’est configuré', () => {
+    const { fixture } = open(404);
+    expect(text(fixture, '#admin-unavailable')).toContain('n’est pas activée');
+    expect(all(fixture, '#admin-password').length).toBe(0);
+  });
+
+  it('demande le mot de passe, refuse le mauvais, vide le champ, puis ouvre les réglages', () => {
+    const { fixture, http, c, el } = open(401);
+    expect(all(fixture, '.admin-tabs').length).toBe(0);
+    const password = el.querySelector<HTMLInputElement>('#admin-password')!;
+    const form = el.querySelector<HTMLFormElement>('form')!;
+
+    form.dispatchEvent(new Event('submit', { cancelable: true }));        // champ vide : rien ne part
+    http.expectNone('api/admin/login');
+
+    password.value = 'mauvais';
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    form.dispatchEvent(new Event('submit', { cancelable: true }));        // double clic : une seule requête
+    http.expectOne('api/admin/login').flush({ error: 'Mot de passe incorrect.' }, { status: 401, statusText: 'x' });
+    fixture.detectChanges();
+    expect(text(fixture, '#admin-message')).toBe('Mot de passe incorrect.');
+    expect(password.value).toBe('');
+
+    password.value = 'encore-faux';
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    http.expectOne('api/admin/login').flush({ error: 'Trop' }, { status: 429, statusText: 'x' });
+    expect(c.message()?.text).toContain('Trop de tentatives');
+
+    password.value = 'le-bon-mot-de-passe';
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    http.expectOne('api/admin/login').flush(null);
+    http.expectOne('api/admin/state').flush(structuredClone(ADMIN_STATE));
+    fixture.detectChanges();
+    expect(password.value).toBe('');
+    expect(all(fixture, '#admin-pricing').length).toBe(1);
+    expect(c.message()).toBeNull();
+  });
+
+  it('modifie les tarifs en euros et en pourcentages, et envoie des centimes et des taux', () => {
+    const { fixture, http, c, el } = open();
+    expect(el.querySelector<HTMLInputElement>('#p-machine')!.value).toBe('2.50');
+    expect(el.querySelector<HTMLInputElement>('#p-waste')!.value).toBe('8');
+
+    input(el, '#p-machine', '3.20');
+    input(el, '#p-setup', '');                       // champ vidé : valeur conservée, jamais 0
+    input(el, '#p-waste', '12.5');
+    c.setWaste('abc');
+    c.setPrice('minUnitCents', '5,00');             // la virgule est comprise
+    input(el, '.tier-qty', '4');
+    input(el, '.tier-rate', '7');
+    c.setTier(0, 'rate', 'abc');
+    fixture.detectChanges();
+    el.querySelector<HTMLButtonElement>('#add-tier')!.click();
+    fixture.detectChanges();
+    expect(all(fixture, '#tiers tbody tr').length).toBe(3);
+    all(fixture, '.tier-remove')[1].click();
+    fixture.detectChanges();
+
+    el.querySelector<HTMLButtonElement>('#save-pricing')!.click();
+    c.savePricing();                                 // déjà en cours : ignoré
+    const save = http.expectOne('api/admin/pricing');
+    expect(save.request.body).toEqual({
+      machineHourlyCents: 320, setupFeeCents: 300, supportRemovalFeeCents: 150, minUnitCents: 500, wasteFactor: 1.125,
+      discounts: [{ minQty: 4, rate: 0.07 }, { minQty: 15, rate: 0.05 }],
+    });
+    save.flush({ ...save.request.body, discounts: [] });
+    fixture.detectChanges();
+    expect(text(fixture, '#admin-message')).toContain('Tarifs enregistrés');
+    expect(text(fixture, '#tiers')).toContain('Aucune remise.');
+    expect(http.expectOne('api/config').request.headers.get('Cache-Control')).toBe('no-cache');   // le site se met à jour
+  });
+
+  it('modifie, ajoute et supprime un produit', () => {
+    const { fixture, http, c, el } = open();
+    el.querySelector<HTMLButtonElement>('[data-tab="products"]')!.click();
+    fixture.detectChanges();
+    const row = 'tr[data-id="crochet"] ';
+    input(el, row + '.f-name', 'Crochet renforcé');
+    input(el, row + '.f-priceCents', '5.90');
+    input(el, row + '.f-priceCents', '');            // vidé : 5,90 conservé
+    input(el, row + '.f-active', false);
+    input(el, row + '.f-icon', 'box');
+    fixture.detectChanges();
+    el.querySelector<HTMLButtonElement>(row + '.save')!.click();
+    const save = http.expectOne('api/admin/products/crochet');
+    expect(save.request.body).toEqual({ name: 'Crochet renforcé', category: 'Maison', priceCents: 590, icon: 'box', description: 'Solide', active: false });
+    save.flush({});
+    http.expectOne('api/admin/state').flush(structuredClone(ADMIN_STATE));
+    http.match('api/config');
+    fixture.detectChanges();
+    expect(text(fixture, '#admin-message')).toBe('« Crochet renforcé » enregistré.');
+
+    el.querySelector<HTMLButtonElement>('tr.new .create')!.click();        // sans nom
+    expect(c.message()).toEqual({ text: 'Donnez un nom avant d’ajouter.', error: true });
+    input(el, 'tr.new .f-name', 'Crochet');                                // même identifiant qu'un produit existant
+    fixture.detectChanges();
+    el.querySelector<HTMLButtonElement>('tr.new .create')!.click();
+    expect(c.message()?.text).toBe('Un élément porte déjà ce nom.');
+    http.expectNone('api/admin/products/crochet');
+
+    input(el, 'tr.new .f-name', 'Dessous de verre');
+    fixture.detectChanges();
+    input(el, 'tr.new .f-category', 'Maison');
+    fixture.detectChanges();
+    input(el, 'tr.new .f-priceCents', '7');
+    fixture.detectChanges();
+    el.querySelector<HTMLButtonElement>('tr.new .create')!.click();
+    const created = http.expectOne('api/admin/products/dessous-de-verre');
+    expect(created.request.body).toEqual(jasmine.objectContaining({ name: 'Dessous de verre', category: 'Maison', priceCents: 700, active: true }));
+    created.flush({});
+    http.expectOne('api/admin/state').flush(structuredClone(ADMIN_STATE));
+    http.match('api/config');
+    fixture.detectChanges();
+    expect(el.querySelector<HTMLInputElement>('tr.new .f-name')!.value).toBe('');    // formulaire remis à zéro
+
+    el.querySelector<HTMLButtonElement>(row + '.delete')!.click();
+    const removed = http.expectOne('api/admin/products/crochet');
+    expect(removed.request.method).toBe('DELETE');
+    removed.flush(null);
+    expect(c.message()?.text).toBe('« Crochet mural » supprimé.');
+    http.match(() => true);
+  });
+
+  it('gère matières, qualités et couleurs avec le même tableau', () => {
+    const { fixture, http, c, el } = open();
+    for (const [tab, field, value, expected] of [
+      ['materials', '.f-density', '1.3', { density: 1.3 }],
+      ['qualities', '.f-label', 'Très fin', { label: 'Très fin' }],
+      ['colors', '.f-hex', '#112233', { hex: '#112233' }],
+    ] as const) {
+      el.querySelector<HTMLButtonElement>(`[data-tab="${tab}"]`)!.click();
+      fixture.detectChanges();
+      input(el, `#admin-${tab} tbody tr:first-child ${field}`, value);
+      fixture.detectChanges();
+      el.querySelector<HTMLButtonElement>(`#admin-${tab} tbody tr:first-child .save`)!.click();
+      const save = http.expectOne((r) => r.url.startsWith(`api/admin/${tab}/`));
+      expect(save.request.body).toEqual(jasmine.objectContaining(expected as Record<string, unknown>));
+      save.flush({});
+      http.match(() => true).forEach((r) => r.request.url.endsWith('state') && r.flush(structuredClone(ADMIN_STATE)));
+      fixture.detectChanges();
+    }
+    expect(c.items({ kind: 'colors', label: '', singular: '', fields: [] }).length).toBe(1);
+
+    el.querySelector<HTMLButtonElement>('[data-tab="materials"]')!.click();
+    fixture.detectChanges();
+    input(el, '#admin-materials tbody tr:first-child .f-density', '');     // champ vidé : densité conservée
+    expect(c.state()!.materials[0]['density']).toBe(1.24);
+  });
+
+  it('affiche les commandes reçues', () => {
+    const { fixture, http, c, el } = open();
+    el.querySelector<HTMLButtonElement>('[data-tab="orders"]')!.click();
+    fixture.detectChanges();
+    expect(text(fixture, '#admin-orders')).toContain('Chargement');
+    http.expectOne('api/admin/orders').flush({ total: 1, orders: [{ id: 'abcdef12-34', status: 'pending_payment', totalCents: 980, currency: 'EUR', needsReview: true, createdAt: '2026-11-26T10:30:00Z', lines: QUOTE.lines }] });
+    fixture.detectChanges();
+    expect(text(fixture, '.admin-order')).toContain('ABCDEF12');
+    expect(text(fixture, '.admin-order')).toContain('En attente de paiement');
+    expect(text(fixture, '.admin-order')).toContain('Mesures à vérifier');
+    expect(text(fixture, '.admin-order ul')).toContain('2 × Crochet mural');
+    expect(c.status('paid')).toBe('paid');
+    expect(c.date('2026-11-26T10:30:00Z')).toMatch(/26\/11\/2026/);
+
+    c.open('orders');
+    http.expectOne('api/admin/orders').flush({ total: 0, orders: [] });
+    fixture.detectChanges();
+    expect(text(fixture, '#admin-orders')).toContain('Aucune commande');
+    c.open('orders');
+    http.expectOne('api/admin/orders').flush({}, { status: 500, statusText: 'x' });
+    expect(c.message()?.error).toBeTrue();
+  });
+
+  it('explique un refus du serveur et referme l’écran si la session a expiré', () => {
+    const { fixture, http, c } = open();
+    c.savePricing();
+    http.expectOne('api/admin/pricing').flush({ error: 'Requête invalide.', fields: ['discounts.0.minQty'] }, { status: 422, statusText: 'x' });
+    expect(c.message()).toEqual({ text: 'Saisie refusée : discounts.0.minQty.', error: true });
+    expect(c.authenticated()).toBeTrue();
+
+    c.savePricing();
+    http.expectOne('api/admin/pricing').flush({ error: 'Connexion requise.' }, { status: 401, statusText: 'x' });
+    fixture.detectChanges();
+    expect(c.authenticated()).toBeFalse();
+    expect(c.state()).toBeNull();
+    expect(all(fixture, '#admin-password').length).toBe(1);
+  });
+
+  it('se déconnecte même si le serveur ne répond pas', () => {
+    for (const fail of [false, true]) {
+      TestBed.resetTestingModule();
+      const { fixture, http, c, el } = open();
+      el.querySelector<HTMLButtonElement>('#admin-logout')!.click();
+      const logout = http.expectOne('api/admin/logout');
+      if (fail) logout.error(new ProgressEvent('error')); else logout.flush(null);
+      fixture.detectChanges();
+      expect(c.authenticated()).toBeFalse();
+      expect(c.orders()).toBeNull();
+      expect(all(fixture, '.admin-tabs').length).toBe(0);
+    }
+  });
+
+  it('ajoute puis supprime une qualité, désignée par son libellé', () => {
+    const { fixture, http, c, el } = open();
+    el.querySelector<HTMLButtonElement>('[data-tab="qualities"]')!.click();
+    fixture.detectChanges();
+    input(el, '#admin-qualities tr.new .f-label', 'Ultra fin');
+    el.querySelector<HTMLButtonElement>('#admin-qualities tr.new .create')!.click();
+    http.expectOne('api/admin/qualities/ultra-fin').flush({});
+    expect(c.message()?.text).toBe('« Ultra fin » ajouté.');
+    http.match(() => true).forEach((r) => r.request.url.endsWith('state') && r.flush(structuredClone(ADMIN_STATE)));
+    fixture.detectChanges();
+    el.querySelector<HTMLButtonElement>('#admin-qualities tr[data-id="standard"] .delete')!.click();
+    http.expectOne('api/admin/qualities/standard').flush({ error: 'Impossible de supprimer le dernier élément : le site en a besoin.' }, { status: 409, statusText: 'x' });
+    expect(c.message()).toEqual({ text: 'Impossible de supprimer le dernier élément : le site en a besoin.', error: true });
+  });
+
+  it('reste cohérent tant que les réglages ne sont pas chargés, ou si la session se ferme en cours d’enregistrement', () => {
+    const closed = open(401);
+    expect(closed.c.wastePercent()).toBe(0);
+    expect(closed.c.items({ kind: 'products', label: '', singular: '', fields: [] })).toEqual([]);
+    closed.c.setPrice('minUnitCents', '9');
+    closed.c.edit({ kind: 'products', label: '', singular: '', fields: [] }, { id: 'x', position: 0 }, 'name', 'text', { value: 'y' } as unknown as EventTarget);
+    expect(closed.c.state()).toBeNull();
+
+    TestBed.resetTestingModule();
+    const { http, c } = open();
+    const before = c.state()!.products;
+    c.edit({ kind: 'products', label: '', singular: '', fields: [] }, { id: 'fantome', position: 0 }, 'name', 'text', { value: 'y' } as unknown as EventTarget);
+    expect(c.state()!.products).toEqual(before);     // une ligne inconnue ne modifie rien
+    c.savePricing();
+    c.logout();
+    http.expectOne('api/admin/logout').flush(null);
+    http.expectOne('api/admin/pricing').flush(ADMIN_STATE.pricing);        // la réponse arrive après la déconnexion
+    expect(c.state()).toBeNull();
+    http.match(() => true);
+  });
+
+  it('signale un état illisible au chargement', () => {
+    const context = setup(AdminComponent);
+    flushConfig(context.http);
+    context.http.expectOne('api/admin/session').flush({ authenticated: true });
+    context.http.expectOne('api/admin/state').error(new ProgressEvent('error'));
+    expect(context.fixture.componentInstance.message()?.text).toContain('Serveur injoignable');
+  });
+});
+
+// ── Page de devis ──────────────────────────────────────────────────────────
+describe('page de devis', () => {
+  const event = (value: string | number, checked = false) => ({ target: { value: String(value), checked } }) as unknown as Event;
+
+  async function open() {
+    const context = setup(HomeComponent);
+    context.fixture.detectChanges();
+    flushConfig(context.http);
+    context.fixture.detectChanges();
+    const c = context.fixture.componentInstance;
+    const settle = async (): Promise<void> => {
+      TestBed.flushEffects();
+      await wait(180);                               // debounce du devis
+      context.fixture.detectChanges();
+    };
+    const quote = async (answer: object | null = ESTIMATE) => {
+      await settle();
+      const requests = context.http.match('api/quotes/print');
+      const last = requests[requests.length - 1];
+      if (answer) last.flush(answer); else last.flush('x', { status: 500, statusText: 'Panne' });
+      context.fixture.detectChanges();
+      return last.request.body;
+    };
+    return { ...context, c, quote, settle };
+  }
+
+  afterEach(() => TestBed.inject(HttpTestingController).match(() => true));
+
+  it('choisit les réglages par défaut dès que le catalogue arrive', async () => {
+    const { fixture, c } = await open();
+    expect([c.material(), c.quality(), c.color()]).toEqual(['pla', 'standard', 'orange']);
+    c.setScale(event(150));                          // aucun fichier : le réglage est mémorisé, rien à recalculer
+    await wait(60);
+    expect(c.loaded()).toBeFalse();
+    expect(c.materialNames()).toBe('PLA · PETG');
+    expect(c.materialNote()).toBe('Standard');
+    expect(c.dims()).toBe('');
+    expect(text(fixture, '#est-total')).toBe('—');
+    fixture.destroy();
+  });
+
+  it('charge la pièce d’exemple, la mesure, demande le prix au serveur et l’affiche', async () => {
+    const { fixture, c, quote } = await open();
+    c.loadDemo();
+    expect(c.loaded()).toBeTrue();
+    expect(c.dims()).toBe('60,0 × 24,0 × 50,0 mm');
+    expect(c.needsSupports()).toBeTrue();
+    expect(c.quoting()).toBeFalse();
+    const body = await quote();
+    expect(body.options).toEqual({ material: 'pla', quality: 'standard', color: 'orange', infill: 0.2, withSupports: true });
+    expect(body.geometry.height).toBeCloseTo(50, 3);
+    expect(body.geometry.supportVolume).toBeGreaterThan(0);
+    expect(JSON.stringify(body)).not.toMatch(/cents|price/i);
+    expect(text(fixture, '#est-total')).toContain('8,95');
+    expect(c.quoting()).toBeFalse();
+    fixture.destroy();
+  });
+
+  it('recalcule à chaque réglage : rotation, échelle, supports, matière, quantité', async () => {
+    const { fixture, c, quote } = await open();
+    c.loadDemo();
+    await quote();
+
+    c.rotate('x', 1);
+    expect(c.size()[2]).toBeCloseTo(24, 3);
+    c.setRotStep(event(45));
+    c.rotate('z', -1);
+    expect(c.rotStep()).toBe(45);
+    c.reset();
+    expect(c.dims()).toBe('60,0 × 24,0 × 50,0 mm');
+
+    c.autoOrient();
+    expect(c.needsSupports()).toBeFalse();           // couchée, l'équerre n'a plus de surplomb
+    c.reset();
+
+    c.setScale(event(200));
+    c.setOverhang(event(60));
+    c.setSupports(event('', false));
+    c.setColor(event('noir'));
+    await wait(60);                                  // un seul recalcul par image affichée
+    expect(c.size()[0]).toBeCloseTo(120, 3);
+    expect([c.overhang(), c.supportsOn(), c.color()]).toEqual([60, false, 'noir']);
+
+    c.setScale(event('abc'));
+    c.setOverhang(event(999));
+    c.setInfill(event(2));
+    c.setQty(event(7.9));
+    c.select('material', event('petg'));
+    c.select('quality', event('fine'));
+    await wait(60);
+    expect([c.scale(), c.overhang(), c.infill(), c.qty(), c.material(), c.quality()]).toEqual([100, 80, 5, 7, 'petg', 'fine']);
+    const body = await quote();
+    expect(body.qty).toBe(7);
+    expect(body.options).toEqual({ material: 'petg', quality: 'fine', color: 'noir', infill: 0.05, withSupports: false });
+    fixture.destroy();
+  });
+
+  it('« poser une face » : active le mode, pose la pièce sur la face cliquée, puis le désactive', async () => {
+    const { fixture, c } = await open();
+    c.loadDemo();
+    c.togglePick();
+    expect(c.pickMode()).toBeTrue();
+    const viewer = (c as unknown as { viewer: { onFacePick: (n: THREE.Vector3) => void; pickMode: boolean } }).viewer;
+    expect(viewer.pickMode).toBeTrue();
+    viewer.onFacePick(new THREE.Vector3(2, 0, 0));
+    expect(c.pickMode()).toBeFalse();
+    expect(c.size()[2]).toBeCloseTo(60, 3);          // la face « +X » repose sur le plateau
+    fixture.destroy();
+  });
+
+  it('refuse le chiffrage d’une pièce plus grande que le plateau', async () => {
+    const { fixture, c, quote, http, settle } = await open();
+    c.loadDemo();
+    await quote();
+    expect(c.fits()).toBeTrue();
+    c.setScale(event(1000));
+    await wait(60);
+    expect(c.fits()).toBeFalse();
+    expect(c.estimate()).toBeNull();
+    await settle();
+    http.expectNone('api/quotes/print');
+    c.addToCart();
+    expect(TestBed.inject(CartService).items().length).toBe(0);
+    fixture.destroy();
+  });
+
+  it('prévient quand le prix est indisponible et bloque l’ajout au panier', async () => {
+    const { fixture, c, quote, cart } = await open();
+    c.addToCart();                                   // rien de chargé
+    c.autoOrient();
+    c.loadDemo();
+    await quote(null);
+    expect(c.quoteError()).toContain('momentanément indisponible');
+    c.addToCart();
+    expect(cart.items().length).toBe(0);
+    fixture.destroy();
+  });
+
+  it('ajoute la pièce au panier avec ses réglages, sans aucun prix', async () => {
+    const { fixture, c, quote, cart } = await open();
+    c.loadDemo();
+    await quote();
+    c.addToCart();
+    const [item] = cart.items();
+    expect(item.name).toBe('exemple-equerre.stl');
+    expect(item.details).toBe('PLA · Orange · 0,20 mm · remplissage 20 % · avec supports · 60×24×50 mm');
+    expect(item.order).toEqual(jasmine.objectContaining({ type: 'print', qty: 1 }));
+    expect(JSON.stringify(item)).not.toMatch(/cents|price/i);
+
+    c.setSupports(event('', false));
+    await wait(60);
+    await quote();
+    c.addToCart();
+    expect(cart.items()[1].details).toContain('sans support');
+    expect(cart.open()).toBeTrue();
+    fixture.destroy();
+  });
+
+  it('ouvre un fichier STL déposé ou choisi, et explique un fichier refusé', async () => {
+    const { fixture, c } = await open();
+    await c.openFile(null);
+    expect(c.loaded()).toBeFalse();
+
+    await c.openFile(new File([stlCube(30)], 'cube.stl'));
+    expect(c.fileName()).toBe('cube.stl');
+    expect(c.dims()).toBe('30,0 × 30,0 × 30,0 mm');
+    expect(c.loading()).toBeFalse();
+
+    await c.openFile(new File(['x'], 'image.png'));
+    expect(c.loadError()).toContain('Format non pris en charge');
+    expect(c.fileName()).toBe('cube.stl');           // la pièce précédente reste en place
+
+    const picker = { files: [new File([stlCube(10)], 'petit.stl')], value: 'C:\\fakepath\\petit.stl' };
+    c.onFileInput({ target: picker } as unknown as Event);
+    expect(picker.value).toBe('');                   // le même fichier peut être rechoisi
+    await wait(80);
+    expect(c.fileName()).toBe('petit.stl');
+    expect(c.loadError()).toBe('');
+
+    const prevented = jasmine.createSpy('preventDefault');
+    c.onDragOver({ preventDefault: prevented } as unknown as DragEvent);
+    expect(c.dragging()).toBeTrue();
+    c.onDrop({ preventDefault: prevented, dataTransfer: { files: [new File([stlCube(12)], 'depose.stl')] } } as unknown as DragEvent);
+    expect(c.dragging()).toBeFalse();
+    expect(prevented).toHaveBeenCalledTimes(2);
+    await wait(80);
+    expect(c.fileName()).toBe('depose.stl');
+    c.onDrop({ preventDefault: prevented } as unknown as DragEvent);     // dépôt sans fichier
+    fixture.destroy();
+  });
+
+  it('affiche un message générique si la lecture échoue sans explication', async () => {
+    const { fixture, c } = await open();
+    const odd = new File(['x'], 'etrange.stl');
+    spyOn(odd, 'arrayBuffer').and.returnValue(Promise.reject('pas une Error'));
+    await c.openFile(odd);
+    expect(c.loadError()).toBe('Lecture impossible.');
+    fixture.destroy();
+  });
+
+  it('fonctionne avec un catalogue vide ou sans couleur connue', async () => {
+    const context = setup(HomeComponent);
+    context.fixture.detectChanges();
+    flushConfig(context.http, { ...CONFIG, materials: [], qualities: [], colors: [] });
+    context.fixture.detectChanges();
+    const c = context.fixture.componentInstance;
+    expect([c.material(), c.quality(), c.color()]).toEqual(['', '', '']);
+    c.loadDemo();                                    // couleur par défaut de la visionneuse
+    TestBed.flushEffects();
+    await wait(180);
+    context.http.expectNone('api/quotes/print');     // pas de matière : pas de devis
+    expect(c.bed()).toEqual([256, 256, 256]);
+    context.fixture.destroy();
+  });
+});

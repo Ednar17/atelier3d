@@ -1,0 +1,85 @@
+"""Chiffrage et enregistrement des commandes : le serveur fait seul autorité sur les montants."""
+from sqlalchemy.orm import Session
+
+from .catalog import Catalog
+from .models import Order, OrderLine
+from .pricing import Estimate, estimate_fdm
+from .schemas import Geometry, OrderLineOut, OrderQuote, OrderRequest, PrintItem, PrintOptions, ProductItem
+
+
+class OrderError(Exception):
+    """Demande bien formée mais impossible à honorer (référence inconnue…)."""
+
+    def __init__(self, message: str, field: str):
+        super().__init__(message)
+        self.message = message
+        self.field = field
+
+
+def _pick(catalog: Catalog, kind: str, item_id: str, field: str):
+    # Recherche dans le catalogue en mémoire : la valeur du client ne sert que de clé de dictionnaire.
+    found = catalog.find(kind, item_id)
+    if found is None:
+        raise OrderError("Référence inconnue.", field)
+    return found
+
+
+def estimate_print(catalog: Catalog, geometry: Geometry, options: PrintOptions, qty: int, at: str = "") -> Estimate:
+    material = _pick(catalog, "materials", options.material, f"{at}options.material")
+    quality = _pick(catalog, "qualities", options.quality, f"{at}options.quality")
+    _pick(catalog, "colors", options.color, f"{at}options.color")
+    return estimate_fdm(
+        volume=geometry.volume, area=geometry.area, height=geometry.height,
+        support_volume=geometry.support_volume, material=material, layer=quality.layer,
+        infill=options.infill, qty=qty, with_supports=options.with_supports,
+        pricing=catalog.pricing,
+    )
+
+
+def _product_line(catalog: Catalog, item: ProductItem, at: str) -> OrderLineOut:
+    product = _pick(catalog, "products", item.id, f"{at}id")  # le catalogue ne contient que les produits actifs
+    color = _pick(catalog, "colors", item.color, f"{at}color")
+    return OrderLineOut(type="product", name=product.name, details=color.name, qty=item.qty,
+                        unit_cents=product.price_cents, fee_cents=0,
+                        total_cents=product.price_cents * item.qty, verified=True)
+
+
+def _print_line(catalog: Catalog, item: PrintItem, at: str) -> OrderLineOut:
+    est = estimate_print(catalog, item.geometry, item.options, item.qty, at)
+    material = catalog.find("materials", item.options.material)
+    quality = catalog.find("qualities", item.options.quality)
+    color = catalog.find("colors", item.options.color)
+    details = f"{material.name} · {color.name} · {quality.layer:.2f} mm · remplissage {round(item.options.infill * 100)} %"
+    return OrderLineOut(
+        type="print", name=item.name, details=details, qty=item.qty,
+        unit_cents=est.unit_cents, fee_cents=est.setup_cents, total_cents=est.total_cents,
+        # Les mesures viennent du navigateur : avant tout encaissement réel elles doivent
+        # être recalculées côté serveur à partir du fichier envoyé (voir docs/ARCHITECTURE.md).
+        verified=False,
+    )
+
+
+def quote_order(catalog: Catalog, order: OrderRequest) -> OrderQuote:
+    lines = [
+        _product_line(catalog, item, f"items[{i}].") if isinstance(item, ProductItem)
+        else _print_line(catalog, item, f"items[{i}].")
+        for i, item in enumerate(order.items)
+    ]
+    return OrderQuote(
+        lines=lines,
+        total_cents=sum(line.total_cents for line in lines),
+        needs_review=any(not line.verified for line in lines),
+    )
+
+
+def create_order(session: Session, catalog: Catalog, request: OrderRequest) -> tuple[Order, OrderQuote]:
+    """Prépare la commande au prix recalculé. L'appelant valide la transaction (commit)."""
+    quote = quote_order(catalog, request)
+    order = Order(total_cents=quote.total_cents, currency=quote.currency, needs_review=quote.needs_review)
+    order.lines = [
+        OrderLine(**line.model_dump(), spec=item.model_dump(mode="json", by_alias=True))
+        for line, item in zip(quote.lines, request.items, strict=True)
+    ]
+    session.add(order)
+    session.flush()
+    return order, quote

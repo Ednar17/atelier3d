@@ -1,0 +1,139 @@
+# Atelier 3D
+
+Un site pour vendre de l'impression 3D en ligne :
+
+- **Devis immédiat** — le client dépose son fichier 3D (STL, STEP ou STP), le tourne, voit les
+  supports nécessaires et obtient son prix tout de suite.
+- **Boutique** — des objets déjà au catalogue, à commander dans la couleur de son choix.
+- **Administration** — vous réglez vous-même vos tarifs, vos matières, vos couleurs et vos
+  produits, et vous consultez les commandes reçues.
+
+Le site fonctionne sur ordinateur et sur téléphone, où il peut s'installer comme une application.
+
+> **À savoir avant de l'ouvrir au public.** Le paiement en ligne n'est pas encore branché : une
+> commande est enregistrée « en attente de paiement » et vous contactez le client. Les tarifs et
+> produits fournis sont des **exemples** : remplacez-les par les vôtres depuis l'administration.
+
+---
+
+## 1. Démarrer le site
+
+Il vous faut un seul logiciel : [Docker Desktop](https://www.docker.com/products/docker-desktop/).
+Ouvrez un terminal dans le dossier du projet, puis suivez les trois étapes.
+
+**Étape 1 — Créer le fichier de réglages.** Copiez `.env.example` en `.env`, ouvrez `.env` et
+écrivez un mot de passe long après `POSTGRES_PASSWORD=` (c'est celui de la base de données ;
+vous n'aurez jamais à le taper).
+
+**Étape 2 — Choisir votre mot de passe d'administration.** Lancez :
+
+```
+docker compose run --rm --no-deps -w /app/backend web python -m app.admin_password
+```
+
+Tapez deux fois le mot de passe de votre choix (12 caractères minimum ; rien ne s'affiche
+pendant la frappe, c'est normal). La commande répond par une ligne qui commence par
+`ADMIN_PASSWORD_HASH=`. Copiez cette ligne entière dans le fichier `.env`.
+
+Votre mot de passe n'est écrit nulle part : seule son empreinte est conservée. Si vous
+l'oubliez, refaites simplement cette étape.
+
+**Étape 3 — Lancer.**
+
+```
+docker compose up --build -d
+```
+
+Le site est sur **http://localhost:8000**. Pour l'arrêter : `docker compose down`
+(vos commandes et vos réglages sont conservés).
+
+---
+
+## 2. Utiliser l'administration
+
+Allez sur **http://localhost:8000/admin** (lien « Administration » en bas de chaque page) et
+entrez votre mot de passe. La session se ferme seule au bout de 8 heures.
+
+| Onglet | Ce que vous pouvez faire |
+|---|---|
+| **Tarifs** | Prix de l'heure machine, frais de préparation, retrait des supports, prix minimum par pièce, pertes de matière, remises par quantité. |
+| **Produits** | Ajouter un objet à la boutique, changer son prix ou sa description, le retirer de la vente (case « En vente ») ou le supprimer. |
+| **Matières** | Prix au kilo, densité, vitesse d'impression relative, description affichée au client. |
+| **Qualités** | Les hauteurs de couche proposées (rapide, standard, fin…). |
+| **Couleurs** | Les teintes proposées. |
+| **Commandes** | Les 100 dernières commandes, avec leur détail et leur total. |
+
+Trois choses à retenir :
+
+1. **Cliquez sur « Enregistrer »** après une modification : rien n'est appliqué avant.
+2. **Les prix se saisissent en euros** (`12,50` ou `12.50`), les remises et les pertes en pourcentage.
+3. **Un changement est visible tout de suite** dans votre navigateur, et **au plus une minute
+   plus tard** pour les visiteurs déjà sur le site.
+
+Vous ne pouvez pas casser le site par une faute de frappe : une valeur incohérente (prix négatif,
+remise de 150 %…) est refusée avec un message, et l'ancienne valeur reste en place.
+
+### Comment le prix d'une pièce sur mesure est calculé
+
+```
+prix d'une pièce = matière + temps machine + retrait des supports   (au moins le prix minimum)
+total            = prix d'une pièce × quantité, moins la remise, plus les frais de préparation
+```
+
+- **matière** : poids estimé de la pièce (avec ses pertes) × prix au kilo de la matière choisie ;
+- **temps machine** : durée d'impression estimée × prix de l'heure machine.
+
+Le prix est toujours calculé par le serveur : un client ne peut pas le modifier.
+
+---
+
+## 3. Essayer le parcours d'un client
+
+Deux fichiers d'essai sont fournis dans le dossier `example` : `potence.stl` et `equerre.step`.
+
+1. Sur la page d'accueil, cliquez sur **Déposer un fichier** et choisissez l'un d'eux.
+2. Tournez la pièce, ou cliquez sur **Orientation automatique**.
+3. Cochez **Générer les supports** : les zones en surplomb apparaissent en rouge.
+4. Choisissez matière, qualité, couleur, remplissage et quantité : le prix se met à jour.
+5. **Ajouter au panier**, puis **Valider la commande** : un numéro de commande s'affiche.
+6. Retrouvez la commande dans l'onglet **Commandes** de l'administration.
+
+---
+
+## 4. Ce qui n'est pas encore fait
+
+| Sujet | État |
+|---|---|
+| Paiement en ligne | Non branché. Il faudra un prestataire de paiement et un compte à votre nom. |
+| Vérification des pièces sur mesure | Le prix repose sur des mesures faites dans le navigateur du client. Chaque commande concernée est marquée « Mesures à vérifier » : contrôlez le fichier avant de fabriquer. |
+| Suivi des commandes | L'administration les affiche ; elle ne permet pas encore de changer leur état ni d'écrire au client. |
+| Impression résine et découpe laser | Annoncées « bientôt » sur le site, pas encore chiffrées. |
+| Comptes clients | Aucun : le site ne collecte aucune donnée personnelle pour l'instant. |
+
+---
+
+## 5. Reprendre le projet avec Claude
+
+Tout ce qui a été fait, les choix techniques et les pièges connus sont consignés pour qu'une
+nouvelle session de Claude reprenne le travail sans rien redemander.
+
+1. Ouvrez **Claude Code** (application de bureau ou terminal) **dans le dossier du projet**.
+2. Le fichier `CLAUDE.md` est lu automatiquement à l'ouverture : Claude connaît d'emblée les
+   règles du projet et les commandes utiles.
+3. Pour l'historique complet, écrivez simplement :
+
+   > Lis `docs/PASSATION.md` puis dis-moi où en est le projet.
+
+4. Demandez ensuite ce que vous voulez, par exemple « branche le paiement » ou « ajoute le
+   suivi des commandes ».
+
+---
+
+## 6. Pour les développeurs
+
+| Document | Contenu |
+|---|---|
+| [docs/DEVELOPPEMENT.md](docs/DEVELOPPEMENT.md) | Installation sans Docker, lancement des tests, chaîne CI/CD, déploiement. |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architecture, sécurité, choix d'optimisation, cible cloud. |
+| [docs/PASSATION.md](docs/PASSATION.md) | Historique du projet, décisions, état exact, suites à donner. |
+| `e2e/features/` | Les cas d'usage, écrits en français (Gherkin) et rejoués automatiquement. |

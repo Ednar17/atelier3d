@@ -1,0 +1,12 @@
+# Surcharge réservée aux tests (npm run test:docker) : ne pas utiliser en production.
+# Le site est publié sur les ports qu'attendent les suites de tests, et les limites de
+# débit sont relevées parce que les tests enchaînent les requêtes depuis une seule adresse.
+services:
+  web:
+    ports: !override
+      - "127.0.0.1:8101:8000"
+      - "127.0.0.1:8102:8000"
+    environment:
+      RATE_LIMIT_PER_MINUTE: "100000"
+      ORDER_LIMIT_PER_MINUTE: "1000"
+      ADMIN_LOGIN_LIMIT_PER_MINUTE: "1000"

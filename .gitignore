@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.angular/
+__pycache__/
+.venv/
+.pytest_cache/
+.env
+*.db
+reports/
+test-results/
+.cache/
+sources/
+.coverage

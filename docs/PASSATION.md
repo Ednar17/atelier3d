@@ -1,0 +1,120 @@
+# Passation — Atelier 3D
+
+Document de reprise pour une nouvelle session (humaine ou Claude). Il dit ce qui existe, pourquoi
+c'est fait ainsi, ce qui a été vérifié, et ce qui reste. État au 26 novembre 2026.
+
+## 1. La demande d'origine
+
+Un site où un client dépose un fichier STL ou STEP, le positionne, génère des supports et obtient
+une estimation de prix ; une page boutique pour acheter des objets déjà répertoriés ; d'abord
+l'impression FDM, plus tard la découpe laser et la résine. Exigences ajoutées en cours de route :
+
+- tests unitaires, fonctionnels, système et d'acceptation ; scénarios client en **Gherkin** ;
+- pile imposée : **FastAPI**, **Angular**, **PostgreSQL** ;
+- sécurité, surtout sur les achats ; design attirant, propre au métier ;
+- utilisable sur mobile ; architecture cloud ;
+- réglages modifiables par le gérant lui-même (tarifs, catalogue) ;
+- requêtes sobres (facturation à l'usage) et transactions qui annulent une opération ratée ;
+- couverture de code maximale ; chaîne CI/CD (dont ScanCode et pytest), finalement sur GitHub Actions.
+
+## 2. Ce qui existe
+
+| Partie | Où | Rôle |
+|---|---|---|
+| API | `backend/app/main.py` | Routes publiques, sondes, service du front compilé |
+| Prix | `backend/app/pricing.py` | Fonctions pures, centimes entiers |
+| Commandes | `backend/app/orders.py` | Chiffrage et enregistrement ; le serveur seul fixe les montants |
+| Catalogue en mémoire | `backend/app/catalog.py` | Copie du catalogue et des tarifs, relue au plus une fois par minute |
+| Administration | `backend/app/admin.py`, `admin_auth.py`, `admin_password.py` | API protégée, session par cookie signé, outil de création de l'empreinte |
+| Défenses HTTP | `backend/app/security.py` | CSP, en-têtes, taille des requêtes, limite de débit, origine |
+| Schéma | `backend/app/models.py`, `db.py` | Tables et données de départ |
+| Moteur géométrique | `frontend/src/app/core/geometry.ts` | Volume, surplombs, supports, orientation automatique (fonctions pures) |
+| Visionneuse | `frontend/src/app/core/viewer.ts` | three.js, rendu à la demande |
+| Lecture de fichiers | `frontend/src/app/core/loaders.ts`, `frontend/public/occt/step-worker.js` | STL en direct, STEP dans un web worker isolé |
+| Pages | `frontend/src/app/pages/` | Devis (`home`), boutique, administration |
+| Tests de bout en bout | `e2e/` | Scénarios Gherkin (`features/`), étapes (`steps/`), tests système (`system/`) |
+| CI/CD | `.github/workflows/ci.yml`, `ci/check_licences.py`, `ci/creer_tickets.mjs` | 13 jobs : qualité, tests, sécurité, image, e2e, livraison |
+
+## 3. Décisions à ne pas défaire sans raison
+
+1. **Le navigateur n'envoie jamais de prix.** Les schémas d'entrée refusent tout champ inconnu
+   (`extra="forbid"`). Tout montant est recalculé par le serveur. Des tests le vérifient à
+   chaque niveau.
+2. **Le fichier 3D ne quitte pas le navigateur.** Pas de stockage ni de calcul serveur : c'est
+   ce qui rend le site peu coûteux. Contrepartie : les mesures sont déclarées par le client, donc
+   chaque ligne « impression » est marquée `verified = false`.
+3. **Aucun style ni script en ligne.** Les composants Angular n'ont pas de styles propres (tout
+   est dans `frontend/src/styles.css`) pour tenir une CSP sans `unsafe-inline`.
+4. **Le lecteur STEP est confiné dans un web worker** servi avec sa propre CSP, parce que la
+   bibliothèque OpenCascade génère du code à l'exécution (`unsafe-eval`).
+5. **Une transaction par requête, validée avant de répondre.** `POST /api/orders` appelle
+   `session.commit()` avant de renvoyer le numéro : un enregistrement raté ne peut pas être
+   annoncé comme réussi. Toute erreur annule l'ensemble.
+6. **Catalogue en cache 60 s** (`CATALOG_TTL_SECONDS`), vidé à chaque écriture de
+   l'administration. Avec plusieurs instances, les autres instances mettent jusqu'à 60 s à voir
+   une modification : c'est assumé et documenté.
+7. **Mot de passe administrateur : empreinte scrypt dans la configuration**, jamais le mot de
+   passe. Session : jeton signé dans un cookie `HttpOnly`, `SameSite=Strict`, limité à
+   `/api/admin`. Sans empreinte configurée, `/api/admin/*` répond 404.
+8. **`/healthz` ne touche pas la base** (sonde périodique gratuite) ; `/readyz` la vérifie.
+9. **Couverture exigée à 100 %**, lignes et branches, des deux côtés. Un test qui manque fait
+   échouer `npm test` et la CI.
+
+## 4. Ce qui a été vérifié
+
+Dernière exécution complète, en local (SQLite) puis sous Docker (image Linux + PostgreSQL 16) :
+
+| Suite | Résultat |
+|---|---|
+| Backend, pytest | 169 passés, couverture 100 % |
+| Front, Karma | 98 passés, couverture 100 % |
+| Système, Playwright (ordinateur + mobile) | 28 passés |
+| Acceptation, Gherkin | 51 scénarios passés sur ordinateur, 51 sur mobile |
+| `ruff`, `pip-audit`, `npm audit` | aucune remarque, aucune faille connue |
+
+**À vérifier dans l'onglet Actions du dépôt GitHub** : la chaîne CI/CD a été écrite et sa
+syntaxe contrôlée en local, ainsi que le script de licences ; ScanCode, Semgrep, Gitleaks et
+Trivy n'ont pas été exécutés en local. Le déploiement n'a pas de cible.
+
+## 5. Pièges rencontrés
+
+- **Node** : Angular 22 exige Node ≥ 22.22. Sur le poste d'origine, Node 18 reste la version par
+  défaut ; une copie portable de Node 22 est dans `%LOCALAPPDATA%\Programs\node22\`. `nvm.exe`
+  refuse de s'exécuter hors d'un vrai terminal.
+- **Docker et `localhost`** : le navigateur peut joindre `localhost` en IPv6. `docker-compose.yml`
+  publie donc le port sur `127.0.0.1` **et** `[::1]`.
+- **Fichiers à empreinte** : Angular 22 nomme ses fichiers avec des minuscules et des tirets
+  (`chunk-JB3-Yvzd.js`). L'expression régulière de cache longue durée
+  (`backend/app/security.py`, `_HASHED`) en tient compte.
+- **Tests Karma** : lancés par Playwright (`frontend/karma.conf.cjs`), le lanceur Chrome standard
+  étant instable sous Windows. Un service qui démarre un minuteur doit être créé **dans** le test
+  `fakeAsync`, pas dans `beforeEach`.
+- **Tests système** : un seul exécutant (`workers: 1`), car ils comptent les commandes en base.
+- **Champs numériques** : un champ vidé ne doit jamais devenir 0 (`toNumber` dans
+  `frontend/src/app/core/admin-fields.ts`).
+- **Chemins longs sous Windows** : un environnement virtuel Python ne se crée pas dans un dossier
+  au chemin très long.
+
+## 6. Ce qui reste à faire, par ordre de priorité
+
+1. **Paiement.** Page de paiement hébergée par un prestataire, montant créé par le serveur,
+   confirmation par webhook signé. Ne jamais marquer une commande payée sur la foi du navigateur.
+2. **Re-mesure des fichiers côté serveur** avant encaissement : envoi du fichier vers un stockage
+   objet privé, worker d'analyse, comparaison avec les mesures déclarées, passage de
+   `verified` à vrai.
+3. **Suivi des commandes** dans l'administration : changement d'état, coordonnées du client,
+   e-mails. Cela introduit des données personnelles, donc RGPD.
+4. **Migrations de schéma** (Alembic). Aujourd'hui `create_all` crée les tables manquantes mais
+   ne modifie pas une table existante.
+5. **Limite de débit partagée** (Redis ou WAF) dès qu'il y a plusieurs instances.
+6. **Résine et découpe laser** : écrire leur moteur de prix, puis `enabled=True` dans `workshop.py`.
+7. **Cible de déploiement** : choisir l'hébergeur, renseigner les secrets `DEPLOY_*`.
+
+## 7. Comment travailler dans ce dépôt
+
+- Lancer `npm test` avant de conclure quoi que ce soit ; `npm run test:docker` avant de livrer.
+- Tout nouveau comportement : un test à chaque niveau concerné, et un scénario Gherkin s'il est
+  visible par le client ou le gérant.
+- Les textes du site, des tests et de la documentation sont en français.
+- Ne jamais écrire de secret dans le dépôt : tout passe par `.env` (ignoré par Git) ou les
+  secrets du dépôt GitHub.

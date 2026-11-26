@@ -1,0 +1,209 @@
+<main>
+  <section class="hero">
+    <div class="hero-text">
+      <p class="eyebrow">Impression 3D FDM à la demande</p>
+      <h1>Du fichier à la pièce.<br><em>Prix immédiat.</em></h1>
+      <p class="lead">Déposez votre STL ou STEP, orientez la pièce sur le plateau, visualisez les supports et obtenez votre prix avant même d’avoir fini votre café.</p>
+      <div class="hero-cta">
+        <label class="btn primary big" for="file-input">Déposer un fichier</label>
+        <a class="btn ghost big" routerLink="/" fragment="devis">Ouvrir le configurateur</a>
+      </div>
+      <ul class="stats">
+        <li><strong id="stat-volume">{{ bed().join(' × ') }} mm</strong><span>volume d’impression</span></li>
+        <li><strong id="stat-materials">{{ materialNames() }}</strong><span>matières au choix</span></li>
+        <li><strong id="stat-min">{{ config() ? euro(config()!.minUnitCents) : '—' }}</strong><span>prix de départ par pièce</span></li>
+      </ul>
+    </div>
+    <div class="hero-visual" aria-hidden="true">
+      <div class="printer">
+        <div class="part">
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+        </div>
+        <div class="bed"></div>
+        <span class="caption">couche 0,20 mm · PLA</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="configurator" id="devis" #devis>
+    <div class="devis">
+      <div class="stage">
+        <div class="tech-tabs" id="tech-tabs">
+          @for (t of config()?.technologies ?? []; track t.id) {
+            <button [class.active]="t.id === 'fdm'" [disabled]="!t.enabled">
+              {{ t.label }}
+              @if (!t.enabled) { <small>bientôt</small> }
+            </button>
+          }
+        </div>
+        <div id="viewer" class="viewer" #viewerHost [class.dragging]="dragging()"
+             (dragover)="onDragOver($event)" (dragleave)="dragging.set(false)" (drop)="onDrop($event)">
+          @if (!loaded()) {
+            <div id="dropzone" class="dropzone">
+              <div class="dropzone-inner">
+                <h2>Déposez votre fichier 3D</h2>
+                <p>STL, STEP ou STP — le prix s’affiche tout de suite.</p>
+                <div class="row center">
+                  <label class="btn primary" for="file-input">Choisir un fichier</label>
+                  <button id="demo-btn" class="btn ghost" (click)="loadDemo()">Essayer avec un exemple</button>
+                </div>
+              </div>
+            </div>
+          }
+          @if (loadError()) { <p id="load-error" class="viewer-hint error" role="alert">{{ loadError() }}</p> }
+          @if (loading()) { <div id="loading" class="loading">Lecture du fichier…</div> }
+          @if (pickMode()) { <div id="viewer-hint" class="viewer-hint">Cliquez sur la face à poser sur le plateau</div> }
+          @if (needsSupports() && supportsOn()) {
+            <div class="legend" id="legend">
+              <span><i class="k-overhang"></i>Surplomb</span>
+              <span><i class="k-support"></i>Support</span>
+            </div>
+          }
+        </div>
+        <input id="file-input" type="file" accept=".stl,.stp,.step" hidden (change)="onFileInput($event)">
+      </div>
+
+      <aside class="panel" id="panel">
+        <div class="panel-scroll">
+          <section>
+            <h3><b>1</b> Fichier</h3>
+            <div class="row">
+              <div class="file-info"><strong id="file-name">{{ fileName() }}</strong><div id="dims" class="muted small mono">{{ dims() }}</div></div>
+              <label class="btn small" for="file-input">Changer</label>
+            </div>
+            @if (loaded() && !fits()) {
+              <p id="fit-warning" class="error" role="alert">La pièce dépasse le volume imprimable ({{ bed().join(' × ') }} mm). Réduisez l’échelle ou changez l’orientation.</p>
+            }
+          </section>
+
+          <fieldset id="controls" [disabled]="!loaded()">
+            <section>
+              <h3><b>2</b> Position sur le plateau</h3>
+              <div class="rot-grid">
+                <span>X</span>
+                <button data-rot="x-" aria-label="Tourner autour de X, sens inverse" (click)="rotate('x', -1)">⟲</button>
+                <button data-rot="x+" aria-label="Tourner autour de X" (click)="rotate('x', 1)">⟳</button>
+                <span>Y</span>
+                <button data-rot="y-" aria-label="Tourner autour de Y, sens inverse" (click)="rotate('y', -1)">⟲</button>
+                <button data-rot="y+" aria-label="Tourner autour de Y" (click)="rotate('y', 1)">⟳</button>
+                <span>Z</span>
+                <button data-rot="z-" aria-label="Tourner autour de Z, sens inverse" (click)="rotate('z', -1)">⟲</button>
+                <button data-rot="z+" aria-label="Tourner autour de Z" (click)="rotate('z', 1)">⟳</button>
+              </div>
+              <label class="field">Pas de rotation
+                <select id="rot-step" (change)="setRotStep($event)">
+                  <option value="90">90°</option><option value="45">45°</option><option value="15">15°</option>
+                </select>
+              </label>
+              <div class="row wrap">
+                <button id="auto-orient" class="btn small accent" (click)="autoOrient()">Orientation automatique</button>
+                <button id="lay-flat" class="btn small" [class.active]="pickMode()" (click)="togglePick()">Poser une face</button>
+                <button id="reset-orient" class="btn small" (click)="reset()">Réinitialiser</button>
+              </div>
+              <label class="field">Échelle (%)
+                <input id="scale" type="number" min="1" max="1000" step="1" [value]="scale()" (input)="setScale($event)">
+              </label>
+            </section>
+
+            <section>
+              <h3><b>3</b> Supports</h3>
+              <label class="switch"><input id="supports-on" type="checkbox" [checked]="supportsOn()" (change)="setSupports($event)"> Générer les supports</label>
+              <label class="field">Angle de surplomb : <output id="overhang-val">{{ overhang() }}°</output>
+                <input id="overhang" type="range" min="20" max="80" step="5" [value]="overhang()" (input)="setOverhang($event)">
+              </label>
+              <p id="support-info" class="muted small">
+                @if (!loaded()) {
+                } @else if (!needsSupports()) {
+                  Aucun support nécessaire dans cette orientation.
+                } @else if (supportsOn()) {
+                  Supports générés@if (estimate(); as e) { : environ {{ decimal(e.supportGrams) }} g de matière en plus}.
+                } @else {
+                  Attention : cette orientation a des surplombs, l’impression risque d’échouer sans supports.
+                }
+              </p>
+            </section>
+
+            <section>
+              <h3><b>4</b> Impression</h3>
+              <label class="field">Matière
+                <select id="material" (change)="select('material', $event)">
+                  @for (m of config()?.materials ?? []; track m.id) { <option [value]="m.id" [selected]="m.id === material()">{{ m.name }}</option> }
+                </select>
+              </label>
+              <p id="material-note" class="muted small">{{ materialNote() }}</p>
+              <label class="field">Qualité
+                <select id="quality" (change)="select('quality', $event)">
+                  @for (q of config()?.qualities ?? []; track q.id) { <option [value]="q.id" [selected]="q.id === quality()">{{ q.label }}</option> }
+                </select>
+              </label>
+              <label class="field">Remplissage : <output id="infill-val">{{ infill() }} %</output>
+                <input id="infill" type="range" min="5" max="100" step="5" [value]="infill()" (input)="setInfill($event)">
+              </label>
+              <label class="field">Couleur
+                <select id="color" (change)="setColor($event)">
+                  @for (c of config()?.colors ?? []; track c.id) { <option [value]="c.id" [selected]="c.id === color()">{{ c.name }}</option> }
+                </select>
+              </label>
+              <label class="field">Quantité
+                <input id="qty" type="number" min="1" max="500" [value]="qty()" (input)="setQty($event)">
+              </label>
+            </section>
+          </fieldset>
+
+          <section class="estimate" id="estimate">
+            <h3><b>5</b> Estimation</h3>
+            <dl>
+              <dt>Poids</dt><dd id="est-weight">{{ estimate() ? decimal(estimate()!.grams) + ' g' : '—' }}</dd>
+              <dt>Durée d’impression</dt><dd id="est-time">{{ estimate() ? duration(estimate()!.seconds) : '—' }}</dd>
+              <dt>Matière</dt><dd id="est-material">{{ estimate() ? euro(estimate()!.materialCents) : '—' }}</dd>
+              <dt>Temps machine</dt><dd id="est-machine">{{ estimate() ? euro(estimate()!.machineCents) : '—' }}</dd>
+              <dt>Retrait des supports</dt><dd id="est-support">{{ estimate()?.supportCents ? euro(estimate()!.supportCents) : '—' }}</dd>
+              <dt>Remise quantité</dt><dd id="est-discount">{{ estimate()?.discount ? '−' + (estimate()!.discount * 100).toFixed(0) + ' %' : '—' }}</dd>
+              <dt>Prix unitaire</dt><dd id="est-unit">{{ estimate() ? euro(estimate()!.unitCents) : '—' }}</dd>
+              <dt>Préparation</dt><dd id="est-setup">{{ estimate() ? euro(estimate()!.setupCents) : '—' }}</dd>
+            </dl>
+            @if (quoteError()) { <p class="error" role="alert">{{ quoteError() }}</p> }
+            <p class="muted small">Prix calculé par nos serveurs à partir des mesures de la pièce. Votre fichier, lui, ne quitte pas votre ordinateur.</p>
+          </section>
+        </div>
+
+        <div class="panel-foot">
+          <div class="total"><span>Total estimé</span><strong id="est-total">{{ estimate() ? euro(estimate()!.totalCents) : '—' }}</strong></div>
+          <button id="add-cart" class="btn primary block" [disabled]="!estimate() || !fits() || quoting()" (click)="addToCart()">Ajouter au panier</button>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <section class="band">
+    <h2>Quatre étapes, zéro aller-retour par e-mail</h2>
+    <ol class="steps">
+      <li><b>01</b><h3>Déposez</h3><p>Un fichier STL, STEP ou STP. Il est lu directement dans votre navigateur.</p></li>
+      <li><b>02</b><h3>Orientez</h3><p>Tournez la pièce, posez une face sur le plateau ou laissez l’orientation automatique choisir.</p></li>
+      <li><b>03</b><h3>Supportez</h3><p>Les surplombs s’affichent en rouge et les supports se génèrent sous vos yeux.</p></li>
+      <li><b>04</b><h3>Commandez</h3><p>Matière, finesse, remplissage, quantité : le prix se met à jour à chaque réglage.</p></li>
+    </ol>
+  </section>
+
+  <section class="band">
+    <h2>La bonne matière pour chaque usage</h2>
+    <div class="cards" id="materials-list">
+      @for (m of config()?.materials ?? []; track m.id) {
+        <article class="card"><h3>{{ m.name }}<span class="pill">{{ decimal(m.density, 2) }} g/cm³</span></h3><p>{{ m.note }}</p></article>
+      }
+    </div>
+  </section>
+
+  <section class="band">
+    <h2>Nos procédés</h2>
+    <div class="cards" id="tech-list">
+      @for (t of config()?.technologies ?? []; track t.id) {
+        <article class="card" [class.soon]="!t.enabled">
+          <h3>{{ t.label }}<span class="pill" [class.on]="t.enabled">{{ t.enabled ? 'Disponible' : 'Bientôt' }}</span></h3>
+          <p>{{ t.note }}</p>
+        </article>
+      }
+    </div>
+  </section>
+</main>

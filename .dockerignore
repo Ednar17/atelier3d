@@ -1,0 +1,14 @@
+**/node_modules
+**/dist
+**/.angular
+**/__pycache__
+**/.venv
+**/.pytest_cache
+.git
+.env
+*.db
+reports
+test-results
+e2e
+docs
+backend/tests

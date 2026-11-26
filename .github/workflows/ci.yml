@@ -1,0 +1,294 @@
+# Chaîne d'intégration et de livraison continues — Atelier 3D
+#
+#   qualité    analyse statique, compilation du front, licences (ScanCode)
+#   tests      tests unitaires et fonctionnels, couverture exigée à 100 %
+#   sécurité   failles des dépendances, analyse du code, secrets oubliés
+#   image      construction de l'image Docker, démarrage d'essai, analyse de ses failles
+#   e2e        tests système et scénarios Gherkin, sur PostgreSQL, ordinateur et mobile
+#   livraison  publication de l'image (branche principale et étiquettes), déploiement manuel
+#
+# Rien n'est livré si une étape précédente échoue.
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      deployer:
+        description: "Déployer en production après la publication de l'image"
+        type: boolean
+        default: false
+
+# Un seul pipeline par branche : un nouvel envoi annule le précédent encore en cours.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.12"
+  NODE_VERSION: "22"
+  PW_CHANNEL: chromium            # navigateur fourni avec Playwright
+  NG_CLI_ANALYTICS: "false"
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  # ── qualité ─────────────────────────────────────────────────────────────
+  analyse-statique:
+    name: Qualité · analyse statique (ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON_VERSION }}" }
+      - run: pip install -q ruff==0.17.6
+      - run: ruff check backend --config backend/ruff.toml
+
+  compilation-front:
+    name: Qualité · compilation du front
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}", cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: npm --prefix frontend ci --no-audit --no-fund
+      - run: npm --prefix frontend run build       # compilation TypeScript stricte + budgets de taille
+      - uses: actions/upload-artifact@v4
+        with: { name: front-compile, path: frontend/dist, retention-days: 1 }
+
+  licences-scancode:
+    # ScanCode relève les licences et mentions de copyright présentes dans NOS sources ;
+    # ci/check_licences.py refuse toute licence à réciprocité forte (GPL, AGPL…).
+    name: Qualité · licences des sources (ScanCode)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON_VERSION }}", cache: pip, cache-dependency-path: backend/requirements.txt }
+      - run: pip install -q scancode-toolkit
+      - run: |
+          mkdir -p reports sources
+          cp -r backend/app frontend/src e2e docs example Dockerfile docker-compose.yml README.md sources/
+          scancode --license --copyright --info --processes 4 --json-pp reports/scancode.json --html reports/scancode.html sources
+          python ci/check_licences.py scancode reports/scancode.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: rapport-scancode, path: "reports/scancode.*", retention-days: 30 }
+
+  licences-dependances:
+    name: Qualité · licences des dépendances livrées
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON_VERSION }}" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}" }
+      - run: |
+          pip install -q -r backend/requirements.txt pip-licenses
+          mkdir -p reports
+          pip-licenses --format=json --with-urls --output-file=reports/licences-python.json
+          npm --prefix frontend ci --no-audit --no-fund --omit=dev
+          npx --yes license-checker-rseidelsohn --start frontend --production --json --out reports/licences-front.json
+          python ci/check_licences.py dependances reports/licences-python.json reports/licences-front.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: rapport-licences, path: "reports/licences-*.json", retention-days: 30 }
+
+  # ── tests ───────────────────────────────────────────────────────────────
+  tests-backend:
+    name: Tests · backend (pytest, couverture 100 %)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON_VERSION }}", cache: pip, cache-dependency-path: backend/requirements-dev.txt }
+      - run: pip install -q -r backend/requirements-dev.txt
+      - run: >
+          python -m pytest backend -p no:cacheprovider -W ignore
+          --cov=backend/app --cov-branch --cov-fail-under=100
+          --cov-report=term --cov-report=html:reports/couverture-backend
+          --junitxml=reports/pytest.xml
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: couverture-backend, path: reports, retention-days: 30 }
+
+  tests-front:
+    name: Tests · front (Karma, couverture 100 %)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}", cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: npm --prefix frontend ci --no-audit --no-fund
+      - run: npx --prefix frontend playwright-core install --with-deps chromium
+      - run: npm --prefix frontend run test:ci      # échoue sous 100 % de couverture (karma.conf.cjs)
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: couverture-front, path: reports/couverture-front, retention-days: 30 }
+
+  # ── sécurité ────────────────────────────────────────────────────────────
+  dependances-vulnerables:
+    name: Sécurité · failles des dépendances
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON_VERSION }}" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}" }
+      - run: pip install -q pip-audit==2.10.1 && pip-audit -r backend/requirements.txt --strict
+      - run: npm --prefix frontend audit --audit-level=high
+      - run: npm audit --audit-level=high
+
+  analyse-du-code:
+    name: Sécurité · analyse du code (Semgrep)
+    runs-on: ubuntu-latest
+    container: semgrep/semgrep
+    steps:
+      - uses: actions/checkout@v4
+      - run: >
+          semgrep scan --error --metrics=off
+          --config p/python --config p/typescript --config p/owasp-top-ten --config p/dockerfile
+          --exclude backend/tests --exclude e2e --exclude "*.spec.ts" --exclude frontend/src/app/testing.ts
+          backend/app frontend/src Dockerfile
+
+  secrets:
+    name: Sécurité · secrets oubliés (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }             # tout l'historique : un secret retiré reste dans Git
+      - run: docker run --rm -v "$PWD:/depot" zricethezav/gitleaks:latest detect --source /depot --redact --no-banner
+
+  # ── image ───────────────────────────────────────────────────────────────
+  image:
+    name: Image · construction, essai et failles (Trivy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --label "org.opencontainers.image.revision=${{ github.sha }}" -t atelier3d:ci .
+      - name: L'image démarre-t-elle vraiment ?
+        run: |
+          docker run -d --name essai --tmpfs /tmp -e DATABASE_URL=sqlite:////tmp/essai.db atelier3d:ci
+          for i in $(seq 1 20); do
+            docker exec essai python -c "import urllib.request,sys;sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/readyz',timeout=3).status==200 else 1)" && exit 0
+            sleep 1
+          done
+          docker logs essai; exit 1
+      - name: Failles de l'image (rapport complet, puis blocage sur les critiques corrigeables)
+        run: |
+          mkdir -p reports
+          trivy() { docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$HOME/.cache/trivy:/root/.cache" aquasec/trivy:latest "$@"; }
+          trivy image --no-progress --severity HIGH,CRITICAL --ignore-unfixed atelier3d:ci | tee reports/trivy.txt
+          trivy image --no-progress --severity CRITICAL --ignore-unfixed --exit-code 1 atelier3d:ci
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: rapport-trivy, path: reports/trivy.txt, retention-days: 30 }
+      - run: docker save atelier3d:ci | gzip > image.tar.gz
+      - uses: actions/upload-artifact@v4
+        with: { name: image, path: image.tar.gz, retention-days: 1 }
+
+  # ── e2e ─────────────────────────────────────────────────────────────────
+  e2e:
+    name: E2E · système et scénarios Gherkin (PostgreSQL)
+    runs-on: ubuntu-latest
+    needs: [compilation-front, tests-backend, tests-front]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: atelier3d
+          POSTGRES_USER: atelier3d
+          POSTGRES_HOST_AUTH_METHOD: trust     # base jetable, joignable seulement par ce job
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U atelier3d -d atelier3d"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      E2E_DATABASE_URL: postgresql+psycopg://atelier3d@127.0.0.1:5432/atelier3d
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON_VERSION }}", cache: pip, cache-dependency-path: backend/requirements.txt }
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}", cache: npm }
+      - uses: actions/download-artifact@v4
+        with: { name: front-compile, path: frontend/dist }
+      - run: |
+          python -m venv backend/.venv
+          backend/.venv/bin/pip install -q -r backend/requirements.txt
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - run: npm run test:system                 # sécurité, intégration, performance, hors connexion
+      - run: npm run test:acceptance             # scénarios Gherkin, ordinateur
+      - run: npm run test:acceptance:mobile      # scénarios Gherkin, téléphone
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapports-e2e
+          path: |
+            reports/systeme
+            reports/acceptation.html
+            reports/captures
+            test-results
+          retention-days: 30
+
+  # ── livraison ───────────────────────────────────────────────────────────
+  publication:
+    name: Livraison · publication de l'image
+    runs-on: ubuntu-latest
+    # Tout doit être vert, et on ne publie que la branche principale ou une étiquette de version.
+    needs: [analyse-statique, licences-scancode, licences-dependances, dependances-vulnerables, analyse-du-code, secrets, image, e2e]
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.envoi.outputs.image }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: image }
+      - run: gunzip -c image.tar.gz | docker load
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - id: envoi
+        run: |
+          depot=$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')
+          commit="$depot:${GITHUB_SHA::7}"
+          docker tag atelier3d:ci "$commit" && docker push "$commit"
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then etiquette=latest; else etiquette="${GITHUB_REF_NAME}"; fi
+          docker tag atelier3d:ci "$depot:$etiquette" && docker push "$depot:$etiquette"
+          echo "image=$commit" >> "$GITHUB_OUTPUT"
+
+  deploiement:
+    # Manuel : lancé depuis l'onglet Actions (« Run workflow », case « Déployer »), et soumis à
+    # l'approbation de l'environnement « production » s'il en exige une.
+    # Secrets à définir dans Settings > Environments > production :
+    #   DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY (clé privée), DEPLOY_PATH (dossier du docker-compose)
+    name: Livraison · déploiement en production
+    runs-on: ubuntu-latest
+    needs: [publication]
+    if: github.event_name == 'workflow_dispatch' && inputs.deployer
+    environment: production
+    steps:
+      - name: Mise à jour du serveur
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          IMAGE_A_DEPLOYER: ${{ needs.publication.outputs.image }}
+        run: |
+          if [ -z "$DEPLOY_HOST" ] || [ -z "$DEPLOY_USER" ] || [ -z "$DEPLOY_SSH_KEY" ] || [ -z "$DEPLOY_PATH" ]; then
+            echo "Déploiement non configuré : définissez DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY et DEPLOY_PATH."
+            exit 1
+          fi
+          mkdir -p ~/.ssh && printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/cle && chmod 600 ~/.ssh/cle
+          ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+          ssh -i ~/.ssh/cle "$DEPLOY_USER@$DEPLOY_HOST" \
+            "cd '$DEPLOY_PATH' && ATELIER3D_IMAGE='$IMAGE_A_DEPLOYER' docker compose pull web && ATELIER3D_IMAGE='$IMAGE_A_DEPLOYER' docker compose up -d --no-build && docker image prune -f"

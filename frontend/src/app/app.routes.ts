@@ -1,0 +1,9 @@
+import { Routes } from '@angular/router';
+
+// Chargement différé : la boutique ne télécharge pas le moteur 3D, et inversement.
+export const routes: Routes = [
+  { path: '', title: 'Atelier 3D — Impression 3D à la demande, prix immédiat', loadComponent: () => import('./pages/home.component').then((m) => m.HomeComponent) },
+  { path: 'boutique', title: 'Atelier 3D — Boutique', loadComponent: () => import('./pages/boutique.component').then((m) => m.BoutiqueComponent) },
+  { path: 'admin', title: 'Atelier 3D — Administration', loadComponent: () => import('./pages/admin.component').then((m) => m.AdminComponent) },
+  { path: '**', redirectTo: '' },
+];

@@ -1,0 +1,43 @@
+"""Configuration par variables d'environnement (aucun secret dans le code)."""
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@dataclass(frozen=True)
+class Settings:
+    # PostgreSQL en production : postgresql+psycopg://utilisateur:motdepasse@hote:5432/atelier3d
+    # Sans variable, une base SQLite locale permet de démarrer sans rien installer.
+    database_url: str = "sqlite:///./atelier3d.db"
+    # À activer uniquement derrière un répartiteur de charge qui pose X-Forwarded-*.
+    trust_proxy: bool = False
+    allowed_hosts: tuple[str, ...] = ("localhost", "127.0.0.1", "testserver")
+    static_dir: Path | None = field(default=ROOT / "frontend" / "dist" / "frontend" / "browser")
+    rate_limit_per_minute: int = 300
+    order_limit_per_minute: int = 10
+    # Durée de vie du catalogue en mémoire (et en cache HTTP). 0 : relu en base à chaque requête.
+    catalog_ttl_seconds: float = 60
+    # Empreinte du mot de passe administrateur (python -m app.admin_password). Vide : /admin désactivé.
+    admin_password_hash: str = ""
+    admin_session_hours: float = 8
+    admin_login_limit_per_minute: int = 5
+
+
+def load_settings() -> Settings:
+    env = os.environ
+    defaults = Settings()
+    return Settings(
+        database_url=env.get("DATABASE_URL", defaults.database_url),
+        trust_proxy=env.get("TRUST_PROXY") == "1",
+        allowed_hosts=tuple(h.strip() for h in env["ALLOWED_HOSTS"].split(",") if h.strip())
+        if env.get("ALLOWED_HOSTS") else defaults.allowed_hosts,
+        static_dir=Path(env["STATIC_DIR"]) if env.get("STATIC_DIR") else defaults.static_dir,
+        rate_limit_per_minute=int(env.get("RATE_LIMIT_PER_MINUTE", defaults.rate_limit_per_minute)),
+        order_limit_per_minute=int(env.get("ORDER_LIMIT_PER_MINUTE", defaults.order_limit_per_minute)),
+        catalog_ttl_seconds=max(0.0, float(env.get("CATALOG_TTL_SECONDS", defaults.catalog_ttl_seconds))),
+        admin_password_hash=env.get("ADMIN_PASSWORD_HASH", "").strip(),
+        admin_session_hours=float(env.get("ADMIN_SESSION_HOURS", defaults.admin_session_hours)),
+        admin_login_limit_per_minute=int(env.get("ADMIN_LOGIN_LIMIT_PER_MINUTE", defaults.admin_login_limit_per_minute)),
+    )

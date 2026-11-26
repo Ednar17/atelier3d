@@ -1,0 +1,221 @@
+"""Briques techniques : configuration, connexion à la base, défenses HTTP bas niveau, outils."""
+import asyncio
+import threading
+import time
+
+import pytest
+from starlette.requests import Request
+
+import app.admin_password as admin_password
+import app.main as main_module
+from app.admin_auth import verify_password
+from app.catalog import Catalog, CatalogCache
+from app.db import init_db, make_engine
+from app.security import BodyLimitMiddleware, RateLimiter, SecurityHeadersMiddleware
+from app.settings import Settings, load_settings
+from tests.conftest import make_client
+
+
+# ── Configuration ──────────────────────────────────────────────────────────
+def test_configuration_lue_dans_l_environnement(monkeypatch, tmp_path):
+    for name, value in {
+        "DATABASE_URL": "sqlite://", "TRUST_PROXY": "1", "ALLOWED_HOSTS": " a.example , b.example ,",
+        "STATIC_DIR": str(tmp_path), "RATE_LIMIT_PER_MINUTE": "7", "ORDER_LIMIT_PER_MINUTE": "3",
+        "CATALOG_TTL_SECONDS": "-5", "ADMIN_PASSWORD_HASH": "  scrypt:aa:bb  ", "ADMIN_SESSION_HOURS": "2",
+        "ADMIN_LOGIN_LIMIT_PER_MINUTE": "9",
+    }.items():
+        monkeypatch.setenv(name, value)
+    s = load_settings()
+    assert s.database_url == "sqlite://" and s.trust_proxy is True
+    assert s.allowed_hosts == ("a.example", "b.example") and s.static_dir == tmp_path
+    assert (s.rate_limit_per_minute, s.order_limit_per_minute, s.admin_login_limit_per_minute) == (7, 3, 9)
+    assert s.catalog_ttl_seconds == 0                # une durée négative est ramenée à « pas de cache »
+    assert s.admin_password_hash == "scrypt:aa:bb" and s.admin_session_hours == 2
+
+
+def test_configuration_par_defaut_prudente(monkeypatch):
+    for name in ("DATABASE_URL", "TRUST_PROXY", "ALLOWED_HOSTS", "STATIC_DIR", "ADMIN_PASSWORD_HASH", "CATALOG_TTL_SECONDS"):
+        monkeypatch.delenv(name, raising=False)
+    s = load_settings()
+    assert s == Settings()
+    assert s.trust_proxy is False and s.admin_password_hash == "" and "localhost" in s.allowed_hosts
+
+
+def test_application_construite_a_la_demande_pour_uvicorn(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "sqlite://")
+    assert main_module.app.title == "Atelier 3D"
+    with pytest.raises(AttributeError):
+        main_module.inexistant
+
+
+# ── Base de données ────────────────────────────────────────────────────────
+def test_moteur_postgresql_avec_groupe_de_connexions_borne():
+    engine = make_engine("postgresql+psycopg://utilisateur:secret@localhost:5432/atelier3d")   # aucune connexion ouverte ici
+    assert engine.dialect.name == "postgresql"
+    assert engine.pool.size() == 5 and engine.pool._pre_ping is True
+
+
+def test_initialisation_idempotente_sans_doublon_ni_ecrasement():
+    engine = make_engine("sqlite://")
+    factory = init_db(engine)
+    with factory.begin() as session:
+        before = Catalog.load(session)
+        from app.models import PricingRules
+        session.get(PricingRules, 1).min_unit_cents = 777       # réglage fait par le gérant
+    init_db(engine)                                             # redémarrage du serveur
+    with factory() as session:
+        after = Catalog.load(session)
+    assert len(after.materials) == len(before.materials) == 5 and len(after.products) == 8
+    assert after.pricing.min_unit_price == 7.77                 # le redémarrage ne remet pas les valeurs d'usine
+
+
+# ── Cache du catalogue sous charge ─────────────────────────────────────────
+def test_des_requetes_simultanees_ne_relisent_la_base_qu_une_fois(monkeypatch):
+    cache = CatalogCache(init_db(make_engine("sqlite://")), ttl=60)
+    real, loads = Catalog.load, []
+
+    def slow_load(session):
+        loads.append(1)
+        time.sleep(0.15)
+        return real(session)
+
+    monkeypatch.setattr(Catalog, "load", staticmethod(slow_load))
+    results = []
+    threads = [threading.Thread(target=lambda: results.append(cache.get())) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(loads) == 1 and len({id(r) for r in results}) == 1
+
+
+# ── Limite de débit ────────────────────────────────────────────────────────
+def request_from(ip: str | None, forwarded: str | None = None) -> Request:
+    headers = [(b"x-forwarded-for", forwarded.encode())] if forwarded else []
+    return Request({"type": "http", "headers": headers, "client": (ip, 1234) if ip else None})
+
+
+def test_limite_de_debit_par_adresse_avec_fenetre_glissante(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    limiter = RateLimiter(2, window_seconds=60)
+    limiter(request_from("1.1.1.1"))
+    limiter(request_from("1.1.1.1"))
+    with pytest.raises(Exception) as refused:
+        limiter(request_from("1.1.1.1"))
+    assert refused.value.status_code == 429 and refused.value.headers["Retry-After"] == "60"
+    limiter(request_from("2.2.2.2"))                 # une autre adresse n'est pas pénalisée
+    limiter(request_from(None))                      # client inconnu : compté à part, sans plantage
+    now[0] += 61
+    limiter(request_from("1.1.1.1"))                 # la fenêtre a glissé
+
+
+def test_x_forwarded_for_n_est_cru_que_derriere_un_proxy_de_confiance():
+    untrusted = RateLimiter(1)
+    untrusted(request_from("9.9.9.9", "1.1.1.1"))
+    with pytest.raises(Exception):
+        untrusted(request_from("9.9.9.9", "2.2.2.2"))    # changer l'en-tête ne contourne pas la limite
+
+    trusted = RateLimiter(1, trust_proxy=True)
+    trusted(request_from("9.9.9.9", "1.1.1.1, 9.9.9.9"))
+    trusted(request_from("9.9.9.9", "2.2.2.2"))          # deux vrais clients derrière le même proxy
+    with pytest.raises(Exception):
+        trusted(request_from("9.9.9.9", "1.1.1.1"))
+    trusted(request_from("8.8.8.8"))                      # sans en-tête : adresse de connexion
+
+
+def test_la_memoire_de_la_limite_de_debit_est_bornee(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    limiter = RateLimiter(5, window_seconds=60)
+    for i in range(10_001):
+        limiter(request_from(f"10.{i // 65536}.{(i // 256) % 256}.{i % 256}"))
+    assert len(limiter._hits) == 10_001
+    now[0] += 120
+    limiter(request_from("172.16.0.1"))
+    assert len(limiter._hits) == 1                   # les adresses inactives ont été oubliées
+
+
+# ── Intergiciels ASGI ──────────────────────────────────────────────────────
+def run(coroutine):
+    return asyncio.run(coroutine)
+
+
+def test_les_intergiciels_laissent_passer_ce_qui_n_est_pas_http():
+    seen = []
+
+    async def inner(scope, receive, send):
+        seen.append(scope["type"])
+
+    for middleware in (SecurityHeadersMiddleware(inner), BodyLimitMiddleware(inner)):
+        run(middleware({"type": "lifespan"}, None, None))
+    assert seen == ["lifespan", "lifespan"]
+
+
+def test_corps_trop_gros_refuse_meme_sans_longueur_annoncee():
+    """Envoi par morceaux (sans Content-Length) : la limite s'applique à ce qui est réellement reçu."""
+    chunks = [{"type": "http.request", "body": b"x" * 600, "more_body": True},
+              {"type": "http.request", "body": b"x" * 600, "more_body": False}]
+    sent, read = [], []
+
+    async def receive():
+        return chunks.pop(0)
+
+    async def send(message):
+        sent.append(message)
+
+    async def inner(scope, limited_receive, _send):
+        while True:
+            message = await limited_receive()
+            read.append(len(message.get("body", b"")))
+            if not message.get("more_body"):
+                break
+
+    run(BodyLimitMiddleware(inner, max_bytes=1000)({"type": "http", "headers": []}, receive, send))
+    assert read == [600]                             # le second morceau a fait dépasser la limite
+    assert sent[0]["status"] == 413 and b"volumineuse" in sent[1]["body"]
+
+
+def test_evenement_de_deconnexion_transmis_tel_quel():
+    sent = []
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    async def inner(scope, limited_receive, send):
+        sent.append((await limited_receive())["type"])
+
+    run(BodyLimitMiddleware(inner, max_bytes=10)({"type": "http", "headers": [(b"content-length", b"abc")]}, receive, None))
+    assert sent == ["http.disconnect"]
+
+
+# ── Outil de création du mot de passe ──────────────────────────────────────
+def answers(monkeypatch, *values):
+    pending = list(values)
+    monkeypatch.setattr(admin_password.getpass, "getpass", lambda prompt="": pending.pop(0))
+
+
+def test_outil_mot_de_passe_affiche_une_empreinte_et_jamais_le_mot_de_passe(monkeypatch, capsys):
+    answers(monkeypatch, "un-mot-de-passe-long", "un-mot-de-passe-long")
+    assert admin_password.main() == 0
+    out = capsys.readouterr().out.strip()
+    assert out.startswith("ADMIN_PASSWORD_HASH=scrypt:") and "un-mot-de-passe-long" not in out
+    assert verify_password("un-mot-de-passe-long", out.split("=", 1)[1])
+
+
+def test_outil_mot_de_passe_refuse_saisies_differentes_ou_trop_courtes(monkeypatch, capsys):
+    answers(monkeypatch, "un-mot-de-passe-long", "un-autre-mot-de-passe")
+    assert admin_password.main() == 1
+    answers(monkeypatch, "court", "court")
+    assert admin_password.main() == 1
+    captured = capsys.readouterr()
+    assert captured.out == "" and "diffèrent" in captured.err and "trop court" in captured.err
+
+
+# ── Administration : position explicite à la création ──────────────────────
+def test_position_choisie_a_la_creation():
+    from tests.functional.test_admin import HASH, PASSWORD, PRODUCT
+    client = make_client(admin_password_hash=HASH)
+    client.post("/api/admin/login", json={"password": PASSWORD})
+    assert client.put("/api/admin/products/premier", json={**PRODUCT, "position": 0}).json()["position"] == 0
+    assert client.put("/api/admin/products/suivant", json=PRODUCT).json()["position"] == 8
