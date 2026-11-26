@@ -16,36 +16,30 @@ Le site fonctionne sur ordinateur et sur téléphone, où il peut s'installer co
 
 ---
 
-## 1. Démarrer le site
+## 1. Installer le site
 
-Il vous faut un seul logiciel : [Docker Desktop](https://www.docker.com/products/docker-desktop/).
-Ouvrez un terminal dans le dossier du projet, puis suivez les trois étapes.
+Il vous faut un seul logiciel : [Docker Desktop](https://www.docker.com/products/docker-desktop/)
+(installez-le, ouvrez-le, attendez qu'il soit démarré).
 
-**Étape 1 — Créer le fichier de réglages.** Copiez `.env.example` en `.env`, ouvrez `.env` et
-écrivez un mot de passe long après `POSTGRES_PASSWORD=` (c'est celui de la base de données ;
-vous n'aurez jamais à le taper).
+Ensuite, ouvrez le dossier **`installation`** et lancez le script :
 
-**Étape 2 — Choisir votre mot de passe d'administration.** Lancez :
+| Système | Ce que vous faites |
+|---|---|
+| **Windows** | Clic droit sur `installer.ps1` → **Exécuter avec PowerShell** |
+| **Linux, macOS** | Dans un terminal ouvert dans ce dossier : `sh installer.sh` |
 
-```
-docker compose run --rm --no-deps -w /app/backend web python -m app.admin_password
-```
+Le script vous pose **une seule question** — le mot de passe que vous voulez pour
+l'administration (12 caractères minimum) — puis il télécharge le logiciel, crée la base de
+données, démarre le site et affiche son adresse : **http://localhost:8000**.
 
-Tapez deux fois le mot de passe de votre choix (12 caractères minimum ; rien ne s'affiche
-pendant la frappe, c'est normal). La commande répond par une ligne qui commence par
-`ADMIN_PASSWORD_HASH=`. Copiez cette ligne entière dans le fichier `.env`.
+Rien n'est à compiler. Votre mot de passe n'est écrit nulle part : seule son empreinte est
+conservée. Pour mettre à jour le site ou changer ce mot de passe, relancez simplement le script.
+Le détail (arrêt, sauvegarde, ouverture sur Internet) est dans
+[installation/LISEZMOI.md](installation/LISEZMOI.md).
 
-Votre mot de passe n'est écrit nulle part : seule son empreinte est conservée. Si vous
-l'oubliez, refaites simplement cette étape.
-
-**Étape 3 — Lancer.**
-
-```
-docker compose up --build -d
-```
-
-Le site est sur **http://localhost:8000**. Pour l'arrêter : `docker compose down`
-(vos commandes et vos réglages sont conservés).
+> Le dossier `installation` se suffit à lui-même : vous pouvez le copier seul sur un autre
+> ordinateur ou un serveur. Il est aussi joint, sous forme d'archive, à chaque version publiée
+> du projet.
 
 ---
 
@@ -133,7 +127,8 @@ nouvelle session de Claude reprenne le travail sans rien redemander.
 
 | Document | Contenu |
 |---|---|
-| [docs/DEVELOPPEMENT.md](docs/DEVELOPPEMENT.md) | Installation sans Docker, lancement des tests, chaîne CI/CD, déploiement. |
+| [installation/LISEZMOI.md](installation/LISEZMOI.md) | Installation chez le client, mise à jour, sauvegarde, ouverture sur Internet. |
+| [docs/DEVELOPPEMENT.md](docs/DEVELOPPEMENT.md) | Travailler sur le code : installation sans Docker, tests, chaîne CI/CD, déploiement. |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architecture, sécurité, choix d'optimisation, cible cloud. |
 | [docs/PASSATION.md](docs/PASSATION.md) | Historique du projet, décisions, état exact, suites à donner. |
 | `e2e/features/` | Les cas d'usage, écrits en français (Gherkin) et rejoués automatiquement. |

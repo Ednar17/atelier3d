@@ -3,3 +3,4 @@
 *.stl binary
 *.png binary
 *.wasm binary
+installer.ps1 text eol=crlf

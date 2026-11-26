@@ -33,6 +33,7 @@ l'impression FDM, plus tard la découpe laser et la résine. Exigences ajoutées
 | Lecture de fichiers | `frontend/src/app/core/loaders.ts`, `frontend/public/occt/step-worker.js` | STL en direct, STEP dans un web worker isolé |
 | Pages | `frontend/src/app/pages/` | Devis (`home`), boutique, administration |
 | Tests de bout en bout | `e2e/` | Scénarios Gherkin (`features/`), étapes (`steps/`), tests système (`system/`) |
+| Installation client | `installation/` | Scripts Windows et Linux : une question, puis le site tourne (image publiée, rien à compiler) |
 | CI/CD | `.github/workflows/ci.yml`, `ci/check_licences.py`, `ci/creer_tickets.mjs` | 13 jobs : qualité, tests, sécurité, image, e2e, livraison |
 
 ## 3. Décisions à ne pas défaire sans raison

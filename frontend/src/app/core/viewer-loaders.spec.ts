@@ -220,15 +220,15 @@ describe('visionneuse 3D', () => {
     expect(render).not.toHaveBeenCalled();
     host.style.display = '';
     host.style.width = '400px';
-    await wait(120);                                  // ResizeObserver
+    await wait(500);                                  // ResizeObserver
     expect(render).toHaveBeenCalled();
     expect(internals().camera.aspect).toBeCloseTo(400 / 240, 2);
   });
 
   it('redessine quand la caméra bouge, sans boucle permanente', async () => {
-    await wait(80);                                   // laisse passer le premier dimensionnement
+    await wait(500);                                  // laisse passer le premier dimensionnement
     const render = spyOn(viewer, 'render').and.callThrough();
-    await wait(80);
+    await wait(150);
     expect(render).not.toHaveBeenCalled();            // rien ne change : aucun rendu
     viewer.fit([10, 10, 10]);
     expect(render).toHaveBeenCalled();

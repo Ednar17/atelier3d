@@ -1,0 +1,43 @@
+# Atelier 3D — installation chez le client.
+# Ce fichier utilise l'image déjà construite et publiée : rien à compiler.
+# Ne le lancez pas à la main la première fois : utilisez installer.ps1 (Windows) ou installer.sh
+# (Linux, macOS), qui créent le fichier .env avec vos mots de passe.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: atelier3d
+      POSTGRES_USER: atelier3d
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Lancez d'abord le script d'installation}
+    volumes:
+      - donnees:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U atelier3d -d atelier3d"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # Pas de port publié : la base n'est joignable que par le site.
+
+  web:
+    image: ${ATELIER3D_IMAGE:-ghcr.io/ednar17/atelier3d:latest}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://atelier3d:${POSTGRES_PASSWORD}@db:5432/atelier3d
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:-}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
+      TRUST_PROXY: ${TRUST_PROXY:-0}
+    ports:
+      # Accessible depuis ce seul ordinateur. Pour ouvrir le site au réseau ou à Internet,
+      # placez-le derrière un proxy HTTPS : voir LISEZMOI.md.
+      - "127.0.0.1:${PORT:-8000}:8000"
+      - "[::1]:${PORT:-8000}:8000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  donnees:

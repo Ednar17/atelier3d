@@ -1,0 +1,93 @@
+#!/bin/sh
+# Atelier 3D — installation sous Linux et macOS.
+#
+#   sh installer.sh
+#
+# Le script vérifie Docker, crée vos mots de passe, démarre le site et affiche son adresse.
+# Il peut être relancé sans risque : il ne remplace jamais un réglage existant sans demander.
+set -eu
+cd "$(dirname "$0")"
+
+arret() {
+  printf '\nInstallation interrompue : %s\n' "$1" >&2
+  exit 1
+}
+
+valeur() { [ -f .env ] && sed -n "s/^$1=//p" .env | head -n 1 || true; }
+
+echo "=== Installation d'Atelier 3D ==="
+
+# 1. Docker est-il installé et démarré ?
+command -v docker >/dev/null 2>&1 || arret "Docker n'est pas installé. Installez-le (https://docs.docker.com/get-docker/), puis relancez ce script."
+docker info >/dev/null 2>&1 || arret "Docker est installé mais pas démarré (ou votre compte n'a pas le droit de l'utiliser)."
+docker compose version >/dev/null 2>&1 || arret "Le greffon « docker compose » manque. Installez une version récente de Docker."
+
+# 2. Réglages déjà présents ?
+IMAGE="${ATELIER3D_IMAGE:-$(valeur ATELIER3D_IMAGE)}"
+IMAGE="${IMAGE:-ghcr.io/ednar17/atelier3d:latest}"
+BASE="$(valeur POSTGRES_PASSWORD)"
+ADMIN="$(valeur ADMIN_PASSWORD_HASH)"
+
+# 3. Récupération du logiciel
+echo "Téléchargement du logiciel (quelques minutes la première fois)..."
+case "$IMAGE" in
+  *:local) ;;
+  *) docker pull "$IMAGE" || arret "Le logiciel n'a pas pu être téléchargé ($IMAGE). Vérifiez votre connexion Internet." ;;
+esac
+
+# 4. Mot de passe de la base de données : créé au hasard, vous n'aurez jamais à le taper.
+[ -n "$BASE" ] || BASE="$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"
+
+# 5. Mot de passe de l'administration : choisi par vous, jamais enregistré en clair.
+# Installation automatisée (sans personne devant l'écran) : la variable d'environnement
+# ATELIER3D_ADMIN_PASSWORD fournit le mot de passe ; aucune question n'est alors posée.
+demander=oui
+if [ -n "${ATELIER3D_ADMIN_PASSWORD:-}" ]; then
+  [ "${#ATELIER3D_ADMIN_PASSWORD}" -ge 12 ] || arret "ATELIER3D_ADMIN_PASSWORD doit faire 12 caractères minimum."
+elif [ -n "$ADMIN" ]; then
+  printf "Un mot de passe d'administration existe déjà. Le changer ? (o/N) "
+  read -r reponse
+  case "$reponse" in o|O|y|Y) ;; *) demander=non ;; esac
+fi
+while [ "$demander" = oui ]; do
+  if [ -n "${ATELIER3D_ADMIN_PASSWORD:-}" ]; then
+    premier="$ATELIER3D_ADMIN_PASSWORD"
+  else
+  printf "Choisissez le mot de passe d'administration (12 caractères minimum, rien ne s'affiche) : "
+  stty -echo; read -r premier; stty echo; echo
+  if [ "${#premier}" -lt 12 ]; then echo "Trop court : 12 caractères minimum."; continue; fi
+  printf "Confirmez-le : "
+  stty -echo; read -r second; stty echo; echo
+  if [ "$premier" != "$second" ]; then echo "Les deux saisies diffèrent."; continue; fi
+  fi
+  # Le mot de passe est transmis au logiciel par l'entrée standard, jamais sur la ligne de commande.
+  ADMIN="$(printf '%s\n' "$premier" | docker run --rm -i -w /app/backend "$IMAGE" python -c "import sys;from app.admin_auth import hash_password;print(hash_password(sys.stdin.buffer.readline().decode('utf-8-sig').rstrip('\r\n')))")" \
+    || arret "Le mot de passe n'a pas pu être enregistré."
+  premier=; second=
+  demander=non
+done
+
+# 6. Écriture des réglages (fichier .env, à ne jamais partager)
+autres="$( [ -f .env ] && grep -v '^#' .env | grep -v '^POSTGRES_PASSWORD=\|^ADMIN_PASSWORD_HASH=' || true )"
+umask 077
+{
+  echo "# Réglages d'Atelier 3D, créés par installer.sh. Ne partagez jamais ce fichier."
+  echo "ADMIN_PASSWORD_HASH=$ADMIN"
+  echo "POSTGRES_PASSWORD=$BASE"
+  [ -z "$autres" ] || printf '%s\n' "$autres"
+} > .env
+
+# 7. Démarrage
+echo "Démarrage du site..."
+docker compose up -d --wait || arret "Le site n'a pas démarré. Lancez « docker compose logs web » dans ce dossier pour voir pourquoi."
+
+PORT="$(valeur PORT)"; PORT="${PORT:-8000}"
+cat <<FIN
+
+Atelier 3D est installé et démarré.
+  Le site           : http://localhost:$PORT
+  L'administration  : http://localhost:$PORT/admin
+
+Il redémarre tout seul avec la machine (tant que Docker se lance au démarrage).
+Pour l'arrêter : docker compose down     Pour le mettre à jour : relancez ce script.
+FIN

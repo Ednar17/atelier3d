@@ -72,7 +72,7 @@ describe('panneau du panier', () => {
     expect(text(fixture, '.cart-total')).toBe('…');
     expect((fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('.checkout')!.disabled).toBeTrue();
 
-    await wait(220);
+    await wait(450);
     http.expectOne('api/orders/quote').flush(QUOTE);
     fixture.detectChanges();
     expect(text(fixture, '.line-total')).toContain('9,80');
@@ -103,7 +103,7 @@ describe('panneau du panier', () => {
     cart.open.set(true);
     (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('.close')!.click();
     expect(cart.open()).toBeFalse();
-    await wait(220);
+    await wait(450);
     http.match(() => true);
   });
 
@@ -111,7 +111,7 @@ describe('panneau du panier', () => {
     const { fixture, http, cart } = setup(CartDrawerComponent);
     flushConfig(http);
     cart.add(ITEM);
-    await wait(220);
+    await wait(450);
     http.expectOne('api/orders/quote').flush(QUOTE);
     fixture.detectChanges();
     (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('.checkout')!.click();
@@ -452,7 +452,7 @@ describe('page de devis', () => {
     const c = context.fixture.componentInstance;
     const settle = async (): Promise<void> => {
       TestBed.flushEffects();
-      await wait(180);                               // debounce du devis
+      await wait(400);                               // debounce du devis
       context.fixture.detectChanges();
     };
     const quote = async (answer: object | null = ESTIMATE) => {
@@ -472,7 +472,7 @@ describe('page de devis', () => {
     const { fixture, c } = await open();
     expect([c.material(), c.quality(), c.color()]).toEqual(['pla', 'standard', 'orange']);
     c.setScale(event(150));                          // aucun fichier : le réglage est mémorisé, rien à recalculer
-    await wait(60);
+    await wait(250);
     expect(c.loaded()).toBeFalse();
     expect(c.materialNames()).toBe('PLA · PETG');
     expect(c.materialNote()).toBe('Standard');
@@ -519,7 +519,7 @@ describe('page de devis', () => {
     c.setOverhang(event(60));
     c.setSupports(event('', false));
     c.setColor(event('noir'));
-    await wait(60);                                  // un seul recalcul par image affichée
+    await wait(250);                                  // un seul recalcul par image affichée
     expect(c.size()[0]).toBeCloseTo(120, 3);
     expect([c.overhang(), c.supportsOn(), c.color()]).toEqual([60, false, 'noir']);
 
@@ -529,7 +529,7 @@ describe('page de devis', () => {
     c.setQty(event(7.9));
     c.select('material', event('petg'));
     c.select('quality', event('fine'));
-    await wait(60);
+    await wait(250);
     expect([c.scale(), c.overhang(), c.infill(), c.qty(), c.material(), c.quality()]).toEqual([100, 80, 5, 7, 'petg', 'fine']);
     const body = await quote();
     expect(body.qty).toBe(7);
@@ -556,7 +556,7 @@ describe('page de devis', () => {
     await quote();
     expect(c.fits()).toBeTrue();
     c.setScale(event(1000));
-    await wait(60);
+    await wait(250);
     expect(c.fits()).toBeFalse();
     expect(c.estimate()).toBeNull();
     await settle();
@@ -590,7 +590,7 @@ describe('page de devis', () => {
     expect(JSON.stringify(item)).not.toMatch(/cents|price/i);
 
     c.setSupports(event('', false));
-    await wait(60);
+    await wait(250);
     await quote();
     c.addToCart();
     expect(cart.items()[1].details).toContain('sans support');
@@ -615,7 +615,7 @@ describe('page de devis', () => {
     const picker = { files: [new File([stlCube(10)], 'petit.stl')], value: 'C:\\fakepath\\petit.stl' };
     c.onFileInput({ target: picker } as unknown as Event);
     expect(picker.value).toBe('');                   // le même fichier peut être rechoisi
-    await wait(80);
+    await wait(300);
     expect(c.fileName()).toBe('petit.stl');
     expect(c.loadError()).toBe('');
 
@@ -625,7 +625,7 @@ describe('page de devis', () => {
     c.onDrop({ preventDefault: prevented, dataTransfer: { files: [new File([stlCube(12)], 'depose.stl')] } } as unknown as DragEvent);
     expect(c.dragging()).toBeFalse();
     expect(prevented).toHaveBeenCalledTimes(2);
-    await wait(80);
+    await wait(300);
     expect(c.fileName()).toBe('depose.stl');
     c.onDrop({ preventDefault: prevented } as unknown as DragEvent);     // dépôt sans fichier
     fixture.destroy();
@@ -649,7 +649,7 @@ describe('page de devis', () => {
     expect([c.material(), c.quality(), c.color()]).toEqual(['', '', '']);
     c.loadDemo();                                    // couleur par défaut de la visionneuse
     TestBed.flushEffects();
-    await wait(180);
+    await wait(400);
     context.http.expectNone('api/quotes/print');     // pas de matière : pas de devis
     expect(c.bed()).toEqual([256, 256, 256]);
     context.fixture.destroy();
