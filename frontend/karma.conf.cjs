@@ -28,6 +28,24 @@ function PlaywrightLauncher(baseBrowserDecorator) {
 }
 PlaywrightLauncher.$inject = ['baseBrowserDecorator'];
 
+// Récapitulatif des tests en échec, affiché à la fin : dans un journal d'intégration continue,
+// les messages d'erreur sont sinon noyés parmi les lignes de progression.
+function ResumeDesEchecs() {
+  const failed = [];
+  this.onSpecComplete = (browser, result) => {
+    if (!result.success && !result.skipped) failed.push(result);
+  };
+  this.onRunComplete = () => {
+    if (!failed.length) return;
+    console.log(`\n===== ${failed.length} test(s) en échec =====`);
+    for (const result of failed) {
+      console.log(`\n✘ ${result.suite.join(' › ')} › ${result.description}`);
+      for (const line of result.log) console.log('    ' + String(line).split('\n').slice(0, 4).join('\n    '));
+    }
+    console.log('=====================================\n');
+  };
+}
+
 module.exports = function (config) {
   config.set({
     basePath: '',
@@ -37,9 +55,10 @@ module.exports = function (config) {
       require('karma-coverage'),
       require('@angular-devkit/build-angular/plugins/karma'),
       { 'launcher:Playwright': ['type', PlaywrightLauncher] },
+      { 'reporter:resume-des-echecs': ['type', ResumeDesEchecs] },
     ],
     client: { jasmine: { random: true }, clearContext: false },
-    reporters: ['progress'],
+    reporters: [process.env.CI ? 'dots' : 'progress', 'resume-des-echecs'],
     coverageReporter: {
       dir: require('path').join(__dirname, '..', 'reports', 'couverture-front'),
       subdir: '.',
