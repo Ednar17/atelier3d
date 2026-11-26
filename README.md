@@ -10,6 +10,12 @@ Un site pour vendre de l'impression 3D en ligne :
 
 Le site fonctionne sur ordinateur et sur téléphone, où il peut s'installer comme une application.
 
+> **Ce projet se reprend avec Claude, sans rien réexpliquer.**
+> Il a été construit avec Claude, et tout ce qui a été fait, décidé et laissé de côté est consigné
+> dans le dépôt. Ouvrez ce dossier dans Claude Code et écrivez : *« Lis `docs/PASSATION.md` et
+> dis-moi où en est le projet. »* Vous reprenez exactement là où le travail s'est arrêté.
+> Le détail est à la [section 5](#5-reprendre-le-projet-avec-claude).
+
 > **À savoir avant de l'ouvrir au public.** Le paiement en ligne n'est pas encore branché : une
 > commande est enregistrée « en attente de paiement » et vous contactez le client. Les tarifs et
 > produits fournis sont des **exemples** : remplacez-les par les vôtres depuis l'administration.
@@ -115,18 +121,34 @@ Deux fichiers d'essai sont fournis dans le dossier `example` : `potence.stl` et 
 
 ## 5. Reprendre le projet avec Claude
 
-Tout ce qui a été fait, les choix techniques et les pièges connus sont consignés pour qu'une
-nouvelle session de Claude reprenne le travail sans rien redemander.
+Ce site a été réalisé au fil d'une longue conversation avec Claude, l'assistant d'Anthropic. Cette
+conversation ne vous est pas transmise telle quelle, mais **son contenu utile l'est** : c'est ce
+qu'on appelle ici la passation. Vous pouvez donc continuer le projet avec votre propre Claude,
+comme si vous aviez suivi tout le travail.
 
-1. Ouvrez **Claude Code** (application de bureau ou terminal) **dans le dossier du projet**.
-2. Le fichier `CLAUDE.md` est lu automatiquement à l'ouverture : Claude connaît d'emblée les
-   règles du projet et les commandes utiles.
-3. Pour l'historique complet, écrivez simplement :
+### Ce qui vous est transmis
+
+| Fichier | À quoi il sert |
+|---|---|
+| `CLAUDE.md` | Les règles du projet. Claude le lit **tout seul** dès qu'il ouvre le dossier. |
+| `docs/PASSATION.md` | Le journal de bord : ce qui existe, pourquoi c'est fait ainsi, ce qui a été vérifié, les pièges rencontrés, ce qui reste à faire. |
+
+### Comment faire, en trois gestes
+
+1. Installez **Claude Code** (application de bureau) et ouvrez-y **le dossier du projet**.
+2. Écrivez :
 
    > Lis `docs/PASSATION.md` puis dis-moi où en est le projet.
 
-4. Demandez ensuite ce que vous voulez, par exemple « branche le paiement » ou « ajoute le
-   suivi des commandes ».
+3. Demandez ensuite ce que vous voulez, avec vos mots. Par exemple :
+   « branche le paiement en ligne », « ajoute le suivi des commandes », « change les couleurs du site ».
+
+Vous n'avez rien à expliquer du passé : Claude le lit dans ces deux fichiers.
+
+### Pour que la passation reste utile
+
+À la fin d'une séance de travail, demandez simplement : *« Mets à jour `docs/PASSATION.md` »*.
+La personne suivante, ou vous-même dans six mois, repartira ainsi du bon endroit.
 
 ---
 

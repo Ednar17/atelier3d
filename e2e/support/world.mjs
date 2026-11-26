@@ -19,8 +19,10 @@ BeforeAll({ timeout: 60_000 }, async () => {
   browser = engineOf(profile) === 'webkit' ? await webkit.launch() : await chromium.launch(CHANNEL ? { channel: CHANNEL } : {});
 });
 
-AfterAll(async () => {
-  await browser?.close();
+AfterAll({ timeout: 60_000 }, async () => {
+  // La fermeture de WebKit sous Linux peut traîner : on ne l'attend pas plus de 15 s, les tests
+  // sont déjà terminés et le processus s'arrête de toute façon juste après.
+  await Promise.race([browser?.close(), new Promise((resolve) => setTimeout(resolve, 15_000))]);
   await server?.stop();
 });
 

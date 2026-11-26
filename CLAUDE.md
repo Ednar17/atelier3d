@@ -13,6 +13,7 @@ l'historique, les décisions à respecter, les pièges connus et la liste de ce 
 - Aucun secret dans le dépôt (`.env` est ignoré par Git).
 - Tout comportement nouveau est testé ; la couverture doit rester à 100 % (sinon `npm test` échoue).
 - Ne pas affirmer qu'une chose fonctionne sans l'avoir exécutée ; dire ce qui n'a pas été vérifié.
+- En fin de séance, mettre à jour `docs/PASSATION.md` (état, décisions, pièges, suite) : c'est la mémoire du projet.
 
 ## Commandes
 

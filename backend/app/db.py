@@ -57,12 +57,13 @@ def make_engine(url: str) -> Engine:
 # manquantes mais ne touche jamais une table existante : chaque ajout est donc rejoué ici, et
 # seulement s'il manque. Pour une évolution plus lourde (renommage, changement de type), passer
 # à un outil de migration dédié (Alembic).
+# Chaque ajout est une requête écrite en toutes lettres : aucun texte n'y est assemblé à l'exécution.
 ADDED_COLUMNS = (
-    ("orders", "customer_email", "VARCHAR(254) NOT NULL DEFAULT ''"),
-    ("orders", "customer_name", "VARCHAR(120) NOT NULL DEFAULT ''"),
+    ("orders", "customer_email", text("ALTER TABLE orders ADD COLUMN customer_email VARCHAR(254) NOT NULL DEFAULT ''")),
+    ("orders", "customer_name", text("ALTER TABLE orders ADD COLUMN customer_name VARCHAR(120) NOT NULL DEFAULT ''")),
 )
 ADDED_INDEXES = (
-    "CREATE INDEX IF NOT EXISTS ix_orders_created_at ON orders (created_at)",
+    text("CREATE INDEX IF NOT EXISTS ix_orders_created_at ON orders (created_at)"),
 )
 
 
@@ -70,13 +71,13 @@ def upgrade_schema(engine: Engine) -> list[str]:
     """Met une base existante au niveau du code. Renvoie la liste de ce qui a été ajouté."""
     done = []
     with engine.begin() as connection:
-        for table, column, definition in ADDED_COLUMNS:
+        for table, column, statement in ADDED_COLUMNS:
             existing = {c["name"] for c in inspect(connection).get_columns(table)}
             if column not in existing:
-                connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {definition}"))
+                connection.execute(statement)
                 done.append(f"{table}.{column}")
         for statement in ADDED_INDEXES:
-            connection.execute(text(statement))
+            connection.execute(statement)
     return done
 
 
