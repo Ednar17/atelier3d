@@ -159,5 +159,6 @@ La personne suivante, ou vous-même dans six mois, repartira ainsi du bon endroi
 | [installation/LISEZMOI.md](installation/LISEZMOI.md) | Installation chez le client, mise à jour, sauvegarde, ouverture sur Internet. |
 | [docs/DEVELOPPEMENT.md](docs/DEVELOPPEMENT.md) | Travailler sur le code : installation sans Docker, tests, chaîne CI/CD, déploiement. |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architecture, sécurité, choix d'optimisation, cible cloud. |
+| [docs/REVUE.md](docs/REVUE.md) | Revue avant mise en service : défauts corrigés, ce qui est vérifié, ce qu'il reste à faire avant d'ouvrir au public. |
 | [docs/PASSATION.md](docs/PASSATION.md) | Historique du projet, décisions, état exact, suites à donner. |
 | `e2e/features/` | Les cas d'usage, écrits en français (Gherkin) et rejoués automatiquement. |

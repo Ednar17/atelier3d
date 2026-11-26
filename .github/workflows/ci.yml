@@ -122,6 +122,7 @@ jobs:
   tests-front:
     name: Tests · front (Karma, couverture 100 %)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -171,6 +172,7 @@ jobs:
   image:
     name: Image · construction, essai et failles (Trivy)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - run: docker build --label "org.opencontainers.image.revision=${{ github.sha }}" -t atelier3d:ci .
@@ -199,6 +201,7 @@ jobs:
   e2e:
     name: E2E · système et scénarios Gherkin (PostgreSQL)
     runs-on: ubuntu-latest
+    timeout-minutes: 30                      # un navigateur qui ne rend pas la main ne bloque pas la file
     needs: [compilation-front, tests-backend, tests-front]
     services:
       postgres:
