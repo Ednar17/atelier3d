@@ -24,9 +24,10 @@ export function parseFeature(text) {
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line.startsWith('#') || line.startsWith('@')) continue;
-    const head = line.match(/^(Fonctionnalité|Scénario|Plan du scénario|Exemples)\s*:\s*(.*)$/);
-    if (head?.[1] === 'Fonctionnalité') feature.title = head[2];
-    else if (head?.[1] === 'Exemples') scenario?.steps.push('Exemples :');
+    const head = line.match(/^(Fonctionnalité|Scénario|Plan du scénario|Exemples)\s*:\s*(.*)$/i);
+    const kind = head?.[1].toLowerCase();
+    if (kind === 'fonctionnalité') feature.title = head[2];
+    else if (kind === 'exemples') scenario?.steps.push('Exemples :');
     else if (head) feature.scenarios.push((scenario = { title: head[2], steps: [] }));
     else if (scenario) scenario.steps.push(line);
     else feature.story.push(line);
