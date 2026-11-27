@@ -1,6 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, effect, inject, signal } from '@angular/core';
-import { Subject, catchError, debounceTime, of, switchMap } from 'rxjs';
+import { Subject, catchError, debounceTime, map, of, switchMap } from 'rxjs';
 import { OrderCreated, OrderItem, OrderQuote } from '../core/models';
 import { ApiService } from './api.service';
 
@@ -52,8 +52,17 @@ export class CartService {
 
   readonly items = signal<CartItem[]>(this.load());
   readonly open = signal(false);
-  /** Prix du panier calculés par le serveur ; null tant qu'ils ne sont pas connus. */
-  readonly quote = signal<OrderQuote | null>(null);
+  /** Contenu du panier tel qu'il part au serveur : sert aussi à reconnaître à quel panier répond un prix. */
+  private readonly orders = computed(() => this.items().map((i) => i.order));
+  private readonly ordersKey = computed(() => JSON.stringify(this.orders()));
+  /** Dernier chiffrage reçu, avec le panier auquel il correspond. */
+  private readonly answer = signal<{ key: string; quote: OrderQuote | null }>({ key: '[]', quote: null });
+  /**
+   * Prix du panier calculés par le serveur ; null tant que le serveur n'a pas répondu pour le panier
+   * ACTUEL. Calculé (et non remis à zéro après coup) : dès qu'une ligne change, l'ancien total
+   * disparaît et la commande ne peut pas partir sur un prix périmé.
+   */
+  readonly quote = computed(() => (this.answer().key === this.ordersKey() ? this.answer().quote : null));
   readonly error = signal('');
   readonly placed = signal<OrderCreated | null>(null);
   readonly busy = signal(false);
@@ -63,7 +72,7 @@ export class CartService {
   readonly name = signal('');
   readonly emailValid = computed(() => EMAIL.test(this.email().trim()));
 
-  private requote$ = new Subject<OrderItem[]>();
+  private requote$ = new Subject<{ key: string; items: OrderItem[] }>();
 
   constructor() {
     // Les prix affichés viennent toujours du serveur. debounce : un clic répété sur « + » ne
@@ -71,17 +80,18 @@ export class CartService {
     this.requote$
       .pipe(
         debounceTime(150),
-        switchMap((items) => (items.length ? this.api.quoteOrder(items).pipe(catchError((e) => of(this.fail(e)))) : of(null))),
+        switchMap(({ key, items }) =>
+          (items.length ? this.api.quoteOrder(items).pipe(catchError((e) => of(this.fail(e)))) : of(null))
+            .pipe(map((quote) => ({ key, quote })))),
       )
-      .subscribe((q) => this.quote.set(q));
+      .subscribe((answer) => this.answer.set(answer));
 
     effect(() => {
       const items = this.items();
       try {
         localStorage.setItem(KEY, JSON.stringify(items));
       } catch { /* stockage indisponible : le panier vit en mémoire pour cette page */ }
-      this.quote.set(null);
-      this.requote$.next(items.map((i) => i.order));
+      this.requote$.next({ key: this.ordersKey(), items: this.orders() });
     });
 
     // Panier modifié dans un autre onglet : on se resynchronise.
@@ -115,7 +125,7 @@ export class CartService {
     this.busy.set(true);
     this.error.set('');
     const contact = { email: this.email().trim(), name: this.name().trim().slice(0, 120) };
-    this.api.createOrder(this.items().map((i) => i.order), contact).subscribe({
+    this.api.createOrder(this.orders(), contact).subscribe({
       next: (order) => {
         this.busy.set(false);
         this.items.set([]);
