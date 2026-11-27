@@ -71,19 +71,31 @@ l'impression FDM, plus tard la découpe laser et la résine. Exigences ajoutées
 
 ## 4. Ce qui a été vérifié
 
-Dernière exécution complète, en local (SQLite) puis sous Docker (image Linux + PostgreSQL 16) :
+État au 27 novembre 2026, commit « Panier : le total disparaît dès que le panier change ».
 
-| Suite | Résultat |
+**Sur GitHub Actions (Linux, PostgreSQL 16), exécution n° 10 : tout est vert.**
+
+| Job | Résultat |
 |---|---|
-| Backend, pytest | 169 passés, couverture 100 % |
-| Front, Karma | 100 passés, couverture 100 % |
-| Système, Playwright (ordinateur, mobile, Pixel 7, iPhone 14) | 55 passés, 1 ignoré (hors connexion sur WebKit) |
-| Acceptation, Gherkin | 51 scénarios passés sur chacun des 4 profils (ordinateur, mobile, Pixel 7, iPhone 14) |
-| `ruff`, `pip-audit`, `npm audit` | aucune remarque, aucune faille connue |
+| Analyse statique (ruff), compilation du front | passent |
+| Licences des sources (ScanCode) et des dépendances | aucune licence refusée |
+| Tests backend (pytest) et front (Karma) | passent, couverture 100 % des deux côtés |
+| Failles des dépendances, analyse du code (Semgrep), secrets (Gitleaks) | rien à signaler |
+| Image Docker : construction, démarrage d'essai, failles (Trivy) | passe |
+| Tests système et scénarios Gherkin sur ordinateur, mobile, Pixel 7 et iPhone 14 (moteur de Safari) | passent |
+| Publication de l'image | faite : `ghcr.io/ednar17/atelier3d` (`latest` et empreinte du commit) |
 
-**À vérifier dans l'onglet Actions du dépôt GitHub** : la chaîne CI/CD a été écrite et sa
-syntaxe contrôlée en local, ainsi que le script de licences ; ScanCode, Semgrep, Gitleaks et
-Trivy n'ont pas été exécutés en local. Le déploiement n'a pas de cible.
+**En local :** installation par le script depuis un dossier vierge (Windows, et Linux en conteneur),
+en mode automatisé ; instance Docker locale mise à niveau depuis une ancienne base sans perte.
+
+**Non vérifié :** le script d'installation en mode interactif (questions au clavier) ; le
+redémarrage hors connexion sur iPhone (le moteur de test plante) ; de vrais téléphones ; un
+déploiement sur un serveur réel ; le job de déploiement, qui n'a pas de cible ; le job « version »,
+qui ne se déclenche que sur une étiquette `v…`.
+
+**À savoir :** le dépôt étant privé, l'image publiée l'est aussi. Pour que le script d'installation
+la télécharge chez le client, il faut soit rendre le paquet public (réglages du paquet sur GitHub),
+soit que le client se connecte au registre (`docker login ghcr.io`) avec un compte autorisé.
 
 ## 5. Pièges rencontrés
 
@@ -98,6 +110,11 @@ Trivy n'ont pas été exécutés en local. Le déploiement n'a pas de cible.
 - **Tests Karma** : lancés par Playwright (`frontend/karma.conf.cjs`), le lanceur Chrome standard
   étant instable sous Windows. Un service qui démarre un minuteur doit être créé **dans** le test
   `fakeAsync`, pas dans `beforeEach`.
+- **WebKit sous Linux** : le navigateur de test peut ne jamais finir de se fermer. Les scénarios
+  se terminent donc par une sortie forcée (`forceExit` dans `cucumber.mjs`), et les jobs de la CI
+  ont une durée maximale.
+- **Panneau navigateur intégré de Claude** : le service worker du site y passe en mode dégradé
+  (ses requêtes échouent). Ce n'est pas un défaut du site : il est normal dans Chrome.
 - **Tests système** : un seul exécutant (`workers: 1`), car ils comptent les commandes en base.
 - **Safari** : il ignore l'en-tête de requête `Cache-Control: no-cache`. Pour forcer le rechargement du
   catalogue après une modification, `ApiService.refresh(true)` change l'adresse (`?v=…`).
