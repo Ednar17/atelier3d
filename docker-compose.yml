@@ -27,8 +27,9 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql+psycopg://atelier3d:${POSTGRES_PASSWORD}@db:5432/atelier3d
-      ALLOWED_HOSTS: localhost,127.0.0.1
-      TRUST_PROXY: "0"
+      # Réglables dans .env, par exemple pour ouvrir le site derrière un proxy ou un tunnel HTTPS.
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
+      TRUST_PROXY: ${TRUST_PROXY:-0}
       # Empreinte du mot de passe de l'administration (voir README). Vide : /admin désactivé.
       ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:-}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
