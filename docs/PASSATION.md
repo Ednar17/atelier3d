@@ -1,7 +1,7 @@
 # Passation — Atelier 3D
 
 Document de reprise pour une nouvelle session (humaine ou Claude). Il dit ce qui existe, pourquoi
-c'est fait ainsi, ce qui a été vérifié, et ce qui reste. État au 26 novembre 2026.
+c'est fait ainsi, ce qui a été vérifié, et ce qui reste. État au 30 novembre 2026.
 
 ## 1. La demande d'origine
 
@@ -23,6 +23,7 @@ l'impression FDM, plus tard la découpe laser et la résine. Exigences ajoutées
 |---|---|---|
 | API | `backend/app/main.py` | Routes publiques, sondes, service du front compilé |
 | Prix | `backend/app/pricing.py` | Fonctions pures, centimes entiers |
+| Machine | `backend/app/workshop.py` (valeurs de départ), table `printer_settings` | Plateau, vitesses, correction de la durée ; réglés dans l'onglet « Machine » |
 | Commandes | `backend/app/orders.py` | Chiffrage et enregistrement ; le serveur seul fixe les montants |
 | Catalogue en mémoire | `backend/app/catalog.py` | Copie du catalogue et des tarifs, relue au plus une fois par minute |
 | Administration | `backend/app/admin.py`, `admin_auth.py`, `admin_password.py` | API protégée, session par cookie signé, outil de création de l'empreinte |
@@ -114,6 +115,23 @@ Ajouté à la demande du client, dont la première question a été « as-tu tes
 - **Non vérifié** : un 3MF sorti d'un vrai trancheur (seul un 3MF minimal fabriqué pour le test a été
   lu) ; les scénarios Gherkin du 3MF (testé au niveau unitaire seulement) ; la CI sur cette branche.
 
+## 4 ter. Prix réglable par le gérant (30 novembre 2026, même branche)
+
+- **Réglages de la machine en base** (table `printer_settings`, une ligne, id = 1), sur le modèle des
+  tarifs : valeurs de `workshop.PRINTER` copiées au premier démarrage, `PUT /api/admin/printer` à
+  bornes vérifiées par le serveur (`PrinterIn` dans `admin.py`), cache du catalogue vidé à l'écriture.
+  Une base existante reçoit la table au démarrage (`create_all`) puis les valeurs de départ (`init_db`).
+  Onglet « Machine » de l'administration.
+- **Correction de la durée** (`time_factor`, 1,0 par défaut, de 0,5 à 3) : multiplie la durée
+  estimée entière (extrusion, couches, chauffe) dans `estimate_fdm`, donc le prix machine ; la matière
+  ne change pas. Pas de trancheur branché : c'est un calage manuel sur des impressions chronométrées.
+- **Plateau réglable** : `/api/config` renvoie le plateau réglé, et le serveur refuse au chiffrage
+  (422, `field` = `geometry.height`, `volume` ou `supportVolume`) une pièce qui ne tient pas sur la
+  machine du moment (`_fits` dans `orders.py`). Le schéma `Geometry` ne garde que des bornes larges
+  (`MAX_BED` = 1 000 mm), puisque le plateau n'est plus connu à l'import du module.
+- Le catalogue en mémoire fait désormais 6 lectures (machine en plus) à chaque rechargement.
+- **Non vérifié** : la CI sur cette branche ; un calage réel avec des impressions chronométrées.
+
 ## 5. Pièges rencontrés
 
 - **Node** : Angular 22 exige Node ≥ 22.22. Sur le poste d'origine, Node 18 reste la version par
@@ -140,6 +158,8 @@ Ajouté à la demande du client, dont la première question a été « as-tu tes
 - **Tests 3D en CI** : rendu logiciel, donc lent ; délai Jasmine porté à 30 s (`karma.conf.cjs`).
 - **Champs numériques** : un champ vidé ne doit jamais devenir 0 (`toNumber` dans
   `frontend/src/app/core/admin-fields.ts`).
+- **Champ numérique et virgule** : le navigateur de test (en anglais) vide un `<input type="number">` qui reçoit « 1,2 » ;
+  les tests Karma saisissent donc « 1.2 » dans le champ et testent la virgule en appelant la méthode.
 - **Chemins longs sous Windows** : un environnement virtuel Python ne se crée pas dans un dossier
   au chemin très long.
 

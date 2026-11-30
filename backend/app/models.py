@@ -67,6 +67,25 @@ class PricingRules(Base):
         "support_removal_fee_cents >= 0 AND min_unit_cents >= 0 AND waste_factor >= 1"),)
 
 
+class PrinterSettings(Base):
+    """Réglages de la machine : une seule ligne (id = 1), modifiable depuis l'administration."""
+    __tablename__ = "printer_settings"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    bed_x: Mapped[float] = mapped_column(Float)              # volume utile du plateau, en mm
+    bed_y: Mapped[float] = mapped_column(Float)
+    bed_z: Mapped[float] = mapped_column(Float)
+    line_width: Mapped[float] = mapped_column(Float)         # largeur d'extrusion en mm
+    walls: Mapped[int] = mapped_column(Integer)              # nombre de périmètres
+    avg_speed: Mapped[float] = mapped_column(Float)          # vitesse moyenne réelle en mm/s
+    layer_overhead: Mapped[float] = mapped_column(Float)     # secondes perdues par couche
+    warmup: Mapped[float] = mapped_column(Float)             # chauffe + calibration en secondes
+    support_density: Mapped[float] = mapped_column(Float)    # part pleine de l'enveloppe des supports
+    time_factor: Mapped[float] = mapped_column(Float)        # calage de la durée sur la machine réelle
+    __table_args__ = (CheckConstraint(
+        "id = 1 AND bed_x > 0 AND bed_y > 0 AND bed_z > 0 AND line_width > 0 AND walls >= 1 AND "
+        "avg_speed > 0 AND layer_overhead >= 0 AND warmup >= 0 AND support_density > 0 AND time_factor > 0"),)
+
+
 class AdminAccount(Base):
     """Identifiants choisis par l'administrateur depuis l'écran « Compte » : une seule ligne (id = 1).
     Tant qu'elle n'existe pas, ce sont les identifiants de la configuration qui valent."""

@@ -218,6 +218,11 @@ Then('aucun prix n\'est proposé', async function () {
   await expect(total(this.page)).toHaveText('—');
 });
 
+When('je note le prix total du devis', async function () {
+  await totalCents(this.page);
+  await remember(this);
+});
+
 Then('le prix total a baissé', async function () {
   expect(await waitForNewTotal(this)).toBeLessThan(this.previousTotal);
 });

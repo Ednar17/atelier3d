@@ -11,6 +11,7 @@ import app.main as main_module
 from app.admin_auth import verify_password
 from app.catalog import Catalog, CatalogCache
 from app.db import init_db, make_engine
+from app.workshop import PRINTER
 from app.security import BodyLimitMiddleware, RateLimiter, SecurityHeadersMiddleware
 from app.settings import Settings, load_settings
 from tests.conftest import make_client
@@ -62,11 +63,14 @@ def test_initialisation_idempotente_sans_doublon_ni_ecrasement():
         before = Catalog.load(session)
         from app.models import PricingRules
         session.get(PricingRules, 1).min_unit_cents = 777       # réglage fait par le gérant
+        from app.models import PrinterSettings
+        session.get(PrinterSettings, 1).time_factor = 1.3
     init_db(engine)                                             # redémarrage du serveur
     with factory() as session:
         after = Catalog.load(session)
     assert len(after.materials) == len(before.materials) == 5 and len(after.products) == 8
     assert after.pricing.min_unit_price == 7.77                 # le redémarrage ne remet pas les valeurs d'usine
+    assert after.printer.time_factor == 1.3 and before.printer == PRINTER
 
 
 # ── Cache du catalogue sous charge ─────────────────────────────────────────
@@ -253,4 +257,7 @@ def test_une_ancienne_base_est_mise_a_niveau_sans_perdre_ses_commandes(tmp_path)
         row = connection.execute(text("SELECT total_cents, customer_email FROM orders")).one()
     assert tuple(row) == (980, "")                   # la commande d'origine est intacte
     assert upgrade_schema(engine) == []              # rejouer la mise à niveau ne fait plus rien
+    with engine.connect() as connection:             # table de la machine créée et remplie des réglages d'usine
+        machine = connection.execute(text("SELECT bed_x, bed_y, bed_z, walls, time_factor FROM printer_settings")).one()
+    assert tuple(machine) == (256, 256, 256, 3, 1.0)
     engine.dispose()

@@ -1,7 +1,7 @@
-"""Réglages de l'atelier : machine et procédés, plus les règles de prix DE DÉPART.
+"""Réglages de l'atelier : procédés, plus la machine et les règles de prix DE DÉPART.
 
-Les règles de prix sont copiées en base au premier démarrage ; ensuite elles se règlent
-depuis l'écran d'administration (/admin) et ce fichier ne sert plus que de valeur initiale.
+La machine et les règles de prix sont copiées en base au premier démarrage ; ensuite elles se
+règlent depuis l'écran d'administration (/admin) et ce fichier ne sert plus que de valeur initiale.
 """
 from dataclasses import dataclass
 
@@ -15,6 +15,8 @@ class Printer:
     layer_overhead: float = 4     # secondes perdues par couche
     warmup: float = 300           # chauffe + calibration en secondes
     support_density: float = 0.15
+    # Calage sur les impressions réelles : 1,2 si elles durent 20 % de plus que l'estimation.
+    time_factor: float = 1.0
 
     @property
     def volume(self) -> float:

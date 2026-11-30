@@ -24,7 +24,17 @@ def _pick(catalog: Catalog, kind: str, item_id: str, field: str):
     return found
 
 
+def _fits(catalog: Catalog, geometry: Geometry, at: str) -> None:
+    # Le plateau se règle dans l'administration : la pièce est comparée à la machine du moment.
+    printer = catalog.printer
+    for name, field, limit in (("height", "height", printer.bed[2]), ("volume", "volume", printer.volume),
+                               ("support_volume", "supportVolume", printer.volume)):
+        if getattr(geometry, name) > limit:
+            raise OrderError("La pièce ne tient pas sur le plateau de la machine.", f"{at}geometry.{field}")
+
+
 def estimate_print(catalog: Catalog, geometry: Geometry, options: PrintOptions, qty: int, at: str = "") -> Estimate:
+    _fits(catalog, geometry, at)
     material = _pick(catalog, "materials", options.material, f"{at}options.material")
     quality = _pick(catalog, "qualities", options.quality, f"{at}options.quality")
     _pick(catalog, "colors", options.color, f"{at}options.color")
@@ -32,7 +42,7 @@ def estimate_print(catalog: Catalog, geometry: Geometry, options: PrintOptions, 
         volume=geometry.volume, area=geometry.area, height=geometry.height,
         support_volume=geometry.support_volume, material=material, layer=quality.layer,
         infill=options.infill, qty=qty, with_supports=options.with_supports,
-        pricing=catalog.pricing,
+        printer=catalog.printer, pricing=catalog.pricing,
     )
 
 

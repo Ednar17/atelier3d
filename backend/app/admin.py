@@ -1,4 +1,4 @@
-"""API d'administration : tarifs, catalogue et consultation des commandes.
+"""API d'administration : tarifs, machine, catalogue et consultation des commandes.
 
 Toutes les routes exigent une session administrateur, sauf la connexion. Les écritures sont
 validées par des schémas stricts, exécutées dans une transaction, puis le catalogue en
@@ -18,8 +18,8 @@ from sqlalchemy.orm import Session, joinedload
 from .account import AccountError, Credentials, change_credentials, check_login, current_credentials
 from .admin_auth import COOKIE, MIN_PASSWORD_LENGTH, issue_token, token_is_valid
 from .catalog import CatalogCache
-from .models import Color, Material, Order, PricingRules, Product, Quality
-from .schemas import MAX_QTY, OrderLineOut, Ref, _In, _Out
+from .models import Color, Material, Order, PricingRules, PrinterSettings, Product, Quality
+from .schemas import MAX_BED, MAX_QTY, OrderLineOut, Ref, _In, _Out
 from .security import RateLimiter, same_origin
 from .settings import Settings
 
@@ -87,6 +87,24 @@ class PricingIn(_In):
         return self
 
 
+def _bounded(low: float, high: float):
+    return Field(ge=low, le=high, allow_inf_nan=False)
+
+
+class PrinterIn(_In):
+    """Réglages de la machine. Bornes larges, mais qui écartent une faute de frappe évidente."""
+    bed_x: float = _bounded(50, MAX_BED)            # mm
+    bed_y: float = _bounded(50, MAX_BED)
+    bed_z: float = _bounded(50, MAX_BED)
+    line_width: float = _bounded(0.1, 2)            # mm
+    walls: Annotated[StrictInt, Field(ge=1, le=20)]
+    avg_speed: float = _bounded(5, 1000)            # mm/s
+    layer_overhead: float = _bounded(0, 120)        # s par couche
+    warmup: float = _bounded(0, 7200)               # s
+    support_density: float = _bounded(0.01, 1)
+    time_factor: float = _bounded(0.5, 3)           # calage sur les impressions réelles
+
+
 class MaterialIn(_Clean):
     name: _text(80)
     density: float = Field(ge=0.1, le=25, allow_inf_nan=False)        # g/cm³
@@ -133,6 +151,19 @@ class PricingOut(_Out):
     discounts: list[DiscountOut]
 
 
+class PrinterOut(_Out):
+    bed_x: float
+    bed_y: float
+    bed_z: float
+    line_width: float
+    walls: int
+    avg_speed: float
+    layer_overhead: float
+    warmup: float
+    support_density: float
+    time_factor: float
+
+
 class AdminMaterial(_Out):
     id: str
     name: str
@@ -170,6 +201,7 @@ class AdminProduct(_Out):
 
 class AdminState(_Out):
     pricing: PricingOut
+    printer: PrinterOut
     materials: list[AdminMaterial]
     qualities: list[AdminQuality]
     colors: list[AdminColor]
@@ -286,7 +318,8 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
         def ordered(model):
             return session.scalars(select(model).order_by(model.position, model.id)).all()
 
-        return AdminState(pricing=_pricing_out(session.get(PricingRules, 1)), materials=ordered(Material),
+        return AdminState(pricing=_pricing_out(session.get(PricingRules, 1)),
+                          printer=PrinterOut.model_validate(session.get(PrinterSettings, 1)), materials=ordered(Material),
                           qualities=ordered(Quality), colors=ordered(Color), products=ordered(Product),
                           icons=[i for i in ICONS if i])
 
@@ -316,6 +349,16 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
         rules.discounts = sorted([tier.min_qty, tier.rate] for tier in body.discounts)
         out = _pricing_out(rules)
         saved(session, "modification", "des tarifs")
+        return out
+
+    # ── Machine ──
+    @router.put("/printer", response_model=PrinterOut, dependencies=writes)
+    def update_printer(body: PrinterIn, session: Session = Depends(get_session)):
+        machine = session.get(PrinterSettings, 1)
+        for name, value in body.model_dump().items():
+            setattr(machine, name, value)
+        out = PrinterOut.model_validate(machine)
+        saved(session, "modification", "des réglages de la machine")
         return out
 
     # ── Catalogue : une route d'enregistrement et une de suppression par type ──

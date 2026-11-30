@@ -35,15 +35,15 @@ def test_le_catalogue_n_est_lu_en_base_qu_une_fois_par_periode(product_item, pri
         assert client.get("/api/config").status_code == 200
         assert client.post("/api/quotes/print", json={k: print_item[k] for k in ("geometry", "options", "qty")}).status_code == 200
         assert client.post("/api/orders/quote", json={"items": [product_item, print_item]}).status_code == 200
-    # 15 requêtes HTTP, une seule lecture du catalogue : 5 SELECT (tarifs, matières, qualités, couleurs, produits).
-    assert len(selects) == 5
+    # 15 requêtes HTTP, une seule lecture du catalogue : 6 SELECT (tarifs, machine, matières, qualités, couleurs, produits).
+    assert len(selects) == 6
 
 
 def test_sans_cache_chaque_requete_relit_la_base(client):
     selects = count_selects(client)
     client.get("/api/config")
     client.get("/api/config")
-    assert len(selects) == 10
+    assert len(selects) == 12
 
 
 def test_une_modification_en_base_apparait_apres_expiration_ou_invalidation(product_item):

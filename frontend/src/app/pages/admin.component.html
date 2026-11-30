@@ -37,6 +37,7 @@
     }
     <div class="chips admin-tabs" role="tablist">
       <button class="chip" data-tab="pricing" [class.active]="tab() === 'pricing'" (click)="open('pricing')">Tarifs</button>
+      <button class="chip" data-tab="printer" [class.active]="tab() === 'printer'" (click)="open('printer')">Machine</button>
       @for (k of kinds; track k.kind) {
         <button class="chip" [attr.data-tab]="k.kind" [class.active]="tab() === k.kind" (click)="open(k.kind)">{{ k.label }}</button>
       }
@@ -96,6 +97,26 @@
         <div class="row wrap">
           <button id="add-tier" class="btn small" (click)="addTier()" [disabled]="s.pricing.discounts.length >= 10">Ajouter une tranche</button>
           <button id="save-pricing" class="btn primary" (click)="savePricing()" [disabled]="busy()">Enregistrer les tarifs</button>
+        </div>
+      </section>
+    }
+
+    @if (tab() === 'printer') {
+      <section class="admin-card" id="admin-printer">
+        <h2>Réglages de la machine</h2>
+        <p class="muted">Ils servent à estimer la matière et la durée de chaque impression, donc le prix. Le plateau limite aussi la taille des pièces acceptées.</p>
+        <div class="admin-grid">
+          @for (f of printerFields; track f.key) {
+            <label class="field">{{ f.label }}
+              <input [id]="f.id" type="number" [min]="f.min" [max]="f.max" [step]="f.step" [value]="s.printer[f.key]" (change)="setPrinter(f.key, $any($event.target).value)" />
+              <span class="muted small">{{ f.hint }}</span>
+            </label>
+          }
+        </div>
+        <p class="notice">Calage : chronométrez quelques impressions réelles et comparez-les à la durée estimée par le devis.
+          Si elles durent 20 % de plus, mettez 1,2 dans « Correction de la durée » ; 10 % de moins, 0,9.</p>
+        <div class="row wrap">
+          <button id="save-printer" class="btn primary" (click)="savePrinter()" [disabled]="busy()">Enregistrer les réglages de la machine</button>
         </div>
       </section>
     }

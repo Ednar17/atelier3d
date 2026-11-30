@@ -23,7 +23,7 @@ from .orders import OrderError, create_order, estimate_print, quote_order
 from .schemas import ConfigOut, OrderCreated, OrderCreateRequest, OrderQuote, OrderRequest, PrintEstimate, PrintQuoteRequest
 from .security import BodyLimitMiddleware, RateLimiter, SecurityHeadersMiddleware, json_only, same_origin
 from .settings import Settings, load_settings
-from .workshop import PRINTER, TECHNOLOGIES
+from .workshop import TECHNOLOGIES
 
 log = logging.getLogger("atelier3d")
 
@@ -73,7 +73,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @api.get("/config", response_model=ConfigOut, dependencies=[Depends(read_limit)])
     def get_config(catalog: Catalog = Depends(get_catalog)):
         return ConfigOut(
-            bed=PRINTER.bed,
+            bed=catalog.printer.bed,
             min_unit_cents=round(catalog.pricing.min_unit_price * 100),
             technologies=[asdict(t) for t in TECHNOLOGIES],
             materials=catalog.materials,

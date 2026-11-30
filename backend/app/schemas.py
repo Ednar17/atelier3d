@@ -9,11 +9,10 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
 from pydantic.alias_generators import to_camel
 
-from .workshop import PRINTER
-
 MAX_LINES = 50
 MAX_QTY = 500
 MAX_AREA = 5e6  # mm²
+MAX_BED = 1000  # mm : plus grand plateau réglable dans l'administration
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _EMAIL = re.compile(r"[^@\s<>\"',;]+@[^@\s<>\"',;]+\.[^@\s<>\"',;.]{2,}")
@@ -32,11 +31,12 @@ Ref = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[a-z0-9-]+$")
 
 
 class Geometry(_In):
-    """Mesures de la pièce calculées par le navigateur (donc à revérifier avant encaissement)."""
-    volume: float = Field(gt=0, le=PRINTER.volume, allow_inf_nan=False)
+    """Mesures de la pièce calculées par le navigateur (donc à revérifier avant encaissement).
+    Bornes larges ici ; le plateau réellement réglé est vérifié au chiffrage (orders.py)."""
+    volume: float = Field(gt=0, le=MAX_BED ** 3, allow_inf_nan=False)
     area: float = Field(gt=0, le=MAX_AREA, allow_inf_nan=False)
-    height: float = Field(gt=0, le=PRINTER.bed[2], allow_inf_nan=False)
-    support_volume: float = Field(ge=0, le=PRINTER.volume, allow_inf_nan=False)
+    height: float = Field(gt=0, le=MAX_BED, allow_inf_nan=False)
+    support_volume: float = Field(ge=0, le=MAX_BED ** 3, allow_inf_nan=False)
 
 
 class PrintOptions(_In):

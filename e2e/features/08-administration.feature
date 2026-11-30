@@ -1,8 +1,8 @@
 # language: fr
 @administration
-Fonctionnalité: Régler soi-même les prix et le catalogue
+Fonctionnalité: Régler soi-même les prix, la machine et le catalogue
   En tant que gérant de l'atelier
-  Je veux modifier mes tarifs et mes produits depuis un écran protégé
+  Je veux modifier mes tarifs, ma machine et mes produits depuis un écran protégé
   Afin de ne dépendre de personne pour tenir mon site à jour
 
   Scénario: L'administration reste fermée sans le bon mot de passe
@@ -59,6 +59,17 @@ Fonctionnalité: Régler soi-même les prix et le catalogue
     Quand j'ouvre la page de devis
     Et que j'ai chargé la pièce d'exemple
     Alors le devis indique des frais de préparation de "4,50 €"
+
+  Scénario: Caler la durée sur les impressions réelles change le prix d'un devis
+    Étant donné que je suis connecté à l'administration
+    Et que j'ouvre la page de devis
+    Et que j'ai chargé la pièce d'exemple
+    Et que je note le prix total du devis
+    Quand je règle la correction de la durée de la machine à "1,5"
+    Alors l'administration affiche le message "Réglages de la machine enregistrés. Ils s’appliquent dès maintenant aux devis."
+    Quand j'ouvre la page de devis
+    Et que j'ai chargé la pièce d'exemple
+    Alors le prix total a augmenté
 
   Scénario: Une remise incohérente est refusée et rien ne change
     Étant donné que je suis connecté à l'administration

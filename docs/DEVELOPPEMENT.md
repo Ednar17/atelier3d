@@ -131,7 +131,9 @@ les crée dans GitHub, sans doublon.
 
 - Tarifs, matières, qualités, couleurs, produits : écran `/admin` (stockés en base).
 - Valeurs de départ d'une base neuve : `backend/app/db.py` et `backend/app/workshop.py`.
-- Imprimante (plateau, vitesse, périmètres) et procédés : `backend/app/workshop.py`.
+- Imprimante (plateau, vitesse, périmètres, correction de la durée) : valeurs de départ dans
+  `backend/app/workshop.py`, puis réglage dans l'onglet « Machine » de l'administration (table `printer_settings`).
+- Procédés : `backend/app/workshop.py`.
 - Activer la résine ou la découpe laser : `enabled=True` dans `workshop.py`, une fois le
   moteur de prix correspondant écrit.
 - Fichiers d'exemple : `node e2e/tools/make-example.mjs`.

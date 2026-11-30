@@ -22,14 +22,17 @@ async function withAdminSession(world, action) {
   }
 }
 
-// Chaque scénario part des mêmes tarifs et les retrouve à la fin, quoi qu'il se soit passé.
+// Chaque scénario part des mêmes tarifs et réglages machine et les retrouve à la fin, quoi qu'il se soit passé.
 Before({ tags: '@administration' }, async function () {
-  this.initialPricing = await withAdminSession(this, async () => (await (await api(this, 'get', 'state')).json()).pricing);
+  const state = await withAdminSession(this, async () => (await api(this, 'get', 'state')).json());
+  this.initialPricing = state.pricing;
+  this.initialPrinter = state.printer;
 });
 
 After({ tags: '@administration' }, async function () {
   await withAdminSession(this, async () => {
     await api(this, 'put', 'pricing', this.initialPricing);
+    await api(this, 'put', 'printer', this.initialPrinter);
     await api(this, 'delete', `products/${TEST_PRODUCT}`);
   });
 });
@@ -186,6 +189,16 @@ When('j\'ouvre la page de devis', async function () {
 
 Then('le devis indique des frais de préparation de {string}', async function (price) {
   await expect(this.page.locator('#est-setup')).toHaveText(price.replace(' €', ' €'));
+});
+
+// ── Machine ────────────────────────────────────────────────────────────────
+When('je règle la correction de la durée de la machine à {string}', async function (factor) {
+  await this.page.goto(this.baseUrl + '/admin');
+  await openTab(this.page, 'printer');
+  const input = this.page.locator('#m-time');
+  await input.fill(factor.replace(',', '.'));
+  await input.blur();
+  await this.page.locator('#save-printer').click();
 });
 
 When('je règle la première tranche de remise à {int} pièce', async function (quantity) {

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import pytest
 
 from app.pricing import cents, discount_for, estimate_fdm
-from app.workshop import PRICING
+from app.workshop import PRICING, PRINTER, Printer
 
 
 @dataclass
@@ -78,3 +78,22 @@ def test_remise_appliquee_au_prix_unitaire():
 
 def test_fonction_pure_meme_entree_meme_sortie():
     assert est(with_supports=True, qty=3) == est(with_supports=True, qty=3)
+
+
+def test_coefficient_de_duree_neutre_par_defaut():
+    assert PRINTER.time_factor == 1.0
+    assert est(printer=Printer(time_factor=1.0)) == est()
+
+
+def test_coefficient_de_duree_allonge_le_temps_et_le_prix_machine_seulement():
+    base, cale = est(), est(printer=Printer(time_factor=1.2))
+    assert cale.seconds == pytest.approx(base.seconds * 1.2)     # chauffe et couches comprises
+    assert cale.machine_cents == cents(base.seconds * 1.2 / 3600 * PRICING.machine_hourly)
+    assert cale.grams == base.grams and cale.material_cents == base.material_cents
+    assert est(printer=Printer(time_factor=0.5)).seconds == pytest.approx(base.seconds / 2)
+
+
+def test_reglages_de_la_machine_pris_en_compte():
+    assert est(printer=Printer(walls=6)).grams > est().grams
+    assert est(printer=Printer(avg_speed=110)).seconds < est().seconds
+    assert est(printer=Printer(warmup=0)).seconds == pytest.approx(est().seconds - PRINTER.warmup)

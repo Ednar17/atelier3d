@@ -5,8 +5,8 @@ Un site pour vendre de l'impression 3D en ligne :
 - **Devis immédiat** — le client dépose son fichier 3D (STL, STEP, 3MF ou OBJ), le tourne, voit les
   supports nécessaires et obtient son prix tout de suite.
 - **Boutique** — des objets déjà au catalogue, à commander dans la couleur de son choix.
-- **Administration** — vous réglez vous-même vos tarifs, vos matières, vos couleurs et vos
-  produits, et vous consultez les commandes reçues.
+- **Administration** — vous réglez vous-même vos tarifs, votre machine, vos matières, vos couleurs
+  et vos produits, et vous consultez les commandes reçues.
 
 Le site fonctionne sur ordinateur et sur téléphone, où il peut s'installer comme une application.
 
@@ -62,6 +62,7 @@ avec le mot de passe actuel. Faites-le avant d'ouvrir le site au public.
 | Onglet | Ce que vous pouvez faire |
 |---|---|
 | **Tarifs** | Prix de l'heure machine, frais de préparation, retrait des supports, prix minimum par pièce, pertes de matière, remises par quantité. |
+| **Machine** | Taille du plateau (elle limite aussi les pièces acceptées), largeur d'extrusion, périmètres, vitesse moyenne, temps perdu par couche, chauffe, densité des supports, et **correction de la durée** : si vos impressions durent 20 % de plus que l'estimation, mettez 1,2. |
 | **Produits** | Ajouter un objet à la boutique, changer son prix ou sa description, le retirer de la vente (case « En vente ») ou le supprimer. |
 | **Matières** | Prix au kilo, densité, vitesse d'impression relative, description affichée au client. |
 | **Qualités** | Les hauteurs de couche proposées (rapide, standard, fin…). |

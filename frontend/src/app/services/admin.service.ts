@@ -8,12 +8,18 @@ export interface AdminPricing {
   machineHourlyCents: number; setupFeeCents: number; supportRemovalFeeCents: number;
   minUnitCents: number; wasteFactor: number; discounts: DiscountTier[];
 }
+/** Réglages de la machine (plateau en mm, vitesses, calage de la durée sur les impressions réelles). */
+export interface AdminPrinter {
+  bedX: number; bedY: number; bedZ: number; lineWidth: number; walls: number; avgSpeed: number;
+  layerOverhead: number; warmup: number; supportDensity: number; timeFactor: number;
+}
 /** Une ligne de catalogue vue par l'administrateur (les champs dépendent du type). */
 export type AdminItem = { id: string; position: number } & Record<string, string | number | boolean>;
 export type AdminKind = 'materials' | 'qualities' | 'colors' | 'products';
 
 export interface AdminState {
   pricing: AdminPricing;
+  printer: AdminPrinter;
   materials: AdminItem[]; qualities: AdminItem[]; colors: AdminItem[]; products: AdminItem[];
   icons: string[];
 }
@@ -38,6 +44,7 @@ export class AdminService {
   state(): Observable<AdminState> { return this.http.get<AdminState>('api/admin/state'); }
   orders(): Observable<AdminOrders> { return this.http.get<AdminOrders>('api/admin/orders'); }
   savePricing(pricing: AdminPricing): Observable<AdminPricing> { return this.http.put<AdminPricing>('api/admin/pricing', pricing); }
+  savePrinter(printer: AdminPrinter): Observable<AdminPrinter> { return this.http.put<AdminPrinter>('api/admin/printer', printer); }
 
   save(kind: AdminKind, id: string, body: Record<string, unknown>): Observable<AdminItem> {
     return this.http.put<AdminItem>(`api/admin/${kind}/${encodeURIComponent(id)}`, body);

@@ -58,10 +58,10 @@ def estimate_fdm(
     printed = part + supports  # mm³ réellement extrudés
     grams = printed / 1000 * material.density * pricing.waste_factor
 
-    # Temps : débit volumique moyen + pertes par couche + chauffe.
+    # Temps : débit volumique moyen + pertes par couche + chauffe, puis calage sur la machine réelle.
     flow = printer.line_width * layer * printer.avg_speed * material.speed_factor  # mm³/s
     layers = math.ceil(height / layer)
-    seconds = printed / flow + layers * printer.layer_overhead + printer.warmup
+    seconds = (printed / flow + layers * printer.layer_overhead + printer.warmup) * printer.time_factor
 
     material_cost = grams / 1000 * material.price_per_kg_cents / 100
     machine_cost = seconds / 3600 * pricing.machine_hourly

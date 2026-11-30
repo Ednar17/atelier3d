@@ -4,9 +4,9 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from .models import Base, Color, Material, PricingRules, Product, Quality
+from .models import Base, Color, Material, PricingRules, PrinterSettings, Product, Quality
 from .pricing import cents
-from .workshop import PRICING
+from .workshop import PRICING, PRINTER
 
 # Données de départ (exemples à ajuster). Insérées uniquement si la base est vide.
 SEED = {
@@ -54,7 +54,7 @@ def make_engine(url: str) -> Engine:
 
 
 # Ajouts de schéma pour les bases créées par une version antérieure. `create_all` crée les tables
-# manquantes mais ne touche jamais une table existante : chaque ajout est donc rejoué ici, et
+# manquantes (ainsi `printer_settings`, remplie dans init_db) mais ne touche jamais une table existante : chaque ajout est donc rejoué ici, et
 # seulement s'il manque. Pour une évolution plus lourde (renommage, changement de type), passer
 # à un outil de migration dédié (Alembic).
 # Chaque ajout est une requête écrite en toutes lettres : aucun texte n'y est assemblé à l'exécution.
@@ -99,5 +99,12 @@ def init_db(engine: Engine) -> sessionmaker[Session]:
                 min_unit_cents=cents(PRICING.min_unit_price),
                 waste_factor=PRICING.waste_factor,
                 discounts=[list(tier) for tier in PRICING.discounts],
+            ))
+        if session.get(PrinterSettings, 1) is None:
+            x, y, z = PRINTER.bed
+            session.add(PrinterSettings(
+                id=1, bed_x=x, bed_y=y, bed_z=z, line_width=PRINTER.line_width, walls=PRINTER.walls,
+                avg_speed=PRINTER.avg_speed, layer_overhead=PRINTER.layer_overhead, warmup=PRINTER.warmup,
+                support_density=PRINTER.support_density, time_factor=PRINTER.time_factor,
             ))
     return factory

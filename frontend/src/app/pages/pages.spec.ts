@@ -376,6 +376,43 @@ describe('écran d’administration', () => {
     expect(http.expectOne((r) => r.url.startsWith('api/config')).request.url).toMatch(/\?v=\d+$/);   // le site se met à jour, quel que soit le navigateur
   });
 
+  it('règle la machine et le calage de la durée, et envoie les valeurs au serveur', () => {
+    const { fixture, http, c, el } = open();
+    el.querySelector<HTMLButtonElement>('[data-tab="printer"]')!.click();
+    fixture.detectChanges();
+    expect(el.querySelector<HTMLInputElement>('#m-bed-z')!.value).toBe('256');
+    expect(el.querySelector<HTMLInputElement>('#m-time')!.value).toBe('1');
+    expect(text(fixture, '#admin-printer')).toContain('mettez 1,2');
+
+    input(el, '#m-time', '1.2');
+    c.setPrinter('lineWidth', '0,45');              // la virgule est comprise
+    input(el, '#m-bed-z', '');                      // champ vidé : valeur conservée, jamais 0
+    input(el, '#m-walls', '4');
+    c.setPrinter('avgSpeed', 'abc');
+    fixture.detectChanges();
+
+    el.querySelector<HTMLButtonElement>('#save-printer')!.click();
+    c.savePrinter();                                 // déjà en cours : ignoré
+    const save = http.expectOne('api/admin/printer');
+    expect(save.request.body).toEqual({ ...ADMIN_STATE.printer, timeFactor: 1.2, walls: 4, lineWidth: 0.45 });
+    save.flush({ ...save.request.body, bedZ: 300 });
+    fixture.detectChanges();
+    expect(text(fixture, '#admin-message')).toContain('Réglages de la machine enregistrés');
+    expect(el.querySelector<HTMLInputElement>('#m-bed-z')!.value).toBe('300');   // la réponse du serveur fait foi
+    expect(http.expectOne((r) => r.url.startsWith('api/config')).request.url).toMatch(/\?v=\d+$/);
+  });
+
+  it('affiche le refus du serveur pour un réglage de machine hors bornes', () => {
+    const { fixture, http, el } = open();
+    el.querySelector<HTMLButtonElement>('[data-tab="printer"]')!.click();
+    fixture.detectChanges();
+    input(el, '#m-time', '5');
+    el.querySelector<HTMLButtonElement>('#save-printer')!.click();
+    http.expectOne('api/admin/printer').flush({ error: 'Requête invalide.', fields: ['timeFactor'] }, { status: 422, statusText: 'x' });
+    fixture.detectChanges();
+    expect(text(fixture, '#admin-message')).toBe('Saisie refusée : timeFactor.');
+  });
+
   it('modifie, ajoute et supprime un produit', () => {
     const { fixture, http, c, el } = open();
     el.querySelector<HTMLButtonElement>('[data-tab="products"]')!.click();
@@ -539,6 +576,7 @@ describe('écran d’administration', () => {
     expect(closed.c.wastePercent()).toBe(0);
     expect(closed.c.items({ kind: 'products', label: '', singular: '', fields: [] })).toEqual([]);
     closed.c.setPrice('minUnitCents', '9');
+    closed.c.setPrinter('timeFactor', '1.2');
     closed.c.edit({ kind: 'products', label: '', singular: '', fields: [] }, { id: 'x', position: 0 }, 'name', 'text', { value: 'y' } as unknown as EventTarget);
     expect(closed.c.state()).toBeNull();
 
@@ -551,6 +589,13 @@ describe('écran d’administration', () => {
     c.logout();
     http.expectOne('api/admin/logout').flush(null);
     http.expectOne('api/admin/pricing').flush(ADMIN_STATE.pricing);        // la réponse arrive après la déconnexion
+    expect(c.state()).toBeNull();
+    c.authenticated.set(true);
+    c.state.set(structuredClone(ADMIN_STATE));
+    c.savePrinter();
+    c.logout();
+    http.expectOne('api/admin/logout').flush(null);
+    http.expectOne('api/admin/printer').flush(ADMIN_STATE.printer);        // idem pour la machine
     expect(c.state()).toBeNull();
     http.match(() => true);
   });

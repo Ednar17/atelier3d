@@ -4,16 +4,29 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { Observable } from 'rxjs';
 import { KINDS, KindDef, centsToEuros, emptyItem, errorMessage, eurosToCents, slugify, toBody, toNumber } from '../core/admin-fields';
 import { euro } from '../core/format';
-import { AdminAccount, AdminItem, AdminOrder, AdminOrders, AdminPricing, AdminService, AdminState } from '../services/admin.service';
+import { AdminAccount, AdminItem, AdminOrder, AdminOrders, AdminPricing, AdminPrinter, AdminService, AdminState } from '../services/admin.service';
 import { ApiService } from '../services/api.service';
 
-type Tab = 'pricing' | 'orders' | 'account' | KindDef['kind'];
+type Tab = 'pricing' | 'printer' | 'orders' | 'account' | KindDef['kind'];
 const MIN_PASSWORD = 12;
 const PRICING_FIELDS: { key: keyof AdminPricing; id: string; label: string; hint: string }[] = [
   { key: 'machineHourlyCents', id: 'p-machine', label: 'Heure machine (€)', hint: 'Facturée au temps d’impression estimé.' },
   { key: 'setupFeeCents', id: 'p-setup', label: 'Préparation (€)', hint: 'Une fois par référence commandée.' },
   { key: 'supportRemovalFeeCents', id: 'p-support', label: 'Retrait des supports (€)', hint: 'Par pièce imprimée avec supports.' },
   { key: 'minUnitCents', id: 'p-min', label: 'Prix minimum par pièce (€)', hint: 'Plancher appliqué avant remise.' },
+];
+/** Réglages de la machine : bornes identiques à celles que le serveur vérifie. */
+const PRINTER_FIELDS: { key: keyof AdminPrinter; id: string; label: string; hint: string; min: number; max: number; step: number }[] = [
+  { key: 'bedX', id: 'm-bed-x', label: 'Plateau : largeur (mm)', hint: 'Volume utile, axe X.', min: 50, max: 1000, step: 1 },
+  { key: 'bedY', id: 'm-bed-y', label: 'Plateau : profondeur (mm)', hint: 'Volume utile, axe Y.', min: 50, max: 1000, step: 1 },
+  { key: 'bedZ', id: 'm-bed-z', label: 'Hauteur maximale (mm)', hint: 'Volume utile, axe Z.', min: 50, max: 1000, step: 1 },
+  { key: 'lineWidth', id: 'm-line', label: 'Largeur d’extrusion (mm)', hint: 'En général un peu plus que la buse.', min: 0.1, max: 2, step: 0.01 },
+  { key: 'walls', id: 'm-walls', label: 'Nombre de périmètres', hint: 'Parois pleines autour de la pièce.', min: 1, max: 20, step: 1 },
+  { key: 'avgSpeed', id: 'm-speed', label: 'Vitesse moyenne réelle (mm/s)', hint: 'Accélérations comprises, pas la vitesse maximale.', min: 5, max: 1000, step: 1 },
+  { key: 'layerOverhead', id: 'm-layer', label: 'Temps perdu par couche (s)', hint: 'Changement de couche, déplacements.', min: 0, max: 120, step: 0.5 },
+  { key: 'warmup', id: 'm-warmup', label: 'Chauffe et calibration (s)', hint: 'Une fois par impression.', min: 0, max: 7200, step: 10 },
+  { key: 'supportDensity', id: 'm-support', label: 'Densité des supports', hint: 'Part pleine de l’enveloppe des supports (0,15 = 15 %).', min: 0.01, max: 1, step: 0.01 },
+  { key: 'timeFactor', id: 'm-time', label: 'Correction de la durée', hint: 'Si vos impressions durent 20 % de plus que l’estimation, mettez 1,2.', min: 0.5, max: 3, step: 0.05 },
 ];
 
 @Component({
@@ -29,6 +42,7 @@ export class AdminComponent {
   centsToEuros = centsToEuros;
   kinds = KINDS;
   pricingFields = PRICING_FIELDS;
+  printerFields = PRINTER_FIELDS;
 
   /** null : vérification en cours ; false : formulaire de connexion ; true : connecté. */
   authenticated = signal<boolean | null>(null);
@@ -155,6 +169,18 @@ export class AdminComponent {
   savePricing(): void {
     this.run(this.admin.savePricing(this.state()!.pricing), 'Tarifs enregistrés. Ils s’appliquent dès maintenant aux devis.',
       (pricing) => this.state.update((s) => (s ? { ...s, pricing } : s)));
+  }
+
+  // ── Machine ──
+  /** Un champ vidé ou illisible garde sa valeur ; le serveur refuse ce qui sort des bornes. */
+  setPrinter(key: keyof AdminPrinter, text: string): void {
+    const value = toNumber(text);
+    if (value !== null) this.state.update((s) => (s ? { ...s, printer: { ...s.printer, [key]: value } } : s));
+  }
+
+  savePrinter(): void {
+    this.run(this.admin.savePrinter(this.state()!.printer), 'Réglages de la machine enregistrés. Ils s’appliquent dès maintenant aux devis.',
+      (printer) => this.state.update((s) => (s ? { ...s, printer } : s)));
   }
 
   // ── Catalogue ──
