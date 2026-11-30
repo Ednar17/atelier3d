@@ -42,6 +42,8 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
 
   // ── État de l'écran (signaux : seul ce qui change est redessiné) ──
   fileName = signal('Aucun fichier');
+  /** Fichier d'origine de la pièce affichée (null pour l'exemple) : envoyé à l'atelier à la commande. */
+  private sourceFile: File | null = null;
   loaded = signal(false);
   loading = signal(false);
   loadError = signal('');
@@ -178,6 +180,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     this.section().nativeElement.scrollIntoView({ block: 'start' });
     try {
       this.setModel(await loadModelFile(file), file.name);
+      this.sourceFile = file;
     } catch (err) {
       this.loadError.set(err instanceof Error ? err.message : 'Lecture impossible.');
     } finally {
@@ -204,6 +207,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
 
   loadDemo(): void {
     this.setModel(demoModel(), 'exemple-equerre.stl', new THREE.Quaternion().setFromAxisAngle(AXES['x'], -Math.PI / 2));
+    this.sourceFile = null;
   }
 
   private setModel(positions: Float32Array, name: string, quat = new THREE.Quaternion()): void {
@@ -315,6 +319,6 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
         options,
         qty: this.qty(),
       },
-    });
+    }, this.sourceFile ?? undefined);
   }
 }

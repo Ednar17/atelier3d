@@ -99,7 +99,12 @@ Then('aucun avertissement sur la pièce n\'est affiché', async function () {
 });
 
 When('je dépose un cube STL nommé {string}', async function (name) {
-  await this.page.setInputFiles('#file-input', stlFile(20, name));
+  this.uploadedFile = stlFile(20, name);        // gardé pour comparer avec ce que reçoit l'atelier
+  await this.page.setInputFiles('#file-input', this.uploadedFile);
+});
+
+Then('le panier confirme l\'envoi du fichier {string} à l\'atelier', async function (name) {
+  await expect(drawer(this.page).locator('.uploads li[data-state="sent"]')).toContainText(name);
 });
 
 When('je dépose un fichier {string} illisible', async function (name) {

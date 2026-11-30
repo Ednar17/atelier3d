@@ -186,7 +186,15 @@
               </p>
               <ul class="small muted">
                 @for (line of order.lines; track $index) {
-                  <li>{{ line.qty }} × {{ line.name }} — {{ line.details }} — {{ euro(line.totalCents) }}</li>
+                  <li>{{ line.qty }} × {{ line.name }} — {{ line.details }} — {{ euro(line.totalCents) }}
+                    @if (line.type === 'print') {
+                      @if (line.hasFile) {
+                        — <a class="download" [href]="'api/admin/orders/' + order.id + '/files/' + line.id" download>Télécharger le fichier</a>
+                      } @else {
+                        — <span class="tag warn file-missing">Fichier à demander au client</span>
+                      }
+                    }
+                  </li>
                 }
               </ul>
             </article>

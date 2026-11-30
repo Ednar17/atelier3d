@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import FileResponse
 from pydantic import Field, StrictBool, StrictInt, StrictStr, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
@@ -18,7 +19,8 @@ from sqlalchemy.orm import Session, joinedload
 from .account import AccountError, Credentials, change_credentials, check_login, current_credentials
 from .admin_auth import COOKIE, MIN_PASSWORD_LENGTH, issue_token, token_is_valid
 from .catalog import CatalogCache
-from .models import Color, Material, Order, PricingRules, PrinterSettings, Product, Quality
+from .files import FileStore
+from .models import Color, Material, Order, OrderLine, PricingRules, PrinterSettings, Product, Quality
 from .schemas import MAX_BED, MAX_QTY, OrderLineOut, Ref, _In, _Out
 from .security import RateLimiter, same_origin
 from .settings import Settings
@@ -209,6 +211,13 @@ class AdminState(_Out):
     icons: list[str]
 
 
+class AdminOrderLine(OrderLineOut):
+    id: int
+    file_name: str
+    file_size: int
+    has_file: bool      # faux pour une ligne « impression » : fichier à demander au client
+
+
 class AdminOrder(_Out):
     id: str
     status: str
@@ -218,7 +227,7 @@ class AdminOrder(_Out):
     customer_email: str
     customer_name: str
     created_at: datetime
-    lines: list[OrderLineOut]
+    lines: list[AdminOrderLine]
 
 
 class AdminOrders(_Out):
@@ -245,7 +254,7 @@ RESOURCES = (
 
 
 def build_admin_router(settings: Settings, get_session: Callable, catalog_cache: CatalogCache,
-                       write_guards: Sequence) -> APIRouter:
+                       write_guards: Sequence, files: FileStore) -> APIRouter:
     login_limit = RateLimiter(settings.admin_login_limit_per_minute, trust_proxy=settings.trust_proxy)
 
     def credentials(session: Session = Depends(get_session)) -> Credentials:
@@ -332,13 +341,27 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
 
     @router.delete("/orders/{order_id}", status_code=204, dependencies=deletes)
     def delete_order(order_id: Annotated[str, Field(pattern=r"^[0-9a-f-]{36}$")], session: Session = Depends(get_session)):
-        # Efface la commande, ses lignes et les coordonnées du client (droit à l'effacement).
+        # Efface la commande, ses lignes, les coordonnées et les fichiers du client (droit à l'effacement).
         order = session.get(Order, order_id)
         if order is None:
             raise HTTPException(404, "Introuvable")
+        keys = [line.file_key for line in order.lines if line.file_key]
         session.delete(order)
         session.commit()
+        for key in keys:           # après la validation : une suppression annulée garde ses fichiers
+            files.delete(key)
         log.info("administration : suppression de la commande %s", order_id[:8])
+
+    @router.get("/orders/{order_id}/files/{line_id}", dependencies=guarded)
+    def download_file(order_id: Annotated[str, Field(pattern=r"^[0-9a-f-]{36}$")],
+                      line_id: Annotated[int, Field(ge=1)], session: Session = Depends(get_session)):
+        # Téléchargement seulement (jamais affiché par le navigateur), et uniquement par l'administrateur.
+        line = session.get(OrderLine, line_id)
+        path = files.path(line.file_key) if line is not None and line.order_id == order_id else None
+        if path is None:
+            raise HTTPException(404, "Introuvable")
+        return FileResponse(path, media_type="application/octet-stream", filename=line.file_name,
+                            content_disposition_type="attachment")
 
     # ── Tarifs ──
     @router.put("/pricing", response_model=PricingOut, dependencies=writes)

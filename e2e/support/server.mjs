@@ -67,6 +67,8 @@ export async function startServer(port, { quiet = true } = {}) {
         RATE_LIMIT_PER_MINUTE: '100000',
         ORDER_LIMIT_PER_MINUTE: '1000',
         ADMIN_LOGIN_LIMIT_PER_MINUTE: '1000',
+        UPLOAD_LIMIT_PER_MINUTE: '1000',
+        UPLOAD_DIR: path.join(dir, 'fichiers'),
         ADMIN_PASSWORD_HASH: adminPasswordHash(),
       },
     },

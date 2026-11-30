@@ -23,9 +23,11 @@ export interface AdminState {
   materials: AdminItem[]; qualities: AdminItem[]; colors: AdminItem[]; products: AdminItem[];
   icons: string[];
 }
+/** Ligne de commande vue par l'administrateur : hasFile faux pour une impression = fichier à demander au client. */
+export interface AdminOrderLine extends OrderLine { id: number; fileName: string; fileSize: number; hasFile: boolean }
 export interface AdminOrder {
   id: string; status: string; totalCents: number; currency: string; needsReview: boolean;
-  customerEmail: string; customerName: string; createdAt: string; lines: OrderLine[];
+  customerEmail: string; customerName: string; createdAt: string; lines: AdminOrderLine[];
 }
 export interface AdminOrders { total: number; orders: AdminOrder[] }
 /** Compte connecté. provisional : identifiants de départ encore en place, à remplacer. */

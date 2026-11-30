@@ -85,14 +85,16 @@ class _TooLarge(Exception):
 class BodyLimitMiddleware:
     """Refuse (413) tout corps de requête dépassant la limite, annoncé ou non par Content-Length."""
 
-    def __init__(self, app: ASGIApp, max_bytes: int = 64 * 1024):
-        self.app, self.max_bytes = app, max_bytes
+    def __init__(self, app: ASGIApp, max_bytes: int = 64 * 1024, large: tuple[re.Pattern, int] | None = None):
+        # large : (chemins concernés, limite) pour la seule route qui reçoit des fichiers.
+        self.app, self.max_bytes, self.large = app, max_bytes, large
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
+        limit = self.large[1] if self.large and self.large[0].fullmatch(scope["path"]) else self.max_bytes
         declared = dict(scope["headers"]).get(b"content-length", b"")
-        if declared.isdigit() and int(declared) > self.max_bytes:
+        if declared.isdigit() and int(declared) > limit:
             return await self._reject(send)
         total = 0
 
@@ -101,7 +103,7 @@ class BodyLimitMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 total += len(message.get("body", b""))
-                if total > self.max_bytes:
+                if total > limit:
                     raise _TooLarge
             return message
 

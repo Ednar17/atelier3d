@@ -99,6 +99,19 @@ Fonctionnalité: Régler soi-même les prix, la machine et le catalogue
     Alors l'administration affiche un message commençant par "Commande"
     Et une commande de moins existe en base de données
 
+  Scénario: Le fichier de la pièce part avec la commande, le gérant le télécharge puis l'efface
+    Étant donné que je suis sur la page de devis
+    Et que je dépose un cube STL nommé "piece-client.stl"
+    Et que j'ajoute la pièce au panier
+    Et que je valide la commande
+    Et que la commande est enregistrée avec un numéro
+    Alors le panier confirme l'envoi du fichier "piece-client.stl" à l'atelier
+    Quand je me connecte à l'administration
+    Et que j'ouvre l'onglet "Commandes" de l'administration
+    Alors je télécharge depuis la commande la plus récente le fichier envoyé par le client
+    Quand je supprime la commande la plus récente
+    Alors le fichier de cette commande n'est plus téléchargeable
+
   Scénario: Se déconnecter referme l'administration
     Étant donné que je suis connecté à l'administration
     Quand je me déconnecte de l'administration

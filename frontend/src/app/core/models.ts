@@ -39,4 +39,5 @@ export interface OrderLine {
   unitCents: number; feeCents: number; totalCents: number; verified: boolean;
 }
 export interface OrderQuote { lines: OrderLine[]; totalCents: number; currency: 'EUR'; needsReview: boolean }
-export interface OrderCreated extends OrderQuote { id: string; status: string }
+/** uploadToken : jeton d'envoi des fichiers 3D de la commande (absent s'il n'y a rien à envoyer). */
+export interface OrderCreated extends OrderQuote { id: string; status: string; uploadToken?: string | null }

@@ -61,6 +61,11 @@ def make_engine(url: str) -> Engine:
 ADDED_COLUMNS = (
     ("orders", "customer_email", text("ALTER TABLE orders ADD COLUMN customer_email VARCHAR(254) NOT NULL DEFAULT ''")),
     ("orders", "customer_name", text("ALTER TABLE orders ADD COLUMN customer_name VARCHAR(120) NOT NULL DEFAULT ''")),
+    ("orders", "upload_token", text("ALTER TABLE orders ADD COLUMN upload_token VARCHAR(64) NOT NULL DEFAULT ''")),
+    ("orders", "upload_expires", text("ALTER TABLE orders ADD COLUMN upload_expires INTEGER NOT NULL DEFAULT 0")),
+    ("order_lines", "file_key", text("ALTER TABLE order_lines ADD COLUMN file_key VARCHAR(64) NOT NULL DEFAULT ''")),
+    ("order_lines", "file_name", text("ALTER TABLE order_lines ADD COLUMN file_name VARCHAR(120) NOT NULL DEFAULT ''")),
+    ("order_lines", "file_size", text("ALTER TABLE order_lines ADD COLUMN file_size INTEGER NOT NULL DEFAULT 0")),
 )
 ADDED_INDEXES = (
     text("CREATE INDEX IF NOT EXISTS ix_orders_created_at ON orders (created_at)"),

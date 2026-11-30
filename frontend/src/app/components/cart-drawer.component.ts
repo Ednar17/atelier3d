@@ -22,6 +22,9 @@ import { CartService } from '../services/cart.service';
                 <strong>{{ item.name }}</strong>
                 <span class="tag">{{ item.order.type === 'print' ? 'Sur mesure' : 'Boutique' }}</span>
                 <div class="muted small">{{ item.details }}</div>
+                @if (cart.missingFile(item)) {
+                  <div class="small file-missing"><strong>Fichier non joint :</strong> rechargez la pièce pour l’envoyer, sinon l’atelier vous la demandera.</div>
+                }
               </div>
               <div class="cart-item-side">
                 <div class="qty">
@@ -47,6 +50,20 @@ import { CartService } from '../services/cart.service';
                 <p>Les pièces sur mesure seront contrôlées à réception du fichier.</p>
               }
               <p>Le paiement en ligne n’est pas encore branché : la commande reste en attente de paiement.</p>
+              @if (cart.uploads().length) {
+                <ul class="uploads">
+                  @for (u of cart.uploads(); track $index) {
+                    <li [attr.data-state]="u.state">
+                      @switch (u.state) {
+                        @case ('sending') { Envoi de « {{ u.name }} » à l’atelier… }
+                        @case ('sent') { « {{ u.name }} » envoyé à l’atelier. }
+                        @case ('failed') { « {{ u.name }} » n’a pas pu être envoyé. Votre commande est bien enregistrée : l’atelier vous demandera le fichier par e-mail. }
+                        @default { « {{ u.name }} » non joint : l’atelier vous demandera le fichier par e-mail. }
+                      }
+                    </li>
+                  }
+                </ul>
+              }
             </div>
           }
         </div>

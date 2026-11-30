@@ -1,4 +1,8 @@
 """Chiffrage et enregistrement des commandes : le serveur fait seul autorité sur les montants."""
+import hashlib
+import hmac
+import secrets
+
 from sqlalchemy.orm import Session
 
 from .catalog import Catalog
@@ -94,3 +98,33 @@ def create_order(session: Session, catalog: Catalog, request: OrderCreateRequest
     session.add(order)
     session.flush()
     return order, quote
+
+
+# ── Envoi des fichiers 3D après la commande ────────────────────────────────
+UPLOAD_WINDOW_SECONDS = 3600   # le navigateur envoie les fichiers juste après la commande
+
+
+def _digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def open_uploads(order: Order, now: float) -> str | None:
+    """Ouvre l'envoi des fichiers d'une commande qui a des lignes « impression ». Renvoie le jeton
+    à remettre au client (seule son empreinte est gardée), ou None s'il n'y a rien à envoyer."""
+    if not any(line.type == "print" for line in order.lines):
+        return None
+    token = secrets.token_urlsafe(32)
+    order.upload_token = _digest(token)
+    order.upload_expires = int(now) + UPLOAD_WINDOW_SECONDS
+    return token
+
+
+def upload_allowed(order: Order | None, token: str, now: float) -> bool:
+    return (order is not None and bool(order.upload_token) and now < order.upload_expires
+            and hmac.compare_digest(order.upload_token, _digest(token)))
+
+
+def close_uploads_if_complete(order: Order) -> None:
+    """Une fois chaque ligne « impression » pourvue de son fichier, le jeton ne sert plus à rien."""
+    if all(line.file_key for line in order.lines if line.type == "print"):
+        order.upload_token = ""

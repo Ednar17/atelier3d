@@ -1,4 +1,6 @@
-"""Outils communs : une application neuve et une base vide (en mémoire) par test."""
+"""Outils communs : une application neuve, une base vide (en mémoire) et un dossier de fichiers vide par test."""
+import tempfile
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -11,7 +13,8 @@ CONTACT = {"email": "client@exemple.fr", "name": "Camille Martin"}
 
 def make_client(**overrides) -> TestClient:
     # Cache du catalogue coupé par défaut : chaque test voit la base telle qu'il vient de la modifier.
-    settings = Settings(**{"database_url": "sqlite://", "static_dir": None, "catalog_ttl_seconds": 0, **overrides})
+    settings = Settings(**{"database_url": "sqlite://", "static_dir": None, "catalog_ttl_seconds": 0,
+                           "upload_dir": tempfile.mkdtemp(prefix="atelier3d-fichiers-"), **overrides})
     return TestClient(create_app(settings), raise_server_exceptions=False)
 
 

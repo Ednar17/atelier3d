@@ -47,10 +47,10 @@ téléphone Android ; un déploiement sur un serveur réel ; la tenue en charge.
 |---|---|---|---|
 | 1 | **Remplacer les identifiants de départ** (onglet « Compte »). | Des identifiants courts ou connus de plusieurs personnes donnent accès aux tarifs et aux coordonnées des clients. | Client |
 | 2 | **HTTPS** : nom de domaine et proxy (Caddy, Traefik, nginx ou offre de l'hébergeur), puis `ALLOWED_HOSTS` et `TRUST_PROXY=1`. | Sans HTTPS, le mot de passe d'administration et les e-mails des clients circulent en clair. | Client, avec un développeur |
-| 3 | **Mentions légales, CGV, politique de confidentialité**, et lien vers elles près du champ e-mail. | Obligatoires pour vendre en ligne ; le site collecte une donnée personnelle. | Client |
+| 3 | **Mentions légales, CGV, politique de confidentialité**, et lien vers elles près du champ e-mail. | Obligatoires pour vendre en ligne ; le site collecte une donnée personnelle et **conserve le fichier 3D envoyé par le client avec sa commande** (la politique doit dire pourquoi, combien de temps, et qu'il est effacé avec la commande). | Client |
 | 4 | **Paiement** : aujourd'hui une commande reste « en attente de paiement » et se règle hors ligne. | Voir `docs/ARCHITECTURE.md`, limites connues. | Client + développeur |
 | 5 | **Remplacer tarifs et produits d'exemple.** | Les valeurs fournies ne correspondent à aucun coût réel. | Client |
-| 6 | **Sauvegardes** de la base, planifiées. | La commande figure dans `installation/LISEZMOI.md`, mais rien ne la lance automatiquement. | Client |
+| 6 | **Sauvegardes** de la base **et du dossier des fichiers clients** (volume `fichiers`), planifiées. | Les commandes figurent dans `installation/LISEZMOI.md`, mais rien ne les lance automatiquement. | Client |
 | 7 | **Accès à l'image** : le dépôt est privé, donc l'image publiée l'est aussi. | Le script d'installation ne peut pas la télécharger sans un compte autorisé. | Propriétaire du dépôt |
 
 ## 5. Limites connues, acceptables pour un démarrage

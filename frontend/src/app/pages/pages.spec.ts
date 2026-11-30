@@ -145,6 +145,32 @@ describe('panneau du panier', () => {
     expect(text(fixture, '.cart-msg.ok')).toContain('contrôlées à réception');
     expect(el.querySelector('#order-email')).withContext('panier vidé : plus de formulaire').toBeNull();
   });
+
+  it('dit au client où en est l’envoi de ses fichiers, et lequel manque', async () => {
+    const { fixture, http, cart } = setup(CartDrawerComponent);
+    flushConfig(http);
+    const print = { key: 'print:a', name: 'potence.stl', details: 'PLA', order: { type: 'print' as const, qty: 1 } as unknown as typeof ITEM.order };
+    cart.add(print);                                                       // comme après un rechargement : pas de fichier
+    fixture.detectChanges();
+    expect(text(fixture, '.cart-item .file-missing')).toContain('Fichier non joint');
+    cart.add({ ...print, key: 'print:b' }, new File(['x'], 'b.stl'));
+    fixture.detectChanges();
+    expect(all(fixture, '.cart-item .file-missing').length).toBe(1);
+    await wait(450);
+    http.match(() => true);
+
+    cart.placed.set({ ...QUOTE, id: 'abcdef12-0000', status: 'pending_payment' } as never);
+    cart.uploads.set([
+      { name: 'a.stl', state: 'sending' }, { name: 'b.stl', state: 'sent' },
+      { name: 'c.stl', state: 'failed' }, { name: 'd.stl', state: 'missing' },
+    ]);
+    fixture.detectChanges();
+    const states = all(fixture, '.uploads li').map((li) => li.textContent!.trim());
+    expect(states[0]).toContain('Envoi de « a.stl »');
+    expect(states[1]).toContain('« b.stl » envoyé à l’atelier');
+    expect(states[2]).toContain('n’a pas pu être envoyé. Votre commande est bien enregistrée');
+    expect(states[3]).toContain('« d.stl » non joint');
+  });
 });
 
 // ── Boutique ───────────────────────────────────────────────────────────────
@@ -507,7 +533,7 @@ describe('écran d’administration', () => {
     const removed = http.expectOne('api/admin/orders/abcdef12-34');
     expect(removed.request.method).toBe('DELETE');
     removed.flush(null);
-    expect(c.message()?.text).toBe('Commande ABCDEF12 supprimée, coordonnées du client comprises.');   // le message reste affiché
+    expect(c.message()?.text).toBe('Commande ABCDEF12 supprimée, coordonnées et fichiers du client compris.');   // le message reste affiché
     http.expectOne('api/admin/orders').flush({ total: 1, orders: [order] });
     http.match(() => true);
     fixture.detectChanges();
@@ -516,6 +542,26 @@ describe('écran d’administration', () => {
     expect(text(fixture, '.admin-order')).toContain('Mesures à vérifier');
     expect(text(fixture, '.admin-order ul')).toContain('2 × Crochet mural');
     expect(c.status('paid')).toBe('paid');
+  });
+
+  it('propose le fichier de chaque impression, ou signale qu’il faut le demander au client', () => {
+    const { fixture, http, c, el } = open();
+    el.querySelector<HTMLButtonElement>('[data-tab="orders"]')!.click();
+    const print = { type: 'print', name: 'potence.stl', details: 'PLA', qty: 1, unitCents: 900, feeCents: 300, totalCents: 1200, verified: false };
+    const lines = [
+      { ...QUOTE.lines[0], id: 1, fileName: '', fileSize: 0, hasFile: false },
+      { ...print, id: 2, fileName: 'potence.stl', fileSize: 1234, hasFile: true },
+      { ...print, id: 3, fileName: '', fileSize: 0, hasFile: false },
+    ];
+    const order = { id: 'abcdef12-34', status: 'pending_payment', totalCents: 2180, currency: 'EUR', needsReview: true, customerEmail: 'a@b.fr', customerName: '', createdAt: '2026-11-26T10:30:00Z', lines };
+    http.expectOne('api/admin/orders').flush({ total: 1, orders: [order] });
+    fixture.detectChanges();
+    const links = all(fixture, '.admin-order a.download') as HTMLAnchorElement[];
+    expect(links.length).toBe(1);
+    expect(links[0].getAttribute('href')).toBe('api/admin/orders/abcdef12-34/files/2');
+    expect(links[0].hasAttribute('download')).toBeTrue();
+    expect(all(fixture, '.admin-order .file-missing').length).toBe(1);   // la ligne de la boutique n'attend pas de fichier
+    expect(text(fixture, '.admin-order .file-missing')).toBe('Fichier à demander au client');
     expect(c.date('2026-11-26T10:30:00Z')).toMatch(/26\/11\/2026/);
 
     c.open('orders');
@@ -769,6 +815,19 @@ describe('page de devis', () => {
     c.addToCart();
     expect(cart.items()[1].details).toContain('sans support');
     expect(cart.open()).toBeTrue();
+    expect(cart.files().size).withContext('l’exemple n’a pas de fichier à envoyer').toBe(0);
+
+    const file = new File([stlCube(30)], 'cube.stl');
+    await c.openFile(file);
+    await wait(250);
+    await quote();
+    c.addToCart();
+    expect(cart.files().get(cart.items()[2].key)).toBe(file);
+    c.loadDemo();
+    await wait(250);
+    await quote();
+    c.addToCart();
+    expect(cart.files().size).withContext('l’exemple chargé ensuite n’hérite pas du fichier précédent').toBe(1);
     fixture.destroy();
   });
 

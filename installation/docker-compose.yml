@@ -31,14 +31,20 @@ services:
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
       TRUST_PROXY: ${TRUST_PROXY:-0}
+      # Fichiers 3D envoyés avec les commandes (taille maximale en Mo, réglable dans .env).
+      UPLOAD_MAX_MB: ${UPLOAD_MAX_MB:-100}
     ports:
       # Accessible depuis ce seul ordinateur. Pour ouvrir le site au réseau ou à Internet,
       # placez-le derrière un proxy HTTPS : voir LISEZMOI.md.
       - "127.0.0.1:${PORT:-8000}:8000"
       - "[::1]:${PORT:-8000}:8000"
+    volumes:
+      # Fichiers 3D des clients : à sauvegarder avec la base (voir LISEZMOI.md / README).
+      - fichiers:/data/fichiers
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
 
 volumes:
   donnees:
+  fichiers:

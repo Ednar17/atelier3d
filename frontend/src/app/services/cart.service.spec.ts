@@ -169,4 +169,64 @@ describe('CartService', () => {
     expect(cart.placed()?.id).toBe('abc');
     expect(localStorage.getItem('atelier3d.cart.v2')).toBe('[]');
   }));
+
+  const print = (key: string): CartItem => ({
+    key, name: key + '.stl', details: 'PLA',
+    order: { type: 'print', qty: 1 } as unknown as CartItem['order'],
+  });
+
+  function order(cartService: CartService, token: string | null) {
+    cartService.email.set('client@exemple.fr');
+    cartService.checkout();
+    http.expectOne('api/orders').flush({ id: 'c0de', status: 'pending_payment', lines: [], totalCents: 1, currency: 'EUR', needsReview: true, uploadToken: token });
+  }
+
+  it('envoie après la commande le fichier de chaque impression, et signale un échec ou un fichier absent', fakeAsync(() => {
+    start();
+    const [a, d] = [new File(['solid a'], 'a.stl'), new File(['solid d'], 'd.stl')];
+    cart.add(print('a'), a);
+    cart.add(print('b'));                                        // page rechargée : fichier perdu
+    cart.add(item());
+    cart.add(print('d'), d);
+    cart.add(print('e'), new File(['e'], 'e.stl'));
+    cart.remove(4);
+    expect([...cart.files().keys()]).toEqual(['a', 'd']);       // une ligne retirée oublie son fichier
+    expect(cart.items().map((i) => cart.missingFile(i))).toEqual([false, true, false, false]);
+    TestBed.flushEffects();
+    tick(200);
+    http.expectOne('api/orders/quote').flush({ lines: [], totalCents: 1, currency: 'EUR', needsReview: true });
+    order(cart, 'jeton-secret');
+    expect(cart.files().size).toBe(0);
+    expect(cart.uploads()).toEqual([
+      { name: 'a.stl', state: 'sending' }, { name: 'b.stl', state: 'missing' }, { name: 'd.stl', state: 'sending' }]);
+
+    const first = http.expectOne((r) => r.url === 'api/orders/c0de/files/0');
+    expect(first.request.method).toBe('PUT');
+    expect(first.request.body).toBe(a);
+    expect(first.request.params.get('name')).toBe('a.stl');
+    expect(first.request.headers.get('X-Upload-Token')).toBe('jeton-secret');
+    expect(first.request.headers.get('Content-Type')).toBe('application/octet-stream');
+    http.expectNone((r) => r.url === 'api/orders/c0de/files/3');   // un fichier à la fois
+    first.flush(null);
+    http.expectOne((r) => r.url === 'api/orders/c0de/files/3').flush({ error: 'Fichier trop volumineux.' }, { status: 413, statusText: 'x' });
+    expect(cart.uploads().map((u) => u.state)).toEqual(['sent', 'missing', 'failed']);
+    expect(cart.placed()?.id).withContext('la commande reste affichée comme enregistrée').toBe('c0de');
+    expect(cart.error()).toBe('');
+
+    cart.add(item());
+    expect(cart.uploads()).toEqual([]);
+    tick(200);
+    http.match(() => true);
+  }));
+
+  it('n’envoie rien sans jeton de la part du serveur', fakeAsync(() => {
+    start();
+    cart.add(print('a'), new File(['a'], 'a.stl'));
+    TestBed.flushEffects();
+    tick(200);
+    http.expectOne('api/orders/quote').flush({ lines: [], totalCents: 1, currency: 'EUR', needsReview: true });
+    order(cart, null);
+    expect(cart.uploads()).toEqual([{ name: 'a.stl', state: 'missing' }]);
+    http.expectNone((r) => r.url.includes('/files/'));
+  }));
 });

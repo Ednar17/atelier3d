@@ -3,10 +3,13 @@
 Lancer en local :  uvicorn app.main:app --port 8000   (depuis le dossier backend/)
 """
 import logging
+import re
+import time
 from collections.abc import Iterator
 from dataclasses import asdict
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, FastAPI, Request
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Path, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
@@ -19,13 +22,19 @@ from starlette.staticfiles import StaticFiles
 from .admin import build_admin_router
 from .catalog import Catalog, CatalogCache
 from .db import init_db, make_engine
-from .orders import OrderError, create_order, estimate_print, quote_order
-from .schemas import ConfigOut, OrderCreated, OrderCreateRequest, OrderQuote, OrderRequest, PrintEstimate, PrintQuoteRequest
+from .files import FileStore, TooLarge, clean_name, extension
+from .models import Order
+from .orders import (OrderError, close_uploads_if_complete, create_order, estimate_print, open_uploads, quote_order,
+                     upload_allowed)
+from .schemas import MAX_LINES, ConfigOut, OrderCreated, OrderCreateRequest, OrderQuote, OrderRequest, PrintEstimate, PrintQuoteRequest
 from .security import BodyLimitMiddleware, RateLimiter, SecurityHeadersMiddleware, json_only, same_origin
 from .settings import Settings, load_settings
 from .workshop import TECHNOLOGIES
 
 log = logging.getLogger("atelier3d")
+
+UPLOAD_PATH = re.compile(r"/api/orders/[0-9a-f-]{36}/files/\d+")
+OrderId = Annotated[str, Path(pattern=r"^[0-9a-f-]{36}$")]
 
 
 class SpaStaticFiles(StaticFiles):
@@ -50,6 +59,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine
     catalog_cache = CatalogCache(session_factory, settings.catalog_ttl_seconds)
     app.state.catalog_cache = catalog_cache
+    upload_max = int(settings.upload_max_mb * 1024 * 1024)
+    files = FileStore(settings.upload_dir, upload_max)
+    app.state.files = files
 
     def get_catalog() -> Catalog:
         return catalog_cache.get()
@@ -66,6 +78,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     read_limit = RateLimiter(settings.rate_limit_per_minute, trust_proxy=settings.trust_proxy)
     order_limit = RateLimiter(settings.order_limit_per_minute, trust_proxy=settings.trust_proxy)
+    upload_limit = RateLimiter(settings.upload_limit_per_minute, trust_proxy=settings.trust_proxy)
     write_guards = [Depends(same_origin), Depends(json_only)]
 
     api = APIRouter(prefix="/api")
@@ -93,14 +106,51 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @api.post("/orders", response_model=OrderCreated, status_code=201, dependencies=[Depends(order_limit), *write_guards])
     def place_order(body: OrderCreateRequest, session: Session = Depends(get_session), catalog: Catalog = Depends(get_catalog)):
         order, quoted = create_order(session, catalog, body)
-        created = OrderCreated(id=order.id, status=order.status, **quoted.model_dump())
+        token = open_uploads(order, time.time())
+        created = OrderCreated(id=order.id, status=order.status, upload_token=token, **quoted.model_dump())
         # Validation AVANT de répondre : si l'enregistrement échoue, le client reçoit une
         # erreur et rien n'est conservé. Une commande et ses lignes sont écrites ensemble ou pas du tout.
         session.commit()
         return created
 
+    @api.put("/orders/{order_id}/files/{index}", status_code=204, dependencies=[Depends(upload_limit), Depends(same_origin)])
+    async def upload_file(order_id: OrderId, index: Annotated[int, Path(ge=0, lt=MAX_LINES)],
+                          name: Annotated[str, Query(min_length=1, max_length=255)], request: Request,
+                          x_upload_token: Annotated[str, Header(max_length=128)] = ""):
+        """Fichier d'origine d'une ligne « impression », envoyé juste après la commande.
+        Corps : le fichier brut. Exige le jeton remis par POST /api/orders : pas d'envoi anonyme."""
+        if not request.headers.get("content-type", "").lower().startswith("application/octet-stream"):
+            raise HTTPException(415, "Content-Type application/octet-stream attendu.")
+        ext = extension(name)
+        if ext is None:
+            raise OrderError("Format refusé : STL, STEP, 3MF ou OBJ.", "name")
+        with session_factory() as session:
+            order = session.get(Order, order_id)
+            # Commande inconnue, jeton faux ou périmé : même réponse, rien à apprendre.
+            if not upload_allowed(order, x_upload_token, time.time()):
+                raise HTTPException(403, "Envoi non autorisé.")
+            lines = sorted(order.lines, key=lambda line: line.id)
+            if index >= len(lines):
+                raise HTTPException(404, "Introuvable")
+            line = lines[index]
+            if line.type != "print" or line.file_key:
+                raise HTTPException(409, "Cette ligne n'attend pas de fichier.")
+            try:
+                key, size = await files.save(request.stream(), ext)
+            except TooLarge:
+                raise HTTPException(413, "Fichier trop volumineux.") from None
+            try:
+                line.file_key, line.file_name, line.file_size = key, clean_name(name), size
+                close_uploads_if_complete(order)
+                session.commit()
+            except BaseException:
+                session.rollback()
+                files.delete(key)      # pas de fichier orphelin si l'enregistrement échoue
+                raise
+        log.info("fichier reçu pour la commande %s (%d octets)", order_id[:8], size)
+
     # Avant la route « attrape-tout » ci-dessous, sinon /api/admin/* répondrait toujours 404.
-    api.include_router(build_admin_router(settings, get_session, catalog_cache, write_guards))
+    api.include_router(build_admin_router(settings, get_session, catalog_cache, write_guards, files))
 
     @api.api_route("/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)
     def api_not_found(rest: str):
@@ -143,7 +193,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.mount("/", SpaStaticFiles(directory=settings.static_dir, html=True), name="front")
 
     # Le dernier ajouté est le plus externe : hôte → en-têtes → compression → taille → application.
-    app.add_middleware(BodyLimitMiddleware, max_bytes=64 * 1024)
+    # Seule la route d'envoi des fichiers accepte de gros corps (avec une marge : le flux est aussi
+    # mesuré pendant la réception, et un fichier de plus de upload_max octets y est refusé).
+    app.add_middleware(BodyLimitMiddleware, max_bytes=64 * 1024, large=(UPLOAD_PATH, upload_max + 64 * 1024))
     # Compression gzip des réponses de plus de 1 Ko : scripts, lecteur STEP (7 Mo) et catalogue
     # voyagent 3 à 4 fois plus légers. Les réponses ne mêlent jamais secret et saisie du visiteur.
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)

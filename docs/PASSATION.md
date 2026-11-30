@@ -27,6 +27,7 @@ l'impression FDM, plus tard la découpe laser et la résine. Exigences ajoutées
 | Commandes | `backend/app/orders.py` | Chiffrage et enregistrement ; le serveur seul fixe les montants |
 | Catalogue en mémoire | `backend/app/catalog.py` | Copie du catalogue et des tarifs, relue au plus une fois par minute |
 | Administration | `backend/app/admin.py`, `admin_auth.py`, `admin_password.py` | API protégée, session par cookie signé, outil de création de l'empreinte |
+| Fichiers des clients | `backend/app/files.py` | Fichiers 3D reçus à la commande : nom tiré par le serveur, dossier privé |
 | Défenses HTTP | `backend/app/security.py` | CSP, en-têtes, taille des requêtes, limite de débit, origine |
 | Schéma | `backend/app/models.py`, `db.py` | Tables et données de départ |
 | Moteur géométrique | `frontend/src/app/core/geometry.ts` | Volume, surplombs, supports, orientation automatique (fonctions pures) |
@@ -42,9 +43,16 @@ l'impression FDM, plus tard la découpe laser et la résine. Exigences ajoutées
 1. **Le navigateur n'envoie jamais de prix.** Les schémas d'entrée refusent tout champ inconnu
    (`extra="forbid"`). Tout montant est recalculé par le serveur. Des tests le vérifient à
    chaque niveau.
-2. **Le fichier 3D ne quitte pas le navigateur.** Pas de stockage ni de calcul serveur : c'est
-   ce qui rend le site peu coûteux. Contrepartie : les mesures sont déclarées par le client, donc
-   chaque ligne « impression » est marquée `verified = false`.
+2. **Le devis se fait entièrement dans le navigateur ; le fichier 3D ne part qu'à la commande.**
+   Aucun calcul serveur sur le fichier : c'est ce qui rend le site peu coûteux. Une fois la commande
+   enregistrée, le navigateur envoie le fichier d'origine de chaque ligne « impression »
+   (`PUT /api/orders/{id}/files/{n}`, corps brut) avec un jeton remis par `POST /api/orders` (seule
+   son empreinte est en base, valable une heure, fermé quand tout est reçu). Le fichier est rangé
+   sous un nom tiré par le serveur dans `UPLOAD_DIR` (volume `fichiers` sous Docker), n'est servi
+   par aucune route publique, se télécharge depuis l'onglet « Commandes » et s'efface avec la
+   commande. Un envoi raté ne défait pas la commande : le client et le gérant le voient (« fichier à
+   demander au client »). Les mesures restent déclarées par le navigateur : chaque ligne
+   « impression » est toujours `verified = false` (la re-mesure serveur est un autre chantier).
 3. **Aucun style ni script en ligne.** Les composants Angular n'ont pas de styles propres (tout
    est dans `frontend/src/styles.css`) pour tenir une CSP sans `unsafe-inline`.
 4. **Le lecteur STEP est confiné dans un web worker** servi avec sa propre CSP, parce que la
@@ -132,6 +140,22 @@ Ajouté à la demande du client, dont la première question a été « as-tu tes
 - Le catalogue en mémoire fait désormais 6 lectures (machine en plus) à chaque rechargement.
 - **Non vérifié** : la CI sur cette branche ; un calage réel avec des impressions chronométrées.
 
+## 4 quater. Envoi du fichier à l'atelier (30 novembre 2026, même branche)
+
+- Voir la décision n° 2. Le panier garde les fichiers **en mémoire** (`CartService.files`) : jamais
+  dans le stockage du navigateur. Après un rechargement, la ligne affiche « Fichier non joint » et la
+  commande passe quand même ; l'administration indique alors « Fichier à demander au client ».
+- Envois l'un après l'autre après la commande ; chaque ligne affiche « envoyé », « n'a pas pu être
+  envoyé » ou « non joint » dans la confirmation, la commande restant affichée comme enregistrée.
+- Taille : `UPLOAD_MAX_MB` (100 par défaut). La limite générale de 64 Ko (`BodyLimitMiddleware`)
+  reste en place partout ailleurs ; seule la route d'envoi a la sienne (+ 64 Ko de marge), et le
+  flux est aussi mesuré à l'écriture. Débit : `UPLOAD_LIMIT_PER_MINUTE` (30).
+- Le contenu n'est pas contrôlé (seule l'extension : stl, stp, step, 3mf, obj) : il est servi en
+  `application/octet-stream`, `attachment`, `nosniff`, au seul administrateur.
+- La CSP n'a pas changé (`connect-src 'self'` couvre l'envoi).
+- **Non vérifié** : un fichier proche de 100 Mo (seuls de petits fichiers sont testés) ; l'image
+  Docker avec le volume `fichiers` (`npm run test:docker` non lancé) ; la CI sur cette branche.
+
 ## 5. Pièges rencontrés
 
 - **Node** : Angular 22 exige Node ≥ 22.22. Sur le poste d'origine, Node 18 reste la version par
@@ -170,7 +194,8 @@ Ajouté à la demande du client, dont la première question a été « as-tu tes
 2. **Re-mesure des fichiers côté serveur** avant encaissement : envoi du fichier vers un stockage
    objet privé, worker d'analyse, comparaison avec les mesures déclarées, passage de
    `verified` à vrai.
-3. **Suivi des commandes** dans l'administration : changement d'état, coordonnées du client,
+3. **Sauvegarde du dossier des fichiers clients** (volume `fichiers`) : rien ne la planifie.
+3 bis. **Suivi des commandes** dans l'administration : changement d'état, coordonnées du client,
    e-mails. Cela introduit des données personnelles, donc RGPD.
 4. **Migrations de schéma** (Alembic). Aujourd'hui `create_all` crée les tables manquantes mais
    ne modifie pas une table existante.

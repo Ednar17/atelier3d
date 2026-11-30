@@ -35,6 +35,7 @@ le reste et affiche l'adresse du site :
 | Le redémarrer | Dans ce dossier : `docker compose up -d` |
 | Voir ce qui ne va pas | Dans ce dossier : `docker compose logs web` |
 | Sauvegarder vos données | Dans ce dossier : `docker compose exec -T db pg_dump -U atelier3d atelier3d > sauvegarde.sql` |
+| Sauvegarder les fichiers des clients | Les fichiers 3D envoyés avec les commandes sont dans le volume `fichiers`. Dans ce dossier : `docker compose cp web:/data/fichiers ./sauvegarde-fichiers` (à faire en même temps que la base). |
 
 Le site redémarre tout seul avec l'ordinateur, tant que Docker se lance au démarrage.
 

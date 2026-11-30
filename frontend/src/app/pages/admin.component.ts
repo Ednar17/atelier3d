@@ -226,7 +226,7 @@ export class AdminComponent {
 
   // ── Commandes ──
   removeOrder(order: AdminOrder): void {
-    this.run(this.admin.removeOrder(order.id), `Commande ${order.id.slice(0, 8).toUpperCase()} supprimée, coordonnées du client comprises.`,
+    this.run(this.admin.removeOrder(order.id), `Commande ${order.id.slice(0, 8).toUpperCase()} supprimée, coordonnées et fichiers du client compris.`,
       () => this.open('orders', true));
   }
 

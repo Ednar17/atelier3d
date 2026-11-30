@@ -60,4 +60,12 @@ export class ApiService {
   createOrder(items: OrderItem[], contact: Contact): Observable<OrderCreated> {
     return this.http.post<OrderCreated>('api/orders', { items, contact });
   }
+
+  /** Envoie le fichier d'origine de la ligne « impression » n° index d'une commande qui vient d'être créée. */
+  uploadFile(orderId: string, index: number, token: string, file: File): Observable<void> {
+    return this.http.put<void>(`api/orders/${encodeURIComponent(orderId)}/files/${index}`, file, {
+      params: { name: file.name },
+      headers: { 'Content-Type': 'application/octet-stream', 'X-Upload-Token': token },
+    });
+  }
 }

@@ -12,6 +12,10 @@ export interface CartItem {
   order: OrderItem;   // la demande telle qu'elle partira au serveur (qty tenue à jour)
 }
 
+/** Où en est l'envoi du fichier d'une ligne « impression » après la commande. */
+export type UploadState = 'sending' | 'sent' | 'failed' | 'missing';
+export interface Upload { name: string; state: UploadState }
+
 const KEY = 'atelier3d.cart.v2';
 export const MAX_ITEMS = 50;
 export const MAX_QTY = 500;
@@ -71,6 +75,13 @@ export class CartService {
   readonly email = signal('');
   readonly name = signal('');
   readonly emailValid = computed(() => EMAIL.test(this.email().trim()));
+  /**
+   * Fichiers 3D d'origine des lignes « impression », par clé de ligne. En mémoire seulement : un
+   * rechargement de la page les perd, et la ligne part alors sans fichier (l'atelier le demandera).
+   */
+  readonly files = signal<ReadonlyMap<string, File>>(new Map());
+  /** Envoi des fichiers de la dernière commande, ligne par ligne. */
+  readonly uploads = signal<Upload[]>([]);
 
   private requote$ = new Subject<{ key: string; items: OrderItem[] }>();
 
@@ -98,9 +109,11 @@ export class CartService {
     window.addEventListener('storage', (e) => e.key === KEY && this.items.set(this.load()));
   }
 
-  add(item: CartItem): void {
+  add(item: CartItem, file?: File): void {
     this.placed.set(null);
+    this.uploads.set([]);
     this.error.set('');
+    if (file) this.files.update((files) => new Map(files).set(item.key, file));
     this.items.update((items) => mergeItem(items, item));
     this.open.set(true);
   }
@@ -113,7 +126,14 @@ export class CartService {
 
   remove(index: number): void {
     this.error.set('');
+    const key = this.items()[index].key;
+    this.files.update((files) => { const kept = new Map(files); kept.delete(key); return kept; });
     this.items.update((items) => items.filter((_, k) => k !== index));
+  }
+
+  /** Ligne « impression » dont le fichier n'est plus en mémoire (page rechargée). */
+  missingFile(item: CartItem): boolean {
+    return item.order.type === 'print' && !this.files().has(item.key);
   }
 
   checkout(): void {
@@ -125,17 +145,42 @@ export class CartService {
     this.busy.set(true);
     this.error.set('');
     const contact = { email: this.email().trim(), name: this.name().trim().slice(0, 120) };
+    const items = this.items(), files = this.files();
     this.api.createOrder(this.orders(), contact).subscribe({
       next: (order) => {
         this.busy.set(false);
         this.items.set([]);
+        this.files.set(new Map());
         this.placed.set(order);
+        this.sendFiles(order, items, files);
       },
       error: (e) => {
         this.busy.set(false);
         this.fail(e);
       },
     });
+  }
+
+  /**
+   * Envoie, l'un après l'autre, le fichier de chaque ligne « impression ». La commande est déjà
+   * enregistrée : un échec ici ne l'annule pas, il est seulement signalé ligne par ligne.
+   */
+  private sendFiles(order: OrderCreated, items: CartItem[], files: ReadonlyMap<string, File>): void {
+    const pending = items.flatMap((item, index) =>
+      item.order.type === 'print' ? [{ index, name: item.name, file: files.get(item.key) }] : []);
+    this.uploads.set(pending.map((p) => ({ name: p.name, state: p.file && order.uploadToken ? 'sending' : 'missing' })));
+    const mark = (k: number, state: UploadState) =>
+      this.uploads.update((list) => list.map((u, i) => (i === k ? { ...u, state } : u)));
+    const next = (k: number): void => {
+      const p = pending[k];
+      if (!p) return;
+      if (!p.file || !order.uploadToken) return next(k + 1);
+      this.api.uploadFile(order.id, p.index, order.uploadToken, p.file).subscribe({
+        next: () => { mark(k, 'sent'); next(k + 1); },
+        error: () => { mark(k, 'failed'); next(k + 1); },
+      });
+    };
+    next(0);
   }
 
   private fail(e: unknown): null {

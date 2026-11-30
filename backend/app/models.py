@@ -107,6 +107,10 @@ class Order(Base):
     # Coordonnées laissées par le client pour être recontacté (données personnelles : voir ARCHITECTURE.md).
     customer_email: Mapped[str] = mapped_column(String(254), default="", server_default="")
     customer_name: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    # Envoi des fichiers 3D : empreinte du jeton remis au client à la commande (vide une fois tout
+    # reçu) et date limite d'envoi (secondes depuis 1970). Le jeton lui-même n'est jamais stocké.
+    upload_token: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    upload_expires: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # Indexé : l'administration liste les commandes de la plus récente à la plus ancienne.
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True)
     lines: Mapped[list["OrderLine"]] = relationship(back_populates="order", cascade="all, delete-orphan")
@@ -127,5 +131,14 @@ class OrderLine(Base):
     verified: Mapped[bool] = mapped_column(Boolean, default=True)
     # Demande validée telle que reçue (référence produit, ou mesures + réglages d'impression).
     spec: Mapped[dict] = mapped_column(JSON)
+    # Fichier 3D reçu pour une ligne « impression » : nom de stockage tiré par le serveur, nom
+    # d'origine (proposé au téléchargement seulement) et taille. Vides tant que rien n'est reçu.
+    file_key: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    file_name: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    file_size: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     order: Mapped[Order] = relationship(back_populates="lines")
+
+    @property
+    def has_file(self) -> bool:
+        return bool(self.file_key)
     __table_args__ = (CheckConstraint("qty > 0 AND unit_cents >= 0 AND fee_cents >= 0 AND total_cents >= 0"),)

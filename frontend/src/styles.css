@@ -205,6 +205,10 @@ button, input, select { font: inherit; color: inherit; }
 .cart-msg { border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
 .cart-msg.ok { border-color: #35c2b066; background: #35c2b014; }
 .cart-msg.bad { border-color: #ff837066; background: #ff837014; color: var(--danger); }
+.cart-msg .uploads { margin: 8px 0 0; padding-left: 18px; }
+.cart-msg .uploads [data-state="failed"] { color: var(--danger); }
+div.file-missing { margin-top: 4px; }
+div.file-missing strong { color: #ffb02e; }
 
 @media (max-width: 900px) {
   .hero { grid-template-columns: 1fr; padding: 44px 16px 36px; }

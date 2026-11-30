@@ -146,6 +146,8 @@ class OrderQuote(_Out):
 class OrderCreated(OrderQuote):
     id: str
     status: str
+    # Jeton d'envoi des fichiers 3D de la commande, remis une seule fois (None : rien à envoyer).
+    upload_token: str | None = None
 
 
 class TechnologyOut(_Out):

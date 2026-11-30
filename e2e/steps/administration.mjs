@@ -229,6 +229,21 @@ Then('cette commande indique l\'adresse e-mail du client', async function () {
   await expect(link).toHaveAttribute('href', `mailto:${CLIENT_EMAIL}`);
 });
 
+Then('je télécharge depuis la commande la plus récente le fichier envoyé par le client', async function () {
+  const link = this.page.locator('#admin-orders .admin-order').first().locator('a.download');
+  await expect(link).toHaveAttribute('download', '');
+  this.downloadUrl = `${this.baseUrl}/${await link.getAttribute('href')}`;
+  const response = await this.context.request.get(this.downloadUrl);    // avec la session du gérant
+  expect(response.status()).toBe(200);
+  expect(response.headers()['content-disposition']).toContain('attachment');
+  expect(Buffer.compare(await response.body(), this.uploadedFile.buffer)).toBe(0);
+});
+
+Then('le fichier de cette commande n\'est plus téléchargeable', async function () {
+  await expect(message(this.page)).toContainText('fichiers du client compris');
+  expect((await this.context.request.get(this.downloadUrl)).status()).toBe(404);
+});
+
 When('je supprime la commande la plus récente', async function () {
   const first = this.page.locator('#admin-orders .admin-order').first();
   await expect(first).toBeVisible();

@@ -25,6 +25,10 @@ class Settings:
     admin_username: str = "admin"
     admin_session_hours: float = 8
     admin_login_limit_per_minute: int = 5
+    # Fichiers 3D envoyés à la commande : dossier privé (jamais servi publiquement), taille maximale.
+    upload_dir: Path = field(default=ROOT / "data" / "fichiers")
+    upload_max_mb: float = 100
+    upload_limit_per_minute: int = 30
 
 
 def load_settings() -> Settings:
@@ -43,4 +47,7 @@ def load_settings() -> Settings:
         admin_username=env.get("ADMIN_USERNAME", "").strip() or defaults.admin_username,
         admin_session_hours=float(env.get("ADMIN_SESSION_HOURS", defaults.admin_session_hours)),
         admin_login_limit_per_minute=int(env.get("ADMIN_LOGIN_LIMIT_PER_MINUTE", defaults.admin_login_limit_per_minute)),
+        upload_dir=Path(env["UPLOAD_DIR"]) if env.get("UPLOAD_DIR") else defaults.upload_dir,
+        upload_max_mb=float(env.get("UPLOAD_MAX_MB", defaults.upload_max_mb)),
+        upload_limit_per_minute=int(env.get("UPLOAD_LIMIT_PER_MINUTE", defaults.upload_limit_per_minute)),
     )

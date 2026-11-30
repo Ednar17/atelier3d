@@ -56,7 +56,7 @@ Traits pleins : **ce qui existe et est testé aujourd'hui**. Traits pointillés 
 
 ### Flux d'un devis
 
-1. Le fichier est lu **dans le navigateur** (il ne quitte pas le poste du client).
+1. Le fichier est lu **dans le navigateur** (il ne quitte pas le poste du client tant qu'il ne commande pas).
 2. Le moteur géométrique mesure la pièce dans l'orientation choisie.
 3. Le front envoie ces mesures et les réglages à `POST /api/quotes/print`.
 4. Le serveur calcule le prix à partir de **ses** tarifs et le renvoie.
@@ -67,6 +67,11 @@ Traits pleins : **ce qui existe et est testé aujourd'hui**. Traits pointillés 
 2. `POST /api/orders` : le serveur valide, **recalcule tous les montants**, enregistre la
    commande (`pending_payment`) et ses lignes dans **une seule transaction**, la valide,
    puis seulement renvoie le numéro et le total. Toute erreur annule l'ensemble.
+3. S'il y a des pièces sur mesure, la réponse contient un jeton d'envoi (valable une heure).
+   Le navigateur envoie alors le fichier d'origine de chaque pièce
+   (`PUT /api/orders/{id}/files/{n}`) ; le serveur le range sous un nom aléatoire dans un dossier
+   privé (`UPLOAD_DIR`). Seul l'administrateur peut le télécharger. Un envoi raté n'annule pas la
+   commande : l'atelier demande alors le fichier au client.
 
 ## 3. Sécurité
 

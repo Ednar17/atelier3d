@@ -30,6 +30,8 @@ services:
       # Réglables dans .env, par exemple pour ouvrir le site derrière un proxy ou un tunnel HTTPS.
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
       TRUST_PROXY: ${TRUST_PROXY:-0}
+      # Fichiers 3D envoyés avec les commandes (taille maximale en Mo, réglable dans .env).
+      UPLOAD_MAX_MB: ${UPLOAD_MAX_MB:-100}
       # Empreinte du mot de passe de l'administration (voir README). Vide : /admin désactivé.
       ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:-}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
@@ -37,9 +39,13 @@ services:
       - "127.0.0.1:8000:8000"
       # « localhost » peut être résolu en IPv6 par le navigateur : on écoute aussi sur ::1.
       - "[::1]:8000:8000"
+    volumes:
+      # Fichiers 3D des clients : à sauvegarder avec la base (voir LISEZMOI.md / README).
+      - fichiers:/data/fichiers
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
 
 volumes:
   db-data:
+  fichiers:
