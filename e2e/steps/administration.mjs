@@ -27,12 +27,15 @@ Before({ tags: '@administration' }, async function () {
   const state = await withAdminSession(this, async () => (await api(this, 'get', 'state')).json());
   this.initialPricing = state.pricing;
   this.initialPrinter = state.printer;
+  const { invoiceNext: _n, paymentEnabled: _e, paymentProvider: _p, shippingTiers, ...shop } = state.shop;
+  this.initialShop = { ...shop, shippingTiers: shippingTiers.map(([maxGrams, priceCents]) => ({ maxGrams, priceCents })) };
 });
 
 After({ tags: '@administration' }, async function () {
   await withAdminSession(this, async () => {
     await api(this, 'put', 'pricing', this.initialPricing);
     await api(this, 'put', 'printer', this.initialPrinter);
+    await api(this, 'put', 'shop', this.initialShop);
     await api(this, 'delete', `products/${TEST_PRODUCT}`);
   });
 });

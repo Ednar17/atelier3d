@@ -29,6 +29,7 @@ l'impression FDM, plus tard la découpe laser et la résine. Exigences ajoutées
 | Administration | `backend/app/admin.py`, `admin_auth.py`, `admin_password.py` | API protégée, session par cookie signé, outil de création de l'empreinte |
 | Fichiers des clients | `backend/app/files.py` | Fichiers 3D reçus à la commande : nom tiré par le serveur, dossier privé |
 | Suivi et e-mails | `backend/app/tracking.py`, `mailer.py` | États, transitions, historique, page de suivi, e-mails SMTP |
+| Vente | `backend/app/shop.py`, `payments.py`, table `shop_settings` | Livraison, TVA, facture, paiement en ligne |
 | Défenses HTTP | `backend/app/security.py` | CSP, en-têtes, taille des requêtes, limite de débit, origine |
 | Schéma | `backend/app/models.py`, `db.py` | Tables et données de départ |
 | Moteur géométrique | `frontend/src/app/core/geometry.ts` | Volume, surplombs, supports, orientation automatique (fonctions pures) |
@@ -176,6 +177,37 @@ Ajouté à la demande du client, dont la première question a été « as-tu tes
 - **Non vérifié** : l'envoi réel d'un e-mail (aucun serveur SMTP ici ; SMTP simulé dans les tests) ;
   la CI sur cette branche.
 
+## 4 sexies. Livraison, TVA, facture, paiement (1er décembre 2026, même branche)
+
+Les choix appartiennent au client : tout est réglable (onglet « Vente » de l'administration, `.env`),
+les valeurs de départ sont des **exemples** (`shop.DEFAULTS`).
+
+- **Livraison** : retrait (gratuit) ou envoi, chacun activable. Envoi : tranches de poids (première
+  tranche qui couvre le poids estimé), forfait au-delà ou sans tranche, gratuité dès un montant
+  d'articles. Poids estimé : grammes calculés pour les impressions, poids réglable par produit
+  (`products.weight_grams`, 100 g par défaut). Frais calculés par le serveur (`shipping_fee`).
+  Adresse demandée pour un envoi seulement, jamais gardée dans le navigateur, visible du seul
+  gérant et sur la facture, effacée avec la commande.
+- **TVA** : franchise en base (mention « TVA non applicable, art. 293 B du CGI ») ou taux. Prix saisis
+  TTC. Calcul sur le total de la commande, envoi compris : HT = TTC ÷ (1 + taux) arrondi au centime
+  le plus proche (moitié vers le haut), TVA = TTC − HT (testé : HT + TVA = TTC toujours). Régime et
+  montant figés sur la commande. Un seul taux pour toute la boutique.
+- **Facture** : numéro continu (`shop_settings.invoice_next`) attribué au passage à « payée », dans la
+  même transaction, ligne verrouillée (`with_for_update`) : une transaction annulée rend son numéro,
+  pas de trou. Coordonnées du vendeur figées sur la commande. Page `/facture/<jeton de suivi>`
+  imprimable (feuille d'impression dans `styles.css`), accessible au client et au gérant. La facture
+  montre le nom et l'adresse de livraison du client, jamais son e-mail.
+- **Paiement** : `PaymentProvider` (`payments.py`), Stripe Checkout appelé en HTTP (aucune dépendance
+  ajoutée). Montant = total enregistré. Passage à « payée » uniquement sur webhook signé
+  (`Stripe-Signature`, HMAC-SHA256, âge ≤ 5 min), idempotent (une commande déjà payée ne bouge plus),
+  montant vérifié. Sans `STRIPE_SECRET_KEY` + `STRIPE_WEBHOOK_SECRET`, désactivé : paiement hors ligne.
+  `PAYMENT_PROVIDER=simulation` : prestataire factice pour les tests de bout en bout seulement (avertit
+  au démarrage). **CSP inchangée** : partir vers la page hébergée est une navigation, que la CSP ne
+  restreint pas, et aucun script tiers n'est chargé.
+- **Non vérifié** : **aucun paiement réel** (ni Stripe en mode test : aucune clé, aucun compte, appels
+  simulés) ; l'impression d'une facture sur papier ; la conformité juridique des factures (à faire
+  valider par le comptable du client) ; la CI sur cette branche.
+
 ## 5. Pièges rencontrés
 
 - **Node** : Angular 22 exige Node ≥ 22.22. Sur le poste d'origine, Node 18 reste la version par
@@ -209,8 +241,7 @@ Ajouté à la demande du client, dont la première question a été « as-tu tes
 
 ## 6. Ce qui reste à faire, par ordre de priorité
 
-1. **Paiement.** Page de paiement hébergée par un prestataire, montant créé par le serveur,
-   confirmation par webhook signé. Ne jamais marquer une commande payée sur la foi du navigateur.
+1. ~~Paiement~~ : fait (section 4 sexies), reste à brancher les vraies clés et le webhook chez Stripe.
 2. **Re-mesure des fichiers côté serveur** avant encaissement : envoi du fichier vers un stockage
    objet privé, worker d'analyse, comparaison avec les mesures déclarées, passage de
    `verified` à vrai.

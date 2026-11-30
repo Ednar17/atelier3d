@@ -14,6 +14,7 @@ export const KINDS: KindDef[] = [
     { key: 'priceCents', label: 'Prix (€)', type: 'euro' },
     { key: 'icon', label: 'Pictogramme', type: 'icon' },
     { key: 'description', label: 'Description', type: 'text', wide: true },
+    { key: 'weightGrams', label: 'Poids (g)', type: 'number', step: 1 },
     { key: 'active', label: 'En vente', type: 'bool' },
   ] },
   { kind: 'materials', label: 'Matières', singular: 'une matière', fields: [
@@ -63,6 +64,7 @@ export function emptyValue(field: FieldDef): string | number | boolean {
   if (field.key === 'speedFactor') return 1;
   if (field.key === 'density') return 1.24;
   if (field.key === 'layer') return 0.2;
+  if (field.key === 'weightGrams') return 100;
   return '';
 }
 

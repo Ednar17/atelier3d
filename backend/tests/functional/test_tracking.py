@@ -234,6 +234,8 @@ def test_aucune_saisie_du_client_dans_les_en_tetes():
     subject, body = compose(order, "paid", "http://site")
     assert subject == "Atelier 3D - commande ABCDEF12 : payée" and "\n" not in subject
     assert "Total : 9,80 EUR" in body and "http://site/suivi/" + "t" * 32 in body
+    order.shipping_cents = 690
+    assert "Envoi : 6,90 EUR" in compose(order, "paid", "http://site")[1]
 
 
 def test_une_erreur_inattendue_dans_la_tache_de_fond_est_journalisee(caplog):

@@ -9,12 +9,17 @@ import { routes } from '../app.routes';
 import { CartDrawerComponent } from '../components/cart-drawer.component';
 import { CartService } from '../services/cart.service';
 import { ADMIN_STATE, CONFIG, ESTIMATE, flushConfig, httpTesting, stlCube, wait } from '../testing';
+import { AppConfig } from '../core/models';
 import { AdminComponent } from './admin.component';
 import { BoutiqueComponent } from './boutique.component';
 import { HomeComponent } from './home.component';
 import { SuiviComponent } from './suivi.component';
+import { FactureComponent, PRINTER } from './facture.component';
+import { NAVIGATE } from '../services/cart.service';
 
-const QUOTE = { lines: [{ type: 'product', name: 'Crochet mural', details: 'Noir', qty: 2, unitCents: 490, feeCents: 0, totalCents: 980, verified: true }], totalCents: 980, currency: 'EUR', needsReview: false };
+const QUOTE = { lines: [{ type: 'product', name: 'Crochet mural', details: 'Noir', qty: 2, unitCents: 490, feeCents: 0, totalCents: 980, verified: true }], itemsCents: 980, deliveryMode: 'pickup', shippingCents: 0, weightGrams: 200, totalCents: 980,
+  vat: { mode: 'franchise', rate: 0, htCents: 980, vatCents: 0, ttcCents: 980, mention: 'TVA non applicable, art. 293 B du CGI' },
+  currency: 'EUR', needsReview: false };
 const STATUSES = [
   { code: 'pending_payment', label: 'En attente de paiement' }, { code: 'paid', label: 'Payée' },
   { code: 'printing', label: 'En impression' }, { code: 'shipped', label: 'Expédiée' },
@@ -452,6 +457,73 @@ describe('écran d’administration', () => {
     expect(text(fixture, '#admin-message')).toBe('Saisie refusée : timeFactor.');
   });
 
+  it('règle la livraison, la TVA et le vendeur, sans jamais envoyer le compteur de factures', () => {
+    const { fixture, http, c, el } = open();
+    el.querySelector<HTMLButtonElement>('[data-tab="shop"]')!.click();
+    fixture.detectChanges();
+    expect(text(fixture, '#payment-state')).toContain('Désactivé');
+    expect(text(fixture, '#invoice-next')).toContain('n° 1');
+    input(el, '#s-pickup', false);
+    input(el, '#s-flat', '12.50');
+    input(el, '#s-free', '');                                       // vidé : valeur gardée
+    input(el, '#s-free', '60');
+    input(el, '#shipping-tiers .tier-grams', '800');
+    input(el, '#shipping-tiers .tier-price', '5.90');
+    c.setShippingTier(0, 0, 'abc');                                   // illisible : ignoré
+    el.querySelector<HTMLButtonElement>('#add-shipping-tier')!.click();
+    fixture.detectChanges();
+    all(fixture, '.shipping-tier-remove')[1].click();
+    fixture.detectChanges();
+    expect(c.state()!.shop.shippingTiers).toEqual([[800, 590], [4000, 990]]);
+    const mode = el.querySelector<HTMLSelectElement>('#s-vat-mode')!;
+    mode.value = 'rate';
+    mode.dispatchEvent(new Event('change'));
+    input(el, '#s-vat-rate', '5.5');
+    c.setVat('rate', '');                                             // taux vidé : gardé
+    input(el, '#s-seller-name', 'Atelier Exemple');
+    input(el, '#s-seller-siret', '123 456 789 00011');
+    input(el, '#s-seller-vat', 'fr 123');
+    const address = el.querySelector<HTMLTextAreaElement>('#s-seller-address')!;
+    address.value = '1 place du Marché\n69000 Lyon';
+    address.dispatchEvent(new Event('change'));
+    el.querySelector<HTMLButtonElement>('#save-shop')!.click();
+    const save = http.expectOne('api/admin/shop');
+    expect(save.request.body).toEqual({
+      pickupEnabled: false, shippingEnabled: true, shippingFlatCents: 1250, freeShippingOverCents: 6000,
+      shippingTiers: [{ maxGrams: 800, priceCents: 590 }, { maxGrams: 4000, priceCents: 990 }],
+      vatMode: 'rate', vatRate: 5.5, sellerName: 'Atelier Exemple', sellerAddress: '1 place du Marché\n69000 Lyon',
+      sellerSiret: '12345678900011', sellerVatNumber: 'FR123',
+    });
+    save.flush({ ...ADMIN_STATE.shop, paymentEnabled: true, paymentProvider: 'stripe', shippingTiers: [] });
+    http.match(() => true);
+    fixture.detectChanges();
+    expect(text(fixture, '#admin-message')).toContain('Règles de vente enregistrées');
+    expect(text(fixture, '#payment-state')).toContain('Actif (stripe)');
+    expect(text(fixture, '#shipping-tiers')).toContain('Aucune tranche');
+    mode.value = 'franchise';
+    mode.dispatchEvent(new Event('change'));
+    expect(c.state()!.shop.vatMode).toBe('franchise');
+  });
+
+  it('montre la livraison et la facture de chaque commande', () => {
+    const { fixture, http, el } = open();
+    el.querySelector<HTMLButtonElement>('[data-tab="orders"]')!.click();
+    const base = { id: 'abcdef12-34', status: 'paid', totalCents: 1670, currency: 'EUR', needsReview: false, customerEmail: 'a@b.fr',
+      customerName: '', createdAt: '2026-11-26T10:30:00Z', lines: QUOTE.lines, ...FOLLOW, vatCents: 0, paymentRef: '' };
+    const shipped = { ...base, deliveryMode: 'shipping', shippingCents: 690, shipName: 'Camille', shipAddress: '12 rue des Lilas',
+      shipPostcode: '75011', shipCity: 'Paris', shipCountry: 'FR', invoiceNumber: 7 };
+    const pickup = { ...base, id: 'fedcba98-76', deliveryMode: 'pickup', shippingCents: 0, shipName: '', shipAddress: '',
+      shipPostcode: '', shipCity: '', shipCountry: '', invoiceNumber: null };
+    http.expectOne('api/admin/orders').flush({ ...META, total: 2, orders: [shipped, pickup] });
+    fixture.detectChanges();
+    const [first, second] = all(fixture, '.admin-order .delivery-info');
+    expect(first.textContent).toContain('Envoi');
+    expect(first.textContent).toContain('12 rue des Lilas');
+    expect(first.querySelector('.invoice-link')!.getAttribute('href')).toBe('facture/jeton-de-suivi-000000000000000');
+    expect(second.textContent).toContain('Retrait à l’atelier');
+    expect(second.querySelector('.invoice-link')).toBeNull();
+  });
+
   it('modifie, ajoute et supprime un produit', () => {
     const { fixture, http, c, el } = open();
     el.querySelector<HTMLButtonElement>('[data-tab="products"]')!.click();
@@ -465,7 +537,7 @@ describe('écran d’administration', () => {
     fixture.detectChanges();
     el.querySelector<HTMLButtonElement>(row + '.save')!.click();
     const save = http.expectOne('api/admin/products/crochet');
-    expect(save.request.body).toEqual({ name: 'Crochet renforcé', category: 'Maison', priceCents: 590, icon: 'box', description: 'Solide', active: false });
+    expect(save.request.body).toEqual({ name: 'Crochet renforcé', category: 'Maison', priceCents: 590, icon: 'box', description: 'Solide', active: false, weightGrams: 100 });
     save.flush({});
     http.expectOne('api/admin/state').flush(structuredClone(ADMIN_STATE));
     http.match((r) => r.url.startsWith('api/config'));
@@ -707,6 +779,7 @@ describe('écran d’administration', () => {
     expect(closed.c.items({ kind: 'products', label: '', singular: '', fields: [] })).toEqual([]);
     closed.c.setPrice('minUnitCents', '9');
     closed.c.setPrinter('timeFactor', '1.2');
+    closed.c.setShopFlag('pickupEnabled', false);
     (closed.c as unknown as { replaceOrder(o: unknown): void }).replaceOrder({ id: 'x' });
     expect(closed.c.orders()).toBeNull();
     closed.c.edit({ kind: 'products', label: '', singular: '', fields: [] }, { id: 'x', position: 0 }, 'name', 'text', { value: 'y' } as unknown as EventTarget);
@@ -728,6 +801,13 @@ describe('écran d’administration', () => {
     c.logout();
     http.expectOne('api/admin/logout').flush(null);
     http.expectOne('api/admin/printer').flush(ADMIN_STATE.printer);        // idem pour la machine
+    expect(c.state()).toBeNull();
+    c.authenticated.set(true);
+    c.state.set(structuredClone(ADMIN_STATE));
+    c.saveShop();
+    c.logout();
+    http.expectOne('api/admin/logout').flush(null);
+    http.expectOne('api/admin/shop').flush(ADMIN_STATE.shop);              // idem pour la vente
     expect(c.state()).toBeNull();
     http.match(() => true);
   });
@@ -1065,5 +1145,237 @@ describe('page de suivi', () => {
     const page = await harness.navigateByUrl('/suivi/jeton-par-adresse', SuiviComponent);
     expect(page.token()).toBe('jeton-par-adresse');
     http.expectOne('api/track/jeton-par-adresse').flush(TRACKING);
+  });
+});
+
+// ── Livraison, TVA, paiement dans le panier ────────────────────────────────
+describe('panier : livraison, TVA et paiement', () => {
+  const SHIPPED = { ...QUOTE, deliveryMode: 'shipping', shippingCents: 690, totalCents: 1670,
+    vat: { mode: 'rate', rate: 20, htCents: 1392, vatCents: 278, ttcCents: 1670, mention: '' } };
+
+  function drawer(config: AppConfig = CONFIG) {
+    const context = setup(CartDrawerComponent);
+    flushConfig(context.http, config);
+    return { ...context, el: context.fixture.nativeElement as HTMLElement };
+  }
+
+  it('propose retrait et envoi, demande l’adresse pour un envoi et détaille la TVA', async () => {
+    const { fixture, http, cart, el } = drawer({ ...CONFIG, sale: { ...CONFIG.sale, freeShippingOverCents: 5000 } });
+    cart.add(ITEM);
+    await wait(450);
+    http.expectOne('api/orders/quote').flush(QUOTE);
+    fixture.detectChanges();
+    expect(all(fixture, '#delivery input').length).toBe(2);
+    expect(text(fixture, '#delivery')).toContain('offert dès 50,00');
+    expect(all(fixture, '#address').length).toBe(0);
+    expect(text(fixture, '.cart-vat-mention')).toContain('293 B');
+    expect(all(fixture, '.cart-shipping').length).toBe(0);
+
+    const shipping = el.querySelector<HTMLInputElement>('#delivery input[value="shipping"]')!;
+    shipping.checked = true;
+    shipping.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(cart.delivery()).toBe('shipping');
+    await wait(450);
+    http.expectOne('api/orders/quote').flush(SHIPPED);
+    fixture.detectChanges();
+    expect(text(fixture, '.cart-shipping')).toContain('6,90');
+    expect(text(fixture, '.cart-vat')).toContain('TVA 20 %');
+    expect(text(fixture, '.cart-vat')).toContain('2,78');
+    const type = (selector: string, value: string) => {
+      const field = el.querySelector<HTMLInputElement>(selector)!;
+      field.value = value;
+      field.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+    };
+    type('#order-email', 'camille@exemple.fr');
+    const checkout = el.querySelector<HTMLButtonElement>('.checkout')!;
+    expect(checkout.disabled).withContext('adresse manquante').toBeTrue();
+    type('.ship-name', 'Camille');
+    type('.ship-line1', '12 rue des Lilas');
+    type('.ship-line2', 'Bât. B');
+    type('.ship-postcode', '75011');
+    type('.ship-city', 'Paris');
+    expect(checkout.disabled).toBeFalse();
+    cart.deliveryChoice.set('pickup');
+    await wait(450);
+    http.expectOne('api/orders/quote').flush(QUOTE);
+    cart.deliveryChoice.set('shipping');
+    await wait(450);
+    http.expectOne('api/orders/quote').flush({ ...SHIPPED, shippingCents: 0 });   // envoi offert
+    fixture.detectChanges();
+    expect(text(fixture, '.cart-shipping')).toContain('offert');
+
+    const pickup = el.querySelector<HTMLInputElement>('#delivery input[value="pickup"]')!;
+    pickup.checked = true;
+    pickup.dispatchEvent(new Event('change'));
+    expect(cart.delivery()).toBe('pickup');
+    await wait(450);
+    http.match(() => true);
+  });
+
+  it('propose de payer en ligne quand l’atelier l’a activé', async () => {
+    const { fixture, http, cart, el } = drawer({ ...CONFIG, sale: { ...CONFIG.sale, paymentEnabled: true, pickup: false } });
+    cart.add(ITEM);
+    fixture.detectChanges();
+    expect(all(fixture, '#delivery input').length).toBe(1);               // seul l'envoi est proposé
+    await wait(450);
+    http.match(() => true);
+    cart.items.set([]);
+    cart.placed.set({ ...QUOTE, id: 'abcdef12-0000', status: 'pending_payment', trackingToken: 'jeton' } as never);
+    fixture.detectChanges();
+    const go = spyOn(NAVIGATE, 'to');
+    el.querySelector<HTMLButtonElement>('.pay')!.click();
+    http.expectOne('api/orders/abcdef12-0000/pay').flush({ url: 'https://paiement.example/x' });
+    expect(go).toHaveBeenCalledWith('https://paiement.example/x');
+  });
+
+  it('dit que l’atelier contactera le client sans paiement en ligne', () => {
+    const early = setup(CartDrawerComponent);                     // catalogue pas encore reçu
+    early.cart.add(ITEM);
+    early.fixture.detectChanges();
+    expect(all(early.fixture, '#delivery').length).toBe(0);
+    const { fixture, cart } = drawer();
+    cart.placed.set({ ...QUOTE, id: 'abcdef12-0000', status: 'pending_payment', trackingToken: 'jeton' } as never);
+    fixture.detectChanges();
+    expect(text(fixture, '.cart-msg.ok')).toContain('l’atelier vous contacte');
+    expect(all(fixture, '.pay').length).toBe(0);
+  });
+});
+
+// ── Suivi : paiement et facture ────────────────────────────────────────────
+describe('page de suivi : paiement et facture', () => {
+  const BASE = {
+    number: 'ABCDEF12', status: 'pending_payment', label: 'En attente de paiement', createdAt: '2026-11-26T10:30:00Z',
+    lines: QUOTE.lines, totalCents: 1670, currency: 'EUR', trackingNumber: '', history: [],
+    deliveryMode: 'shipping', shippingCents: 690, vatCents: 278, invoice: false, canPay: true,
+  };
+
+  function show(paiement = '') {
+    const context = setup(SuiviComponent);
+    flushConfig(context.http);
+    context.fixture.componentRef.setInput('token', 'jeton');
+    context.fixture.componentRef.setInput('paiement', paiement);
+    context.fixture.detectChanges();
+    return { ...context, el: context.fixture.nativeElement as HTMLElement };
+  }
+
+  it('propose de payer, et explique un échec', () => {
+    const { fixture, http, el } = show();
+    http.expectOne('api/track/jeton').flush(BASE);
+    fixture.detectChanges();
+    expect(text(fixture, 'main')).toContain('Envoi : 6,90');
+    expect(text(fixture, '#tracking-total')).toContain('16,70');
+    expect(text(fixture, 'main')).toContain('dont TVA 2,78');
+    expect(all(fixture, '#invoice-link').length).toBe(0);
+    const go = spyOn(NAVIGATE, 'to');
+    el.querySelector<HTMLButtonElement>('#pay-now')!.click();
+    http.expectOne('api/track/jeton/pay').flush({ url: 'https://paiement.example/y' });
+    expect(go).toHaveBeenCalledWith('https://paiement.example/y');
+    fixture.componentInstance.paying.set(false);
+    fixture.componentInstance.pay();
+    http.expectOne('api/track/jeton/pay').flush({}, { status: 502, statusText: 'x' });
+    fixture.detectChanges();
+    expect(text(fixture, '#pay-error')).toContain('indisponible');
+  });
+
+  it('au retour du paiement, attend la confirmation, puis montre la facture', () => {
+    const waiting = show('ok');
+    waiting.http.expectOne('api/track/jeton').flush(BASE);
+    waiting.fixture.detectChanges();
+    expect(text(waiting.fixture, '#payment-pending')).toContain('confirmation arrive');
+
+    const paid = show('ok');
+    paid.http.expectOne('api/track/jeton').flush({ ...BASE, status: 'paid', label: 'Payée', canPay: false, invoice: true,
+      deliveryMode: 'pickup', shippingCents: 0, vatCents: 0 });
+    paid.fixture.detectChanges();
+    expect(all(paid.fixture, '#payment-pending').length).toBe(0);
+    expect(all(paid.fixture, '#pay-now').length).toBe(0);
+    expect(paid.el.querySelector('#invoice-link')!.getAttribute('href')).toBe('/facture/jeton');
+    expect(text(paid.fixture, 'main')).toContain('Retrait à l’atelier');
+    expect(text(paid.fixture, 'main')).not.toContain('dont TVA');
+
+    const free = show();
+    free.http.expectOne('api/track/jeton').flush({ ...BASE, shippingCents: 0 });
+    free.fixture.detectChanges();
+    expect(text(free.fixture, 'main')).toContain('Envoi : offert');
+  });
+
+  it('signale un paiement abandonné', () => {
+    const { fixture, http } = show('annule');
+    http.expectOne('api/track/jeton').flush(BASE);
+    fixture.detectChanges();
+    expect(text(fixture, '#payment-cancelled')).toContain('abandonné');
+  });
+});
+
+describe('facture', () => {
+  const INVOICE = {
+    number: 'F2026-000001', date: '2026-11-27T10:00:00Z', order: 'ABCDEF12',
+    seller: { name: 'Atelier Exemple', address: '1 place du Marché\n69000 Lyon', siret: '12345678900011', vatNumber: 'FR12345678901' },
+    customer: { name: 'Camille Martin', address: '12 rue des Lilas\n75011 Paris\nFR', siret: '', vatNumber: '' },
+    lines: [{ ...QUOTE.lines[0] }, { type: 'print', name: 'potence.stl', details: 'PLA', qty: 1, unitCents: 900, feeCents: 300, totalCents: 1200, verified: false }],
+    deliveryMode: 'shipping', shippingCents: 690,
+    vat: { mode: 'rate', rate: 20, htCents: 2392, vatCents: 478, ttcCents: 2870, mention: '' }, totalCents: 2870, currency: 'EUR',
+  };
+
+  function show() {
+    const context = setup(FactureComponent);
+    flushConfig(context.http);
+    context.fixture.componentRef.setInput('token', 'jeton');
+    context.fixture.detectChanges();
+    return { ...context, el: context.fixture.nativeElement as HTMLElement };
+  }
+
+  it('présente une facture imprimable avec HT, TVA et TTC', () => {
+    const { fixture, http, el } = show();
+    expect(text(fixture, 'main')).toContain('Chargement');
+    http.expectOne('api/invoice/jeton').flush(INVOICE);
+    fixture.detectChanges();
+    expect(text(fixture, '#invoice-number')).toBe('F2026-000001');
+    expect(text(fixture, '.facture-seller')).toContain('SIRET 12345678900011');
+    expect(text(fixture, '.facture-seller')).toContain('FR12345678901');
+    expect(text(fixture, '.facture-customer')).toContain('Camille Martin');
+    expect(all(fixture, '.facture-lines tbody tr').length).toBe(3);      // 2 lignes + l'envoi
+    expect(text(fixture, '.facture-lines')).toContain('de préparation');
+    expect(text(fixture, '#invoice-totals')).toContain('Total HT');
+    expect(text(fixture, '#invoice-totals')).toContain('TVA 20 %');
+    expect(all(fixture, '#vat-mention').length).toBe(0);
+    expect(fixture.componentInstance.date('2026-11-27T10:00:00Z')).toMatch(/27\/11\/2026/);
+    const print = spyOn(PRINTER, 'print');
+    el.querySelector<HTMLButtonElement>('#print-invoice')!.click();
+    expect(print).toHaveBeenCalled();
+  });
+
+  it('en franchise, porte la mention et pas de TVA ; signale un vendeur à compléter', () => {
+    const { fixture, http } = show();
+    http.expectOne('api/invoice/jeton').flush({ ...INVOICE, deliveryMode: 'pickup',
+      seller: { name: '', address: '', siret: '', vatNumber: '' },
+      vat: { mode: 'franchise', rate: 0, htCents: 2180, vatCents: 0, ttcCents: 2180, mention: 'TVA non applicable, art. 293 B du CGI' } });
+    fixture.detectChanges();
+    expect(text(fixture, '#vat-mention')).toBe('TVA non applicable, art. 293 B du CGI');
+    expect(text(fixture, '#invoice-totals')).not.toContain('HT');
+    expect(text(fixture, '#seller-missing')).toContain('à compléter');
+    expect(all(fixture, '.facture-lines tbody tr').length).toBe(2);
+  });
+
+  it('explique l’absence de facture', () => {
+    const { fixture, http } = show();
+    http.expectOne('api/invoice/jeton').flush({ error: 'x' }, { status: 404, statusText: 'x' });
+    fixture.detectChanges();
+    expect(text(fixture, '#invoice-missing')).toContain('émise quand la commande est payée');
+  });
+
+  it('est atteinte par l’adresse /facture/<jeton>', async () => {
+    localStorage.clear();
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({ providers: [...httpTesting(), provideRouter(routes, withComponentInputBinding())] });
+    const harness = await RouterTestingHarness.create();
+    flushConfig(TestBed.inject(HttpTestingController));
+    const page = await harness.navigateByUrl('/facture/jeton-x', FactureComponent);
+    expect(page.token()).toBe('jeton-x');
+    const print = spyOn(window, 'print');
+    PRINTER.print();
+    expect(print).toHaveBeenCalled();
   });
 });

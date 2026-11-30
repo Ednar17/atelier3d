@@ -68,6 +68,9 @@ export async function startServer(port, { quiet = true } = {}) {
         ORDER_LIMIT_PER_MINUTE: '1000',
         ADMIN_LOGIN_LIMIT_PER_MINUTE: '1000',
         UPLOAD_LIMIT_PER_MINUTE: '1000',
+        // Paiement par le prestataire simulé du serveur : aucun appel extérieur pendant les tests.
+        PAYMENT_PROVIDER: 'simulation',
+        TRACK_LIMIT_PER_MINUTE: '100000',
         UPLOAD_DIR: path.join(dir, 'fichiers'),
         ADMIN_PASSWORD_HASH: adminPasswordHash(),
       },

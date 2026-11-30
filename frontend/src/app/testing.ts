@@ -7,6 +7,7 @@ import { AppConfig, PrintEstimate } from './core/models';
 import { AdminState } from './services/admin.service';
 
 export const CONFIG: AppConfig = {
+  sale: { pickup: true, shipping: true, freeShippingOverCents: 0, vatMode: 'franchise', vatRate: 20, paymentEnabled: false },
   bed: [256, 256, 256],
   minUnitCents: 500,
   technologies: [
@@ -43,6 +44,11 @@ export const ADMIN_STATE: AdminState = {
     machineHourlyCents: 250, setupFeeCents: 300, supportRemovalFeeCents: 150, minUnitCents: 500, wasteFactor: 1.08,
     discounts: [{ minQty: 5, rate: 0.05 }, { minQty: 10, rate: 0.1 }],
   },
+  shop: {
+    pickupEnabled: true, shippingEnabled: true, shippingFlatCents: 1490, shippingTiers: [[1000, 690], [3000, 990]],
+    freeShippingOverCents: 0, vatMode: 'franchise', vatRate: 20, sellerName: '', sellerAddress: '', sellerSiret: '',
+    sellerVatNumber: '', invoiceNext: 1, paymentEnabled: false, paymentProvider: '',
+  },
   printer: {
     bedX: 256, bedY: 256, bedZ: 256, lineWidth: 0.42, walls: 3, avgSpeed: 55,
     layerOverhead: 4, warmup: 300, supportDensity: 0.15, timeFactor: 1,
@@ -50,7 +56,7 @@ export const ADMIN_STATE: AdminState = {
   materials: [{ id: 'pla', position: 0, name: 'PLA', density: 1.24, pricePerKgCents: 2500, speedFactor: 1, note: 'Standard' }],
   qualities: [{ id: 'standard', position: 0, label: 'Standard — 0,20 mm', layer: 0.2 }],
   colors: [{ id: 'noir', position: 0, name: 'Noir', hex: '#2b2e33' }],
-  products: [{ id: 'crochet', position: 0, name: 'Crochet mural', category: 'Maison', priceCents: 490, icon: 'hook', description: 'Solide', active: true }],
+  products: [{ id: 'crochet', position: 0, name: 'Crochet mural', category: 'Maison', priceCents: 490, icon: 'hook', description: 'Solide', active: true, weightGrams: 100 }],
   icons: ['phone', 'hook', 'box'],
 };
 

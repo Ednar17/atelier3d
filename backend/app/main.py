@@ -2,6 +2,7 @@
 
 Lancer en local :  uvicorn app.main:app --port 8000   (depuis le dossier backend/)
 """
+import hmac
 import logging
 import re
 import time
@@ -11,7 +12,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Header, HTTPException, Path, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -24,14 +25,17 @@ from .catalog import Catalog, CatalogCache
 from .db import init_db, make_engine
 from .files import FileStore, TooLarge, clean_name, extension
 from .mailer import Mailer
+from .payments import PaymentError, PaymentEvent, SimulatedProvider, make_provider
 from .models import Order
 from .orders import (OrderError, close_uploads_if_complete, create_order, estimate_print, open_uploads, quote_order,
                      upload_allowed)
-from .schemas import (MAX_LINES, ConfigOut, OrderCreated, OrderCreateRequest, OrderLineOut, OrderQuote, OrderRequest,
-                      PrintEstimate, PrintQuoteRequest, TrackingEvent, TrackingOut)
+from .schemas import (MAX_LINES, ConfigOut, InvoiceOut, OrderCreated, OrderCreateRequest, OrderLineOut, OrderQuote,
+                      OrderRequest, Party, PayIn, PayOut, PrintEstimate, PrintQuoteRequest, SaleOut, TrackingEvent,
+                      TrackingOut, VatOut)
 from .security import BodyLimitMiddleware, RateLimiter, SecurityHeadersMiddleware, json_only, same_origin
 from .settings import Settings, load_settings
-from .tracking import STATUSES, notify
+from .shop import invoice_label
+from .tracking import STATUSES, TransitionError, advance, notify
 from .workshop import TECHNOLOGIES
 
 log = logging.getLogger("atelier3d")
@@ -67,6 +71,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     files = FileStore(settings.upload_dir, upload_max)
     app.state.files = files
     app.state.mailer = Mailer(settings)
+    # Prestataire de paiement (None : paiement en ligne désactivé, règlement hors ligne).
+    app.state.payments = make_provider(settings.payment_provider, settings.stripe_secret_key, settings.stripe_webhook_secret)
+    if isinstance(app.state.payments, SimulatedProvider):
+        log.warning("PAIEMENT SIMULÉ ACTIF : réservé aux tests, ne jamais l'utiliser en production.")
 
     def schedule_mail(background: BackgroundTasks, event_id: int, request: Request) -> None:
         """Après la validation en base : l'e-mail part en tâche de fond, la réponse n'attend pas."""
@@ -96,7 +104,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @api.get("/config", response_model=ConfigOut, dependencies=[Depends(read_limit)])
     def get_config(catalog: Catalog = Depends(get_catalog)):
+        shop = catalog.shop
         return ConfigOut(
+            sale=SaleOut(pickup=shop.pickup_enabled, shipping=shop.shipping_enabled,
+                         free_shipping_over_cents=shop.free_shipping_over_cents, vat_mode=shop.vat_mode,
+                         vat_rate=shop.vat_rate, payment_enabled=app.state.payments is not None),
             bed=catalog.printer.bed,
             min_unit_cents=round(catalog.pricing.min_unit_price * 100),
             technologies=[asdict(t) for t in TECHNOLOGIES],
@@ -139,7 +151,120 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             lines=[OrderLineOut.model_validate(line) for line in sorted(order.lines, key=lambda line: line.id)],
             total_cents=order.total_cents, currency=order.currency, tracking_number=order.tracking_number,
             history=[TrackingEvent(status=e.status, label=STATUSES[e.status], at=e.at) for e in order.events],
+            delivery_mode=order.delivery_mode, shipping_cents=order.shipping_cents, vat_cents=order.vat_cents,
+            invoice=order.invoice_number is not None,
+            can_pay=app.state.payments is not None and order.status == "pending_payment",
         )
+
+    def by_token(session: Session, token: str) -> Order:
+        order = session.scalars(select(Order).where(Order.tracking_token == token)).first()
+        if order is None:
+            raise HTTPException(404, "Introuvable")
+        return order
+
+    @api.get("/invoice/{token}", response_model=InvoiceOut, dependencies=[Depends(track_limit)])
+    def invoice(token: TrackingToken, session: Session = Depends(get_session)):
+        """Facture d'une commande payée, par le jeton de suivi (client) ou depuis l'administration."""
+        order = by_token(session, token)
+        if order.invoice_number is None:
+            raise HTTPException(404, "Facture pas encore émise : elle l'est au paiement.")
+        seller = order.invoice_seller or {}
+        address = "\n".join(part for part in (order.ship_address, f"{order.ship_postcode} {order.ship_city}".strip(),
+                                               order.ship_country) if part)
+        ttc = order.total_cents
+        return InvoiceOut(
+            number=invoice_label(order.invoice_number, order.invoice_date.year), date=order.invoice_date,
+            order=order.id[:8].upper(), seller=Party(**seller),
+            customer=Party(name=order.ship_name or order.customer_name or "Client", address=address),
+            lines=[OrderLineOut.model_validate(line) for line in sorted(order.lines, key=lambda line: line.id)],
+            delivery_mode=order.delivery_mode, shipping_cents=order.shipping_cents,
+            vat=VatOut(mode=order.vat_mode, rate=order.vat_rate, ht_cents=ttc - order.vat_cents, vat_cents=order.vat_cents,
+                       ttc_cents=ttc, mention="" if order.vat_mode == "rate" else "TVA non applicable, art. 293 B du CGI"),
+            total_cents=ttc, currency=order.currency,
+        )
+
+    # ── Paiement en ligne ──
+    def base_url(request: Request) -> str:
+        return (settings.public_url or str(request.base_url)).rstrip("/")
+
+    @api.post("/orders/{order_id}/pay", response_model=PayOut, dependencies=[Depends(order_limit), *write_guards])
+    def pay(order_id: OrderId, body: PayIn, request: Request, session: Session = Depends(get_session)):
+        """Crée la page de paiement chez le prestataire, au montant enregistré par le serveur."""
+        order = session.get(Order, order_id)
+        if order is None or not hmac.compare_digest(order.tracking_token, body.token):
+            raise HTTPException(404, "Introuvable")
+        return start_payment(session, order, request)
+
+    @api.post("/track/{token}/pay", response_model=PayOut, dependencies=[Depends(order_limit), *write_guards])
+    def pay_from_tracking(token: TrackingToken, request: Request, session: Session = Depends(get_session)):
+        """Même chose depuis la page de suivi, qui ne connaît que le jeton."""
+        return start_payment(session, by_token(session, token), request)
+
+    def start_payment(session: Session, order: Order, request: Request) -> PayOut:
+        provider = app.state.payments
+        if provider is None:
+            raise HTTPException(409, "Paiement en ligne non disponible : l'atelier vous contactera pour le règlement.")
+        if order.status != "pending_payment":
+            raise HTTPException(409, "Cette commande n'attend plus de paiement.")
+        follow = f"{base_url(request)}/suivi/{order.tracking_token}"
+        try:
+            checkout = provider.create_checkout(
+                order_id=order.id, amount_cents=order.total_cents, currency=order.currency,
+                description=f"Commande {order.id[:8].upper()}", email=order.customer_email,
+                success_url=f"{follow}?paiement=ok", cancel_url=f"{follow}?paiement=annule")
+        except PaymentError as error:
+            log.exception("paiement : création de la session impossible")
+            raise HTTPException(502, "Paiement momentanément indisponible. Réessayez dans un instant.") from error
+        order.payment_ref = checkout.reference
+        session.commit()
+        return PayOut(url=checkout.url)
+
+    def settle(event: PaymentEvent, background: BackgroundTasks, request: Request) -> None:
+        """Applique une notification de paiement vérifiée. Rejouée, elle ne change rien."""
+        with session_factory() as session:
+            order = session.get(Order, event.order_id)
+            if order is None or not event.paid:
+                log.warning("paiement : notification sans commande payée correspondante (%s)", event.reference)
+                return
+            if event.amount_cents != order.total_cents:
+                log.error("paiement : montant reçu %s ≠ montant dû %s pour %s : commande laissée en attente",
+                          event.amount_cents, order.total_cents, order.id[:8])
+                return
+            try:
+                notice = advance(session, order, "paid")
+            except TransitionError:
+                return                     # déjà payée (notification rejouée) ou close : rien à faire
+            order.payment_ref = event.reference
+            session.commit()
+            schedule_mail(background, notice.id, request)
+            log.info("paiement : commande %s payée", order.id[:8])
+
+    @api.post("/payments/webhook", dependencies=[Depends(read_limit)])
+    async def payment_webhook(request: Request, background: BackgroundTasks):
+        provider = app.state.payments
+        if provider is None:
+            raise HTTPException(404, "Introuvable")
+        payload = await request.body()
+        try:
+            event = provider.parse_webhook(payload, request.headers)
+        except PaymentError as error:
+            log.warning("paiement : notification refusée (%s)", error)
+            raise HTTPException(400, "Notification refusée.") from error
+        if event is not None:
+            settle(event, background, request)
+        return {"received": True}
+
+    @api.get("/payments/simulation/{reference}", include_in_schema=False)
+    def simulated_payment(reference: Annotated[str, Path(pattern=r"^sim_[0-9a-f]{24}$")], request: Request,
+                          background: BackgroundTasks):
+        """Page de paiement factice (PAYMENT_PROVIDER=simulation uniquement) : paie et revient au site,
+        en passant par le même contrôle de signature qu'une vraie notification."""
+        provider = app.state.payments
+        if not isinstance(provider, SimulatedProvider) or reference not in provider.sessions:
+            raise HTTPException(404, "Introuvable")
+        payload, headers = provider.signed_completion(reference)
+        settle(provider.parse_webhook(payload, headers), background, request)
+        return RedirectResponse(provider.sessions[reference][2], status_code=303)
 
     @api.put("/orders/{order_id}/files/{index}", status_code=204, dependencies=[Depends(upload_limit), Depends(same_origin)])
     async def upload_file(order_id: OrderId, index: Annotated[int, Path(ge=0, lt=MAX_LINES)],
@@ -178,8 +303,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         log.info("fichier reçu pour la commande %s (%d octets)", order_id[:8], size)
 
     # Avant la route « attrape-tout » ci-dessous, sinon /api/admin/* répondrait toujours 404.
-    api.include_router(build_admin_router(settings, get_session, catalog_cache, write_guards, files, schedule_mail,
-                                          lambda: app.state.mailer.enabled))
+    api.include_router(build_admin_router(
+        settings, get_session, catalog_cache, write_guards, files, schedule_mail, lambda: app.state.mailer.enabled,
+        lambda: app.state.payments.name if app.state.payments else ""))
 
     @api.api_route("/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)
     def api_not_found(rest: str):

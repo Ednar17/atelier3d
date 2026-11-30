@@ -41,6 +41,9 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
       PUBLIC_URL: ${PUBLIC_URL:-}
+      # Paiement en ligne (facultatif) : sans ces deux clés, paiement hors ligne.
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
     ports:
       # Accessible depuis ce seul ordinateur. Pour ouvrir le site au réseau ou à Internet,
       # placez-le derrière un proxy HTTPS : voir LISEZMOI.md.

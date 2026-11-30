@@ -7,7 +7,7 @@ import re
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
 MAX_LINES = 50
@@ -81,8 +81,45 @@ class PrintItem(_In):
 OrderItem = Annotated[ProductItem | PrintItem, Field(discriminator="type")]
 
 
+DeliveryMode = Literal["pickup", "shipping"]
+
+
+class DeliveryChoice(_In):
+    mode: DeliveryMode
+
+
+class Address(_In):
+    """Adresse de livraison : demandée pour un envoi seulement. Donnée personnelle."""
+    name: str = Field(min_length=1, max_length=120)
+    line1: str = Field(min_length=1, max_length=200)
+    line2: str = Field(default="", max_length=200)
+    postcode: str = Field(pattern=r"^[A-Za-z0-9 -]{2,16}$")
+    city: str = Field(min_length=1, max_length=80)
+    country: str = Field(default="FR", pattern=r"^[A-Z]{2}$")
+
+    @field_validator("name", "line1", "line2", "city", "postcode")
+    @classmethod
+    def clean(cls, v: str) -> str:
+        return _CONTROL.sub("", v).strip()
+
+
+class Delivery(DeliveryChoice):
+    address: Address | None = None
+
+    @model_validator(mode="after")
+    def address_when_shipping(self):
+        if self.mode == "shipping" and (self.address is None or not self.address.name or not self.address.line1
+                                        or not self.address.city):
+            raise ValueError("adresse de livraison requise pour un envoi")
+        if self.mode == "pickup":
+            self.address = None          # un retrait ne garde aucune adresse
+        return self
+
+
 class OrderRequest(_In):
     items: list[OrderItem] = Field(min_length=1, max_length=MAX_LINES)
+    # Pour le chiffrage : mode de livraison seulement (pas d'adresse). Absent : retrait à l'atelier.
+    delivery: DeliveryChoice | None = None
 
 
 class Contact(_In):
@@ -109,6 +146,7 @@ class Contact(_In):
 class OrderCreateRequest(OrderRequest):
     """Passer commande : le panier, plus de quoi recontacter le client (le devis, lui, reste anonyme)."""
     contact: Contact
+    delivery: Delivery = Field(default_factory=lambda: Delivery(mode="pickup"))
 
 
 # ── Sorties ────────────────────────────────────────────────────────────────
@@ -137,9 +175,23 @@ class OrderLineOut(_Out):
     verified: bool
 
 
+class VatOut(_Out):
+    mode: str
+    rate: float
+    ht_cents: int
+    vat_cents: int
+    ttc_cents: int
+    mention: str
+
+
 class OrderQuote(_Out):
     lines: list[OrderLineOut]
-    total_cents: int
+    items_cents: int           # articles, TTC
+    delivery_mode: str
+    shipping_cents: int        # frais d'envoi, TTC (0 pour un retrait)
+    weight_grams: int          # poids estimé de la commande
+    total_cents: int           # articles + envoi, TTC : le montant à payer
+    vat: VatOut
     currency: Literal["EUR"] = "EUR"
     needs_review: bool
 
@@ -170,6 +222,40 @@ class TrackingOut(_Out):
     currency: str
     tracking_number: str
     history: list[TrackingEvent]
+    delivery_mode: str
+    shipping_cents: int
+    vat_cents: int
+    invoice: bool              # facture disponible (commande payée)
+    can_pay: bool              # paiement en ligne possible maintenant
+
+
+class PayIn(_In):
+    token: str = Field(pattern=r"^[A-Za-z0-9_-]{20,64}$")      # jeton de suivi : preuve que c'est le client
+
+
+class PayOut(_Out):
+    url: str
+
+
+class Party(_Out):
+    name: str
+    address: str
+    siret: str = ""
+    vat_number: str = ""
+
+
+class InvoiceOut(_Out):
+    number: str
+    date: datetime
+    order: str
+    seller: Party
+    customer: Party
+    lines: list[OrderLineOut]
+    delivery_mode: str
+    shipping_cents: int
+    vat: VatOut
+    total_cents: int
+    currency: str
 
 
 class TechnologyOut(_Out):
@@ -207,7 +293,17 @@ class ProductOut(_Out):
     description: str
 
 
+class SaleOut(_Out):
+    pickup: bool
+    shipping: bool
+    free_shipping_over_cents: int
+    vat_mode: str
+    vat_rate: float
+    payment_enabled: bool
+
+
 class ConfigOut(_Out):
+    sale: SaleOut
     bed: tuple[float, float, float]
     min_unit_cents: int
     technologies: list[TechnologyOut]

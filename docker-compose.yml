@@ -40,6 +40,9 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
       PUBLIC_URL: ${PUBLIC_URL:-}
+      # Paiement en ligne (facultatif) : sans ces deux clés, paiement hors ligne.
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       # Empreinte du mot de passe de l'administration (voir README). Vide : /admin désactivé.
       ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:-}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}

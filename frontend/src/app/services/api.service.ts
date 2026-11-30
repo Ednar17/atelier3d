@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import { Observable } from 'rxjs';
-import { AppConfig, Contact, OrderCreated, OrderItem, OrderQuote, PrintEstimate, PrintQuoteRequest, Tracking } from '../core/models';
+import { AppConfig, Contact, Delivery, DeliveryMode, Invoice, OrderCreated, OrderItem, OrderQuote, PrintEstimate, PrintQuoteRequest, Tracking } from '../core/models';
 
 const CATALOGUE_ENTRY = 'atelier3d.catalogue.v';
 
@@ -53,12 +53,26 @@ export class ApiService {
     return this.http.post<PrintEstimate>('api/quotes/print', body);
   }
 
-  quoteOrder(items: OrderItem[]): Observable<OrderQuote> {
-    return this.http.post<OrderQuote>('api/orders/quote', { items });
+  quoteOrder(items: OrderItem[], mode: DeliveryMode): Observable<OrderQuote> {
+    return this.http.post<OrderQuote>('api/orders/quote', { items, delivery: { mode } });
   }
 
-  createOrder(items: OrderItem[], contact: Contact): Observable<OrderCreated> {
-    return this.http.post<OrderCreated>('api/orders', { items, contact });
+  createOrder(items: OrderItem[], contact: Contact, delivery: Delivery): Observable<OrderCreated> {
+    return this.http.post<OrderCreated>('api/orders', { items, contact, delivery });
+  }
+
+  /** Page de paiement hébergée par le prestataire, au montant fixé par le serveur. */
+  pay(orderId: string, token: string): Observable<{ url: string }> {
+    return this.http.post<{ url: string }>(`api/orders/${encodeURIComponent(orderId)}/pay`, { token });
+  }
+
+  /** Paiement depuis la page de suivi (seul le jeton est connu). */
+  trackPay(token: string): Observable<{ url: string }> {
+    return this.http.post<{ url: string }>(`api/track/${encodeURIComponent(token)}/pay`, {});
+  }
+
+  invoice(token: string): Observable<Invoice> {
+    return this.http.get<Invoice>(`api/invoice/${encodeURIComponent(token)}`);
   }
 
   /** État d'une commande, par le jeton de sa page de suivi. */

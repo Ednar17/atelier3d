@@ -4,8 +4,9 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from .models import Base, Color, Material, Order, PricingRules, PrinterSettings, Product, Quality
+from .models import Base, Color, Material, Order, PricingRules, PrinterSettings, Product, Quality, ShopSettings
 from .pricing import cents
+from .shop import DEFAULTS as SHOP_DEFAULTS
 from .tracking import new_tracking_token
 from .workshop import PRICING, PRINTER
 
@@ -69,11 +70,28 @@ ADDED_COLUMNS = (
     ("orders", "tracking_token", text("ALTER TABLE orders ADD COLUMN tracking_token VARCHAR(64) NOT NULL DEFAULT ''")),
     ("orders", "note", text("ALTER TABLE orders ADD COLUMN note VARCHAR(1000) NOT NULL DEFAULT ''")),
     ("orders", "tracking_number", text("ALTER TABLE orders ADD COLUMN tracking_number VARCHAR(100) NOT NULL DEFAULT ''")),
+    ("products", "weight_grams", text("ALTER TABLE products ADD COLUMN weight_grams INTEGER NOT NULL DEFAULT 100")),
+    ("orders", "delivery_mode", text("ALTER TABLE orders ADD COLUMN delivery_mode VARCHAR(10) NOT NULL DEFAULT 'pickup'")),
+    ("orders", "shipping_cents", text("ALTER TABLE orders ADD COLUMN shipping_cents INTEGER NOT NULL DEFAULT 0")),
+    ("orders", "ship_name", text("ALTER TABLE orders ADD COLUMN ship_name VARCHAR(120) NOT NULL DEFAULT ''")),
+    ("orders", "ship_address", text("ALTER TABLE orders ADD COLUMN ship_address VARCHAR(420) NOT NULL DEFAULT ''")),
+    ("orders", "ship_postcode", text("ALTER TABLE orders ADD COLUMN ship_postcode VARCHAR(16) NOT NULL DEFAULT ''")),
+    ("orders", "ship_city", text("ALTER TABLE orders ADD COLUMN ship_city VARCHAR(80) NOT NULL DEFAULT ''")),
+    ("orders", "ship_country", text("ALTER TABLE orders ADD COLUMN ship_country VARCHAR(2) NOT NULL DEFAULT ''")),
+    ("orders", "vat_mode", text("ALTER TABLE orders ADD COLUMN vat_mode VARCHAR(10) NOT NULL DEFAULT 'franchise'")),
+    ("orders", "vat_rate", text("ALTER TABLE orders ADD COLUMN vat_rate FLOAT NOT NULL DEFAULT 0")),
+    ("orders", "vat_cents", text("ALTER TABLE orders ADD COLUMN vat_cents INTEGER NOT NULL DEFAULT 0")),
+    ("orders", "invoice_number", text("ALTER TABLE orders ADD COLUMN invoice_number INTEGER")),
+    ("orders", "invoice_date", text("ALTER TABLE orders ADD COLUMN invoice_date TIMESTAMP WITH TIME ZONE")),
+    ("orders", "invoice_seller", text("ALTER TABLE orders ADD COLUMN invoice_seller JSON")),
+    ("orders", "payment_ref", text("ALTER TABLE orders ADD COLUMN payment_ref VARCHAR(255) NOT NULL DEFAULT ''")),
     ("order_lines", "file_size", text("ALTER TABLE order_lines ADD COLUMN file_size INTEGER NOT NULL DEFAULT 0")),
 )
 ADDED_INDEXES = (
     text("CREATE INDEX IF NOT EXISTS ix_orders_created_at ON orders (created_at)"),
     text("CREATE INDEX IF NOT EXISTS ix_orders_tracking_token ON orders (tracking_token)"),
+    # Un numéro de facture ne sert qu'une fois.
+    text("CREATE UNIQUE INDEX IF NOT EXISTS ux_orders_invoice_number ON orders (invoice_number)"),
 )
 
 
@@ -113,6 +131,8 @@ def init_db(engine: Engine) -> sessionmaker[Session]:
         # Commandes d'avant le suivi : chacune reçoit son jeton de page de suivi.
         for order in session.scalars(select(Order).where(Order.tracking_token == "")):
             order.tracking_token = new_tracking_token()
+        if session.get(ShopSettings, 1) is None:
+            session.add(ShopSettings(id=1, **SHOP_DEFAULTS))
         if session.get(PrinterSettings, 1) is None:
             x, y, z = PRINTER.bed
             session.add(PrinterSettings(

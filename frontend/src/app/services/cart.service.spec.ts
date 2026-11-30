@@ -1,7 +1,8 @@
 import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed, fakeAsync, tick } from '@angular/core/testing';
-import { CartItem, CartService, MAX_QTY, mergeItem, sanitizeItems } from './cart.service';
+import { CONFIG } from '../testing';
+import { CartItem, CartService, MAX_QTY, NAVIGATE, mergeItem, sanitizeItems } from './cart.service';
 
 const item = (over: Partial<CartItem> = {}, qty = 2): CartItem => ({
   key: 'product:crochet:noir', name: 'Crochet mural', details: 'Noir',
@@ -82,7 +83,7 @@ describe('CartService', () => {
     TestBed.flushEffects();
     tick(200);
     const req = http.expectOne('api/orders/quote');
-    expect(req.request.body).toEqual({ items: [{ type: 'product', id: 'crochet', color: 'noir', qty: 2 }] });
+    expect(req.request.body).toEqual({ items: [{ type: 'product', id: 'crochet', color: 'noir', qty: 2 }], delivery: { mode: 'pickup' } });
     expect(JSON.stringify(req.request.body)).not.toMatch(/price|cents/i);
     req.flush({ lines: [{ totalCents: 980 }], totalCents: 980, currency: 'EUR', needsReview: false });
     expect(cart.quote()?.totalCents).toBe(980);
@@ -229,4 +230,82 @@ describe('CartService', () => {
     expect(cart.uploads()).toEqual([{ name: 'a.stl', state: 'missing' }]);
     http.expectNone((r) => r.url.includes('/files/'));
   }));
+
+  it('chiffre l’envoi, exige l’adresse et l’envoie avec la commande, sans la garder', fakeAsync(() => {
+    cart = TestBed.inject(CartService);
+    http = TestBed.inject(HttpTestingController);
+    http.expectOne('api/config').flush(CONFIG);
+    TestBed.flushEffects();
+    cart.add(item());
+    cart.deliveryChoice.set('shipping');
+    TestBed.flushEffects();
+    tick(200);
+    const quote = http.expectOne('api/orders/quote');
+    expect(quote.request.body.delivery).toEqual({ mode: 'shipping' });
+    quote.flush({ lines: [], totalCents: 1670, currency: 'EUR', needsReview: false });
+    cart.email.set('client@exemple.fr');
+    cart.checkout();
+    http.expectNone('api/orders');
+    expect(cart.error()).toContain('adresse de livraison');
+    for (const [field, value] of [['name', ' Camille '], ['line1', '12 rue des Lilas'], ['postcode', '75011'], ['city', 'Paris']] as const) {
+      expect(cart.addressValid()).toBeFalse();
+      cart.setAddress(field, value);
+    }
+    expect(cart.addressValid()).toBeTrue();
+    expect(localStorage.getItem('atelier3d.cart.v2')).not.toContain('Lilas');
+    cart.checkout();
+    const order = http.expectOne('api/orders');
+    expect(order.request.body.delivery).toEqual({ mode: 'shipping', address: { name: 'Camille', line1: '12 rue des Lilas', line2: '', postcode: '75011', city: 'Paris', country: 'FR' } });
+    order.flush({ id: 'c0de', status: 'pending_payment', trackingToken: 'jeton', lines: [], totalCents: 1670, currency: 'EUR', needsReview: false });
+    expect(cart.address().line1).toBe('');                    // oubliée une fois la commande passée
+    tick(200);
+    http.match(() => true);
+  }));
+
+  it('suit le mode proposé par l’atelier', () => {
+    cart = TestBed.inject(CartService);
+    http = TestBed.inject(HttpTestingController);
+    expect(cart.delivery()).toBe('pickup');                    // catalogue pas encore reçu
+    http.expectOne('api/config').flush({ ...CONFIG, sale: { ...CONFIG.sale, pickup: false } });
+    expect(cart.delivery()).toBe('shipping');
+    cart.deliveryChoice.set('shipping');
+    expect(cart.delivery()).toBe('shipping');
+  });
+
+  it('suit le mode proposé par l’atelier quand l’envoi n’est pas proposé', () => {
+    cart = TestBed.inject(CartService);
+    http = TestBed.inject(HttpTestingController);
+    http.expectOne('api/config').flush({ ...CONFIG, sale: { ...CONFIG.sale, shipping: false } });
+    cart.deliveryChoice.set('shipping');
+    expect(cart.delivery()).toBe('pickup');
+  });
+
+  it('ouvre la page de paiement dans l’onglet', () => {
+    const real = NAVIGATE.target;
+    const fake = { assign: jasmine.createSpy('assign') };
+    NAVIGATE.target = fake;
+    NAVIGATE.to('https://paiement.example/z');
+    NAVIGATE.target = real;
+    expect(fake.assign).toHaveBeenCalledWith('https://paiement.example/z');
+    expect(real).toBe(location);
+  });
+
+  it('part payer chez le prestataire, ou explique l’échec', () => {
+    start();
+    const go = spyOn(NAVIGATE, 'to');
+    cart.pay();                                                  // pas de commande : rien
+    http.expectNone((r) => r.url.endsWith('/pay'));
+    cart.placed.set({ id: 'c0de', status: 'pending_payment', trackingToken: 'jeton' } as never);
+    cart.pay();
+    cart.pay();                                                  // déjà en cours : ignoré
+    const pay = http.expectOne('api/orders/c0de/pay');
+    expect(pay.request.body).toEqual({ token: 'jeton' });
+    pay.flush({ url: 'https://checkout.example/session' });
+    expect(go).toHaveBeenCalledWith('https://checkout.example/session');
+    cart.paying.set(false);
+    cart.pay();
+    http.expectOne('api/orders/c0de/pay').flush({ error: 'Paiement momentanément indisponible.' }, { status: 502, statusText: 'x' });
+    expect(cart.paying()).toBeFalse();
+    expect(cart.error()).toBe('Paiement momentanément indisponible.');
+  });
 });

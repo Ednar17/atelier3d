@@ -1,7 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import { Subject, catchError, debounceTime, map, of, switchMap } from 'rxjs';
-import { OrderCreated, OrderItem, OrderQuote } from '../core/models';
+import { Address, Delivery, DeliveryMode, OrderCreated, OrderItem, OrderQuote } from '../core/models';
 import { ApiService } from './api.service';
 
 /** Une ligne de panier : ce que le client veut, sans aucun prix. */
@@ -17,6 +17,13 @@ export type UploadState = 'sending' | 'sent' | 'failed' | 'missing';
 export interface Upload { name: string; state: UploadState }
 
 const KEY = 'atelier3d.cart.v2';
+const EMPTY_ADDRESS: Address = { name: '', line1: '', line2: '', postcode: '', city: '', country: 'FR' };
+
+/** Ouvre une adresse (le paiement hébergé). « target » est remplaçable dans les tests. */
+export const NAVIGATE = {
+  target: location as Pick<Location, 'assign'>,
+  to(url: string): void { this.target.assign(url); },
+};
 export const MAX_ITEMS = 50;
 export const MAX_QTY = 500;
 /** Même contrôle de forme que le serveur (backend/app/schemas.py) : il aura de toute façon le dernier mot. */
@@ -58,7 +65,21 @@ export class CartService {
   readonly open = signal(false);
   /** Contenu du panier tel qu'il part au serveur : sert aussi à reconnaître à quel panier répond un prix. */
   private readonly orders = computed(() => this.items().map((i) => i.order));
-  private readonly ordersKey = computed(() => JSON.stringify(this.orders()));
+  /** Mode choisi par le client ; si l'atelier ne le propose pas, l'autre s'applique. */
+  readonly deliveryChoice = signal<DeliveryMode>('pickup');
+  readonly delivery = computed<DeliveryMode>(() => {
+    const sale = this.api.config()?.sale;
+    if (sale && !(this.deliveryChoice() === 'pickup' ? sale.pickup : sale.shipping)) return this.deliveryChoice() === 'pickup' ? 'shipping' : 'pickup';
+    return this.deliveryChoice();
+  });
+  /** Adresse de livraison : en mémoire seulement, jamais dans le stockage du navigateur. */
+  readonly address = signal<Address>({ ...EMPTY_ADDRESS });
+  readonly addressValid = computed(() => {
+    const a = this.address();
+    return [a.name, a.line1, a.city].every((v) => v.trim()) && /^[A-Za-z0-9 -]{2,16}$/.test(a.postcode.trim());
+  });
+  readonly paying = signal(false);
+  private readonly ordersKey = computed(() => JSON.stringify([this.orders(), this.delivery()]));
   /** Dernier chiffrage reçu, avec le panier auquel il correspond. */
   private readonly answer = signal<{ key: string; quote: OrderQuote | null }>({ key: '[]', quote: null });
   /**
@@ -83,7 +104,7 @@ export class CartService {
   /** Envoi des fichiers de la dernière commande, ligne par ligne. */
   readonly uploads = signal<Upload[]>([]);
 
-  private requote$ = new Subject<{ key: string; items: OrderItem[] }>();
+  private requote$ = new Subject<{ key: string; items: OrderItem[]; mode: DeliveryMode }>();
 
   constructor() {
     // Les prix affichés viennent toujours du serveur. debounce : un clic répété sur « + » ne
@@ -91,8 +112,8 @@ export class CartService {
     this.requote$
       .pipe(
         debounceTime(150),
-        switchMap(({ key, items }) =>
-          (items.length ? this.api.quoteOrder(items).pipe(catchError((e) => of(this.fail(e)))) : of(null))
+        switchMap(({ key, items, mode }) =>
+          (items.length ? this.api.quoteOrder(items, mode).pipe(catchError((e) => of(this.fail(e)))) : of(null))
             .pipe(map((quote) => ({ key, quote })))),
       )
       .subscribe((answer) => this.answer.set(answer));
@@ -102,7 +123,7 @@ export class CartService {
       try {
         localStorage.setItem(KEY, JSON.stringify(items));
       } catch { /* stockage indisponible : le panier vit en mémoire pour cette page */ }
-      this.requote$.next({ key: this.ordersKey(), items: this.orders() });
+      this.requote$.next({ key: this.ordersKey(), items: this.orders(), mode: this.delivery() });
     });
 
     // Panier modifié dans un autre onglet : on se resynchronise.
@@ -142,22 +163,48 @@ export class CartService {
       this.error.set('Indiquez une adresse e-mail valide pour que nous puissions vous recontacter.');
       return;
     }
+    const mode = this.delivery();
+    if (mode === 'shipping' && !this.addressValid()) {
+      this.error.set('Indiquez l’adresse de livraison (nom, adresse, code postal, ville).');
+      return;
+    }
+    const a = this.address();
+    const delivery: Delivery = mode === 'shipping'
+      ? { mode, address: { name: a.name.trim(), line1: a.line1.trim(), line2: a.line2.trim(), postcode: a.postcode.trim(), city: a.city.trim(), country: a.country } }
+      : { mode };
     this.busy.set(true);
     this.error.set('');
     const contact = { email: this.email().trim(), name: this.name().trim().slice(0, 120) };
     const items = this.items(), files = this.files();
-    this.api.createOrder(this.orders(), contact).subscribe({
+    this.api.createOrder(this.orders(), contact, delivery).subscribe({
       next: (order) => {
         this.busy.set(false);
         this.items.set([]);
         this.files.set(new Map());
         this.placed.set(order);
+        this.address.set({ ...EMPTY_ADDRESS });
         this.sendFiles(order, items, files);
       },
       error: (e) => {
         this.busy.set(false);
         this.fail(e);
       },
+    });
+  }
+
+  setAddress(field: keyof Address, value: string): void {
+    this.address.update((a) => ({ ...a, [field]: value }));
+  }
+
+  /** Part vers la page de paiement du prestataire. La commande ne passe « payée » que sur sa notification signée. */
+  pay(): void {
+    const order = this.placed();
+    if (!order || this.paying()) return;
+    this.paying.set(true);
+    this.error.set('');
+    this.api.pay(order.id, order.trackingToken).subscribe({
+      next: ({ url }) => NAVIGATE.to(url),
+      error: (e) => { this.paying.set(false); this.fail(e); },
     });
   }
 

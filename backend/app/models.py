@@ -49,6 +49,7 @@ class Product(Base):
     description: Mapped[str] = mapped_column(String(300), default="")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     position: Mapped[int] = mapped_column(Integer, default=0)
+    weight_grams: Mapped[int] = mapped_column(Integer, default=100, server_default="100")   # pour les frais d'envoi
     __table_args__ = (CheckConstraint("price_cents >= 0"),)
 
 
@@ -116,6 +117,25 @@ class Order(Base):
     tracking_token: Mapped[str] = mapped_column(String(64), default="", server_default="", index=True)
     note: Mapped[str] = mapped_column(String(1000), default="", server_default="")
     tracking_number: Mapped[str] = mapped_column(String(100), default="", server_default="")
+    # Livraison : retrait (pickup) ou envoi (shipping). L'adresse est une donnée personnelle, visible
+    # du seul administrateur (et sur la facture du client), effacée avec la commande.
+    delivery_mode: Mapped[str] = mapped_column(String(10), default="pickup", server_default="pickup")
+    shipping_cents: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    ship_name: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    ship_address: Mapped[str] = mapped_column(String(420), default="", server_default="")
+    ship_postcode: Mapped[str] = mapped_column(String(16), default="", server_default="")
+    ship_city: Mapped[str] = mapped_column(String(80), default="", server_default="")
+    ship_country: Mapped[str] = mapped_column(String(2), default="", server_default="")
+    # TVA figée à la commande (régime et taux du moment).
+    vat_mode: Mapped[str] = mapped_column(String(10), default="franchise", server_default="franchise")
+    vat_rate: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
+    vat_cents: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # Facture : numéro continu attribué au passage à « payée », avec les coordonnées du vendeur du moment.
+    invoice_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    invoice_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    invoice_seller: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Référence de la session de paiement chez le prestataire.
+    payment_ref: Mapped[str] = mapped_column(String(255), default="", server_default="")
     # Indexé : l'administration liste les commandes de la plus récente à la plus ancienne.
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True)
     lines: Mapped[list["OrderLine"]] = relationship(back_populates="order", cascade="all, delete-orphan")
@@ -161,3 +181,23 @@ class OrderEvent(Base):
     # "" : en cours ; sent ; failed (journalisé) ; disabled (SMTP non configuré ou pas d'adresse).
     email_status: Mapped[str] = mapped_column(String(20), default="")
     order: Mapped[Order] = relationship(back_populates="events")
+
+
+class ShopSettings(Base):
+    """Règles de vente : livraison, TVA, vendeur, compteur de factures. Une seule ligne (id = 1)."""
+    __tablename__ = "shop_settings"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    pickup_enabled: Mapped[bool] = mapped_column(Boolean)
+    shipping_enabled: Mapped[bool] = mapped_column(Boolean)
+    shipping_flat_cents: Mapped[int] = mapped_column(Integer)
+    shipping_tiers: Mapped[list] = mapped_column(JSON)            # [[poids maximal en g, prix en centimes], …]
+    free_shipping_over_cents: Mapped[int] = mapped_column(Integer)
+    vat_mode: Mapped[str] = mapped_column(String(10))             # franchise ou rate
+    vat_rate: Mapped[float] = mapped_column(Float)                # %
+    seller_name: Mapped[str] = mapped_column(String(120))
+    seller_address: Mapped[str] = mapped_column(String(300))
+    seller_siret: Mapped[str] = mapped_column(String(14))
+    seller_vat_number: Mapped[str] = mapped_column(String(20))
+    invoice_next: Mapped[int] = mapped_column(Integer)            # prochain numéro de facture
+    __table_args__ = (CheckConstraint(
+        "id = 1 AND shipping_flat_cents >= 0 AND free_shipping_over_cents >= 0 AND vat_rate >= 0 AND invoice_next >= 1"),)

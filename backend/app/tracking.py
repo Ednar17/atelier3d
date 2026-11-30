@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from sqlalchemy.orm import Session, sessionmaker
 
 from .mailer import Mailer
-from .models import Order, OrderEvent
+from .models import Order, OrderEvent, ShopSettings
 
 log = logging.getLogger("atelier3d.tracking")
 
@@ -65,15 +65,30 @@ def record(order: Order, status: str, now: datetime | None = None) -> OrderEvent
     return event
 
 
-def advance(order: Order, status: str, tracking_number: str = "") -> OrderEvent:
-    """Fait passer la commande à l'état demandé, si la transition est permise."""
+def assign_invoice(session: Session, order: Order, now: datetime) -> None:
+    """Attribue le prochain numéro de facture. La ligne des réglages est verrouillée le temps de la
+    transaction : deux paiements simultanés ne prennent jamais le même numéro, et une transaction
+    annulée rend le sien (le compteur n'avance qu'avec la commande) : pas de trou dans la suite."""
+    shop = session.get(ShopSettings, 1, with_for_update=True)
+    order.invoice_number = shop.invoice_next
+    shop.invoice_next += 1
+    order.invoice_date = now
+    order.invoice_seller = {"name": shop.seller_name, "address": shop.seller_address,
+                            "siret": shop.seller_siret, "vat_number": shop.seller_vat_number}
+
+
+def advance(session: Session, order: Order, status: str, tracking_number: str = "") -> OrderEvent:
+    """Fait passer la commande à l'état demandé, si la transition est permise (facture à « payée »)."""
     if status not in TRANSITIONS.get(order.status, ()):
         raise TransitionError(f"Passage de « {STATUSES.get(order.status, order.status)} » à "
                               f"« {STATUSES.get(status, status)} » impossible.")
     order.status = status
+    now = datetime.now(UTC)
+    if status == "paid":
+        assign_invoice(session, order, now)
     if status == "shipped" and tracking_number:
         order.tracking_number = tracking_number
-    return record(order, status)
+    return record(order, status, now)
 
 
 def tracking_url(base_url: str, order: Order) -> str:
@@ -94,6 +109,8 @@ def compose(order: Order, status: str, base_url: str) -> tuple[str, str]:
     ]
     if status == "shipped" and order.tracking_number:
         body.append(f"Numéro de suivi du transporteur : {order.tracking_number}")
+    if order.shipping_cents:
+        lines.append(f"  - Envoi : {_euros(order.shipping_cents)}")
     body += [
         "",
         f"Commande {short}",

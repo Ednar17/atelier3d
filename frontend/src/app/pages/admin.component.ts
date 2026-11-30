@@ -4,10 +4,10 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { Observable } from 'rxjs';
 import { KINDS, KindDef, centsToEuros, emptyItem, errorMessage, eurosToCents, slugify, toBody, toNumber } from '../core/admin-fields';
 import { euro } from '../core/format';
-import { AdminAccount, AdminItem, AdminOrder, AdminOrders, AdminPricing, AdminPrinter, AdminService, AdminState } from '../services/admin.service';
+import { AdminAccount, AdminItem, AdminOrder, AdminOrders, AdminPricing, AdminPrinter, AdminService, AdminShop, AdminState } from '../services/admin.service';
 import { ApiService } from '../services/api.service';
 
-type Tab = 'pricing' | 'printer' | 'orders' | 'account' | KindDef['kind'];
+type Tab = 'pricing' | 'printer' | 'shop' | 'orders' | 'account' | KindDef['kind'];
 const MIN_PASSWORD = 12;
 const PRICING_FIELDS: { key: keyof AdminPricing; id: string; label: string; hint: string }[] = [
   { key: 'machineHourlyCents', id: 'p-machine', label: 'Heure machine (€)', hint: 'Facturée au temps d’impression estimé.' },
@@ -181,6 +181,50 @@ export class AdminComponent {
   savePrinter(): void {
     this.run(this.admin.savePrinter(this.state()!.printer), 'Réglages de la machine enregistrés. Ils s’appliquent dès maintenant aux devis.',
       (printer) => this.state.update((s) => (s ? { ...s, printer } : s)));
+  }
+
+  // ── Vente : livraison, TVA, vendeur ──
+  private patchShop(change: Partial<AdminShop>): void {
+    this.state.update((s) => (s ? { ...s, shop: { ...s.shop, ...change } } : s));
+  }
+
+  setShopPrice(key: 'shippingFlatCents' | 'freeShippingOverCents', text: string): void {
+    const cents = eurosToCents(text);
+    if (cents !== null) this.patchShop({ [key]: cents });
+  }
+
+  setShopText(key: 'sellerName' | 'sellerAddress' | 'sellerSiret' | 'sellerVatNumber', text: string): void {
+    this.patchShop({ [key]: key === 'sellerSiret' || key === 'sellerVatNumber' ? text.replace(/\s/g, '').toUpperCase() : text });
+  }
+
+  setShopFlag(key: 'pickupEnabled' | 'shippingEnabled', checked: boolean): void {
+    this.patchShop({ [key]: checked });
+  }
+
+  setVat(mode: string, rateText: string): void {
+    const rate = toNumber(rateText);
+    this.patchShop({ vatMode: mode === 'rate' ? 'rate' : 'franchise', ...(rate !== null ? { vatRate: rate } : {}) });
+  }
+
+  setShippingTier(index: number, column: 0 | 1, text: string): void {
+    const value = column === 0 ? toNumber(text) : eurosToCents(text);
+    if (value === null) return;
+    const tiers = this.state()!.shop.shippingTiers.map((t, i) => (i === index ? (column === 0 ? [Math.round(value), t[1]] : [t[0], value]) : t)) as [number, number][];
+    this.patchShop({ shippingTiers: tiers });
+  }
+
+  addShippingTier(): void {
+    const tiers = this.state()!.shop.shippingTiers;
+    this.patchShop({ shippingTiers: [...tiers, [Math.max(0, ...tiers.map((t) => t[0])) + 1000, 990]] });
+  }
+
+  removeShippingTier(index: number): void {
+    this.patchShop({ shippingTiers: this.state()!.shop.shippingTiers.filter((_, i) => i !== index) });
+  }
+
+  saveShop(): void {
+    this.run(this.admin.saveShop(this.state()!.shop), 'Règles de vente enregistrées. Elles s’appliquent dès maintenant aux commandes.',
+      (shop) => this.patchShop(shop));
   }
 
   // ── Catalogue ──

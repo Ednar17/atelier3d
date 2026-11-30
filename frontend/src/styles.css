@@ -292,3 +292,34 @@ div.file-missing strong { color: #ffb02e; }
 .order-history { margin: 8px 0; }
 .order-history li.bad { color: var(--danger); }
 .order-note { width: 100%; }
+
+/* Livraison dans le panier */
+.delivery { border: 0; padding: 0; margin: 0 0 10px; display: grid; gap: 4px; }
+.delivery legend { font-weight: 600; margin-bottom: 4px; }
+.address { display: grid; gap: 6px; margin-bottom: 10px; }
+.address .row { gap: 6px; }
+.address .ship-postcode { max-width: 110px; }
+.cart-vat-mention { margin: 4px 0; }
+.suivi-actions { gap: 10px; margin: 10px 0; }
+
+/* Facture : lisible à l'écran, propre à l'impression */
+.facture { max-width: 860px; margin: 0 auto; padding: 40px 24px; }
+.facture-actions { display: flex; gap: 10px; margin-bottom: 24px; }
+.facture-head { display: flex; justify-content: space-between; gap: 24px; flex-wrap: wrap; margin-bottom: 24px; }
+.facture-head h1 { font-size: 26px; margin: 0 0 6px; }
+.facture-meta { text-align: right; }
+.facture .pre { white-space: pre-line; }
+.facture-customer { margin-bottom: 20px; }
+.facture-lines, .facture-totals { width: 100%; border-collapse: collapse; margin-bottom: 16px; }
+.facture-lines th, .facture-lines td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.facture-lines td:not(:first-child), .facture-lines th:not(:first-child) { text-align: right; white-space: nowrap; }
+.facture-totals { width: auto; margin-left: auto; }
+.facture-totals th, .facture-totals td { padding: 4px 8px; text-align: right; }
+.facture-mention { font-style: italic; }
+.facture .bad { color: var(--danger); }
+@media print {
+  .site-header, .site-footer, .cart-drawer, .no-print { display: none !important; }
+  body { background: #fff; color: #000; }
+  .facture { padding: 0; max-width: none; }
+  .facture .muted { color: #444; }
+}

@@ -16,8 +16,9 @@ Le site fonctionne sur ordinateur et sur téléphone, où il peut s'installer co
 > dis-moi où en est le projet. »* Vous reprenez exactement là où le travail s'est arrêté.
 > Le détail est à la [section 5](#5-reprendre-le-projet-avec-claude).
 
-> **À savoir avant de l'ouvrir au public.** Le paiement en ligne n'est pas encore branché : une
-> commande est enregistrée « en attente de paiement » et vous contactez le client. Les tarifs et
+> **À savoir avant de l'ouvrir au public.** Le paiement en ligne (Stripe) ne s'active qu'avec vos clés
+> dans le fichier `.env` ; sans elles, une commande reste « en attente de paiement » et vous la passez
+> vous-même à « payée » (la facture est alors émise). Les tarifs et
 > produits fournis sont des **exemples** : remplacez-les par les vôtres depuis l'administration.
 
 ---
@@ -63,6 +64,7 @@ avec le mot de passe actuel. Faites-le avant d'ouvrir le site au public.
 |---|---|
 | **Tarifs** | Prix de l'heure machine, frais de préparation, retrait des supports, prix minimum par pièce, pertes de matière, remises par quantité. |
 | **Machine** | Taille du plateau (elle limite aussi les pièces acceptées), largeur d'extrusion, périmètres, vitesse moyenne, temps perdu par couche, chauffe, densité des supports, et **correction de la durée** : si vos impressions durent 20 % de plus que l'estimation, mettez 1,2. |
+| **Vente** | Livraison (retrait gratuit et/ou envoi : forfait, tranches de poids, envoi offert dès un montant), TVA (franchise en base ou taux, prix saisis TTC), coordonnées du vendeur pour les factures, état du paiement en ligne. |
 | **Produits** | Ajouter un objet à la boutique, changer son prix ou sa description, le retirer de la vente (case « En vente ») ou le supprimer. |
 | **Matières** | Prix au kilo, densité, vitesse d'impression relative, description affichée au client. |
 | **Qualités** | Les hauteurs de couche proposées (rapide, standard, fin…). |

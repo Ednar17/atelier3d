@@ -60,3 +60,16 @@ Ne publiez jamais le site sans HTTPS : le mot de passe d'administration circuler
 - Le paiement en ligne n'est pas encore branché : une commande est enregistrée « en attente de
   paiement ».
 - Les tarifs et les produits fournis sont des exemples : remplacez-les depuis l'administration.
+
+## Paiement en ligne et e-mails (facultatif)
+
+Ajoutez ces lignes au fichier `.env` de ce dossier, puis relancez `docker compose up -d` :
+
+- **E-mails aux clients** : `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, et
+  `PUBLIC_URL` (l'adresse de votre site, pour les liens de suivi).
+- **Paiement par carte (Stripe)** : `STRIPE_SECRET_KEY` et `STRIPE_WEBHOOK_SECRET`, pris dans votre
+  compte Stripe ; déclarez chez Stripe l'adresse `https://VOTRE-DOMAINE/api/payments/webhook`.
+  Commencez par les clés de test et une commande d'essai.
+
+Sans ces lignes, le site fonctionne : pas d'e-mail, et les commandes se règlent hors ligne.
+TVA, frais d'envoi et coordonnées pour les factures se règlent dans l'administration, onglet **Vente**.

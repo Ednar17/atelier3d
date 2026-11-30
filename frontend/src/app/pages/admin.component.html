@@ -38,6 +38,7 @@
     <div class="chips admin-tabs" role="tablist">
       <button class="chip" data-tab="pricing" [class.active]="tab() === 'pricing'" (click)="open('pricing')">Tarifs</button>
       <button class="chip" data-tab="printer" [class.active]="tab() === 'printer'" (click)="open('printer')">Machine</button>
+      <button class="chip" data-tab="shop" [class.active]="tab() === 'shop'" (click)="open('shop')">Vente</button>
       @for (k of kinds; track k.kind) {
         <button class="chip" [attr.data-tab]="k.kind" [class.active]="tab() === k.kind" (click)="open(k.kind)">{{ k.label }}</button>
       }
@@ -97,6 +98,82 @@
         <div class="row wrap">
           <button id="add-tier" class="btn small" (click)="addTier()" [disabled]="s.pricing.discounts.length >= 10">Ajouter une tranche</button>
           <button id="save-pricing" class="btn primary" (click)="savePricing()" [disabled]="busy()">Enregistrer les tarifs</button>
+        </div>
+      </section>
+    }
+
+    @if (tab() === 'shop') {
+      <section class="admin-card" id="admin-shop">
+        <h2>Livraison</h2>
+        <div class="admin-grid">
+          <label class="field"><span><input id="s-pickup" type="checkbox" [checked]="s.shop.pickupEnabled" (change)="setShopFlag('pickupEnabled', $any($event.target).checked)" /> Retrait à l’atelier (gratuit)</span></label>
+          <label class="field"><span><input id="s-shipping" type="checkbox" [checked]="s.shop.shippingEnabled" (change)="setShopFlag('shippingEnabled', $any($event.target).checked)" /> Envoi</span></label>
+          <label class="field">Forfait d’envoi (€)
+            <input id="s-flat" type="number" min="0" step="0.01" [value]="centsToEuros(s.shop.shippingFlatCents)" (change)="setShopPrice('shippingFlatCents', $any($event.target).value)" />
+            <span class="muted small">Sans tranche, ou au-delà de la dernière tranche de poids.</span>
+          </label>
+          <label class="field">Envoi offert dès (€)
+            <input id="s-free" type="number" min="0" step="0.01" [value]="centsToEuros(s.shop.freeShippingOverCents)" (change)="setShopPrice('freeShippingOverCents', $any($event.target).value)" />
+            <span class="muted small">Montant des articles. 0 : jamais offert.</span>
+          </label>
+        </div>
+        <h3>Tranches selon le poids estimé de la commande</h3>
+        <table class="admin-table" id="shipping-tiers">
+          <thead><tr><th>Jusqu’à (g)</th><th>Prix (€)</th><th></th></tr></thead>
+          <tbody>
+            @for (t of s.shop.shippingTiers; track $index) {
+              <tr>
+                <td><input class="tier-grams" type="number" min="1" step="1" [value]="t[0]" (change)="setShippingTier($index, 0, $any($event.target).value)" /></td>
+                <td><input class="tier-price" type="number" min="0" step="0.01" [value]="centsToEuros(t[1])" (change)="setShippingTier($index, 1, $any($event.target).value)" /></td>
+                <td><button class="btn small ghost shipping-tier-remove" (click)="removeShippingTier($index)">Retirer</button></td>
+              </tr>
+            } @empty {
+              <tr><td colspan="3" class="muted">Aucune tranche : le forfait s’applique.</td></tr>
+            }
+          </tbody>
+        </table>
+        <button id="add-shipping-tier" class="btn small" (click)="addShippingTier()" [disabled]="s.shop.shippingTiers.length >= 10">Ajouter une tranche</button>
+
+        <h3>TVA</h3>
+        <div class="admin-grid">
+          <label class="field">Régime
+            <select #vatMode id="s-vat-mode" (change)="setVat($any($event.target).value, vatRate.value)">
+              <option value="franchise" [selected]="s.shop.vatMode === 'franchise'">Franchise en base (pas de TVA)</option>
+              <option value="rate" [selected]="s.shop.vatMode === 'rate'">TVA au taux ci-contre</option>
+            </select>
+            <span class="muted small">Franchise : la mention « TVA non applicable, art. 293 B du CGI » figure sur les factures.</span>
+          </label>
+          <label class="field">Taux de TVA (%)
+            <input #vatRate id="s-vat-rate" type="number" min="0" max="30" step="0.1" [value]="s.shop.vatRate" (change)="setVat(vatMode.value, $any($event.target).value)" />
+            <span class="muted small">Les prix saisis dans l’administration sont TTC.</span>
+          </label>
+        </div>
+
+        <h3>Vendeur (figure sur les factures)</h3>
+        <div class="admin-grid">
+          <label class="field">Raison sociale
+            <input id="s-seller-name" type="text" maxlength="120" [value]="s.shop.sellerName" (change)="setShopText('sellerName', $any($event.target).value)" />
+          </label>
+          <label class="field">SIRET (14 chiffres)
+            <input id="s-seller-siret" type="text" inputmode="numeric" maxlength="20" [value]="s.shop.sellerSiret" (change)="setShopText('sellerSiret', $any($event.target).value)" />
+          </label>
+          <label class="field">N° de TVA intracommunautaire (facultatif)
+            <input id="s-seller-vat" type="text" maxlength="20" [value]="s.shop.sellerVatNumber" (change)="setShopText('sellerVatNumber', $any($event.target).value)" />
+          </label>
+          <label class="field">Adresse
+            <textarea id="s-seller-address" rows="3" maxlength="300" [value]="s.shop.sellerAddress" (change)="setShopText('sellerAddress', $any($event.target).value)"></textarea>
+          </label>
+        </div>
+        <p class="muted small" id="invoice-next">Prochaine facture : n° {{ s.shop.invoiceNext }} (attribué au passage d’une commande à « payée », sans trou).</p>
+
+        <h3>Paiement en ligne</h3>
+        @if (s.shop.paymentEnabled) {
+          <p class="notice" id="payment-state">Actif ({{ s.shop.paymentProvider }}) : le client paie sur la page sécurisée du prestataire ; la commande passe « payée » à sa confirmation signée.</p>
+        } @else {
+          <p class="notice warn" id="payment-state">Désactivé : aucune clé de prestataire dans le fichier .env. Les commandes se règlent hors ligne et vous les passez vous-même à « payée ».</p>
+        }
+        <div class="row wrap">
+          <button id="save-shop" class="btn primary" (click)="saveShop()" [disabled]="busy()">Enregistrer les règles de vente</button>
         </div>
       </section>
     }
@@ -188,6 +265,16 @@
                   Client : {{ order.customerName || 'nom non précisé' }} — <a class="customer-email" [href]="'mailto:' + order.customerEmail">{{ order.customerEmail }}</a>
                 } @else {
                   <span class="muted">Commande passée avant la saisie des coordonnées.</span>
+                }
+              </p>
+              <p class="small delivery-info">
+                @if (order.deliveryMode === 'shipping') {
+                  <b>Envoi</b> ({{ euro(order.shippingCents) }}) à {{ order.shipName }}, <span class="pre ship-address">{{ order.shipAddress }}</span>, {{ order.shipPostcode }} {{ order.shipCity }} {{ order.shipCountry }}
+                } @else {
+                  <b>Retrait à l’atelier</b>
+                }
+                @if (order.invoiceNumber !== null) {
+                  — <a class="invoice-link" [href]="'facture/' + order.trackingToken" target="_blank" rel="noopener">Facture n° {{ order.invoiceNumber }}</a>
                 }
               </p>
               <p class="small"><span class="tag order-status" [attr.data-status]="order.status">{{ status(order.status) }}</span>

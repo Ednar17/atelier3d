@@ -6,5 +6,6 @@ export const routes: Routes = [
   { path: 'boutique', title: 'Atelier 3D — Boutique', loadComponent: () => import('./pages/boutique.component').then((m) => m.BoutiqueComponent) },
   { path: 'admin', title: 'Atelier 3D — Administration', loadComponent: () => import('./pages/admin.component').then((m) => m.AdminComponent) },
   { path: 'suivi/:token', title: 'Atelier 3D — Suivi de commande', loadComponent: () => import('./pages/suivi.component').then((m) => m.SuiviComponent) },
+  { path: 'facture/:token', title: 'Atelier 3D — Facture', loadComponent: () => import('./pages/facture.component').then((m) => m.FactureComponent) },
   { path: '**', redirectTo: '' },
 ];

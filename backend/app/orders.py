@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import secrets
+from dataclasses import asdict
 
 from sqlalchemy.orm import Session
 
@@ -9,7 +10,8 @@ from .catalog import Catalog
 from .models import Order, OrderLine
 from .pricing import Estimate, estimate_fdm
 from .tracking import new_tracking_token, record
-from .schemas import Geometry, OrderCreateRequest, OrderLineOut, OrderQuote, OrderRequest, PrintItem, PrintOptions, ProductItem
+from .shop import shipping_fee, vat_breakdown
+from .schemas import VatOut, Geometry, OrderCreateRequest, OrderLineOut, OrderQuote, OrderRequest, PrintItem, PrintOptions, ProductItem
 
 
 class OrderError(Exception):
@@ -51,15 +53,15 @@ def estimate_print(catalog: Catalog, geometry: Geometry, options: PrintOptions, 
     )
 
 
-def _product_line(catalog: Catalog, item: ProductItem, at: str) -> OrderLineOut:
+def _product_line(catalog: Catalog, item: ProductItem, at: str) -> tuple[OrderLineOut, float]:
     product = _pick(catalog, "products", item.id, f"{at}id")  # le catalogue ne contient que les produits actifs
     color = _pick(catalog, "colors", item.color, f"{at}color")
     return OrderLineOut(type="product", name=product.name, details=color.name, qty=item.qty,
                         unit_cents=product.price_cents, fee_cents=0,
-                        total_cents=product.price_cents * item.qty, verified=True)
+                        total_cents=product.price_cents * item.qty, verified=True), product.weight_grams * item.qty
 
 
-def _print_line(catalog: Catalog, item: PrintItem, at: str) -> OrderLineOut:
+def _print_line(catalog: Catalog, item: PrintItem, at: str) -> tuple[OrderLineOut, float]:
     est = estimate_print(catalog, item.geometry, item.options, item.qty, at)
     material = catalog.find("materials", item.options.material)
     quality = catalog.find("qualities", item.options.quality)
@@ -71,18 +73,29 @@ def _print_line(catalog: Catalog, item: PrintItem, at: str) -> OrderLineOut:
         # Les mesures viennent du navigateur : avant tout encaissement réel elles doivent
         # être recalculées côté serveur à partir du fichier envoyé (voir docs/ARCHITECTURE.md).
         verified=False,
-    )
+    ), est.grams * item.qty
 
 
 def quote_order(catalog: Catalog, order: OrderRequest) -> OrderQuote:
-    lines = [
+    priced = [
         _product_line(catalog, item, f"items[{i}].") if isinstance(item, ProductItem)
         else _print_line(catalog, item, f"items[{i}].")
         for i, item in enumerate(order.items)
     ]
+    lines = [line for line, _ in priced]
+    weight = sum(grams for _, grams in priced)
+    items_cents = sum(line.total_cents for line in lines)
+    shop = catalog.shop
+    mode = order.delivery.mode if order.delivery else ("pickup" if shop.pickup_enabled else "shipping")
+    if not (shop.pickup_enabled if mode == "pickup" else shop.shipping_enabled):
+        raise OrderError("Ce mode de livraison n'est pas proposé.", "delivery.mode")
+    shipping = shipping_fee(mode, weight, items_cents, flat_cents=shop.shipping_flat_cents, tiers=shop.shipping_tiers,
+                            free_over_cents=shop.free_shipping_over_cents)
+    total = items_cents + shipping
     return OrderQuote(
-        lines=lines,
-        total_cents=sum(line.total_cents for line in lines),
+        lines=lines, items_cents=items_cents, delivery_mode=mode, shipping_cents=shipping,
+        weight_grams=round(weight), total_cents=total,
+        vat=VatOut(**asdict(vat_breakdown(total, shop.vat_mode, shop.vat_rate))),
         needs_review=any(not line.verified for line in lines),
     )
 
@@ -90,9 +103,16 @@ def quote_order(catalog: Catalog, order: OrderRequest) -> OrderQuote:
 def create_order(session: Session, catalog: Catalog, request: OrderCreateRequest) -> tuple[Order, OrderQuote]:
     """Prépare la commande au prix recalculé. L'appelant valide la transaction (commit)."""
     quote = quote_order(catalog, request)
+    address = request.delivery.address
     order = Order(total_cents=quote.total_cents, currency=quote.currency, needs_review=quote.needs_review,
                   customer_email=request.contact.email, customer_name=request.contact.name,
-                  tracking_token=new_tracking_token())
+                  tracking_token=new_tracking_token(), delivery_mode=quote.delivery_mode,
+                  shipping_cents=quote.shipping_cents, vat_mode=quote.vat.mode, vat_rate=quote.vat.rate,
+                  vat_cents=quote.vat.vat_cents)
+    if address is not None:
+        order.ship_name, order.ship_postcode, order.ship_city, order.ship_country = (
+            address.name, address.postcode, address.city, address.country)
+        order.ship_address = "\n".join(part for part in (address.line1, address.line2) if part)
     order.lines = [
         OrderLine(**line.model_dump(), spec=item.model_dump(mode="json", by_alias=True))
         for line, item in zip(quote.lines, request.items, strict=True)

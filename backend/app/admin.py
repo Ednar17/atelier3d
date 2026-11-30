@@ -20,7 +20,7 @@ from .account import AccountError, Credentials, change_credentials, check_login,
 from .admin_auth import COOKIE, MIN_PASSWORD_LENGTH, issue_token, token_is_valid
 from .catalog import CatalogCache
 from .files import FileStore
-from .models import Color, Material, Order, OrderLine, PricingRules, PrinterSettings, Product, Quality
+from .models import Color, Material, Order, OrderLine, PricingRules, PrinterSettings, Product, Quality, ShopSettings
 from .schemas import MAX_BED, MAX_QTY, OrderLineOut, Ref, _In, _Out
 from .security import RateLimiter, same_origin
 from .settings import Settings
@@ -29,6 +29,7 @@ from .tracking import STATUSES, TRANSITIONS, TransitionError, advance
 log = logging.getLogger("atelier3d.admin")
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+_MULTILINE_CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f]")   # tout sauf le retour à la ligne
 MAX_CENTS = 10_000_00      # 10 000 € : garde-fou contre une faute de frappe
 ICONS = ("phone", "pot", "cable", "hook", "box", "bits", "lamp", "key", "")
 
@@ -137,6 +138,7 @@ class ProductIn(_Clean):
     description: _text(300, 0) = ""
     active: StrictBool = True
     position: Position | None = None
+    weight_grams: Annotated[StrictInt, Field(ge=0, le=100_000)] = 100    # pour les frais d'envoi
 
 
 # ── Sorties ────────────────────────────────────────────────────────────────
@@ -200,11 +202,68 @@ class AdminProduct(_Out):
     description: str
     active: bool
     position: int
+    weight_grams: int
+
+
+class ShippingTier(_In):
+    max_grams: Annotated[StrictInt, Field(ge=1, le=1_000_000)]
+    price_cents: Cents
+
+
+class ShopIn(_In):
+    """Règles de vente. Le compteur de factures n'est pas modifiable : la suite doit rester continue."""
+
+    @field_validator("seller_name", "seller_address", "seller_siret", "seller_vat_number", mode="before")
+    @classmethod
+    def strip_controls_keep_lines(cls, value):
+        # Comme _Clean, mais l'adresse garde ses retours à la ligne (elle s'imprime sur la facture).
+        return _MULTILINE_CONTROL.sub("", value).strip() if isinstance(value, str) else value
+
+    pickup_enabled: StrictBool
+    shipping_enabled: StrictBool
+    shipping_flat_cents: Cents
+    shipping_tiers: list[ShippingTier] = Field(max_length=10)
+    free_shipping_over_cents: Cents
+    vat_mode: Literal["franchise", "rate"]
+    vat_rate: float = Field(ge=0, le=30, allow_inf_nan=False)
+    seller_name: _text(120, 0)
+    seller_address: _text(300, 0)
+    seller_siret: Annotated[StrictStr, Field(pattern=r"^(\d{14})?$")]
+    seller_vat_number: Annotated[StrictStr, Field(pattern=r"^([A-Z]{2}[A-Z0-9]{2,13})?$")]
+
+    @model_validator(mode="after")
+    def coherent(self):
+        if not (self.pickup_enabled or self.shipping_enabled):
+            raise ValueError("au moins un mode de livraison doit rester proposé")
+        if self.vat_mode == "rate" and self.vat_rate <= 0:
+            raise ValueError("taux de TVA requis")
+        weights = [tier.max_grams for tier in self.shipping_tiers]
+        if len(set(weights)) != len(weights):
+            raise ValueError("deux tranches portent sur le même poids")
+        return self
+
+
+class ShopOut(_Out):
+    pickup_enabled: bool
+    shipping_enabled: bool
+    shipping_flat_cents: int
+    shipping_tiers: list[list[int]]
+    free_shipping_over_cents: int
+    vat_mode: str
+    vat_rate: float
+    seller_name: str
+    seller_address: str
+    seller_siret: str
+    seller_vat_number: str
+    invoice_next: int
+    payment_enabled: bool = False
+    payment_provider: str = ""
 
 
 class AdminState(_Out):
     pricing: PricingOut
     printer: PrinterOut
+    shop: ShopOut
     materials: list[AdminMaterial]
     qualities: list[AdminQuality]
     colors: list[AdminColor]
@@ -242,6 +301,16 @@ class AdminOrder(_Out):
     tracking_token: str
     events: list[AdminEvent]
     next: list[str] = []             # états où le gérant peut faire passer la commande
+    delivery_mode: str
+    shipping_cents: int
+    ship_name: str
+    ship_address: str
+    ship_postcode: str
+    ship_city: str
+    ship_country: str
+    vat_cents: int
+    invoice_number: int | None
+    payment_ref: str
     total_cents: int
     currency: str
     needs_review: bool
@@ -283,7 +352,7 @@ RESOURCES = (
 
 def build_admin_router(settings: Settings, get_session: Callable, catalog_cache: CatalogCache,
                        write_guards: Sequence, files: FileStore, schedule_mail: Callable,
-                       mail_enabled: Callable[[], bool]) -> APIRouter:
+                       mail_enabled: Callable[[], bool], payment_provider: Callable[[], str]) -> APIRouter:
     login_limit = RateLimiter(settings.admin_login_limit_per_minute, trust_proxy=settings.trust_proxy)
 
     def credentials(session: Session = Depends(get_session)) -> Credentials:
@@ -356,7 +425,7 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
         def ordered(model):
             return session.scalars(select(model).order_by(model.position, model.id)).all()
 
-        return AdminState(pricing=_pricing_out(session.get(PricingRules, 1)),
+        return AdminState(pricing=_pricing_out(session.get(PricingRules, 1)), shop=shop_out(session.get(ShopSettings, 1)),
                           printer=PrinterOut.model_validate(session.get(PrinterSettings, 1)), materials=ordered(Material),
                           qualities=ordered(Quality), colors=ordered(Color), products=ordered(Product),
                           icons=[i for i in ICONS if i])
@@ -386,7 +455,7 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
                       background: BackgroundTasks, session: Session = Depends(get_session)):
         order = find_order(session, order_id)
         try:
-            event = advance(order, body.status, body.tracking_number)
+            event = advance(session, order, body.status, body.tracking_number)
         except TransitionError as error:
             raise HTTPException(409, str(error)) from error
         session.flush()
@@ -439,6 +508,22 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
         rules.discounts = sorted([tier.min_qty, tier.rate] for tier in body.discounts)
         out = _pricing_out(rules)
         saved(session, "modification", "des tarifs")
+        return out
+
+    def shop_out(shop: ShopSettings) -> ShopOut:
+        provider = payment_provider()
+        return ShopOut.model_validate(shop).model_copy(update={"payment_enabled": bool(provider), "payment_provider": provider})
+
+    # ── Vente : livraison, TVA, vendeur ──
+    @router.put("/shop", response_model=ShopOut, dependencies=writes)
+    def update_shop(body: ShopIn, session: Session = Depends(get_session)):
+        shop = session.get(ShopSettings, 1)
+        values = body.model_dump()
+        values["shipping_tiers"] = sorted([t["max_grams"], t["price_cents"]] for t in values["shipping_tiers"])
+        for name, value in values.items():
+            setattr(shop, name, value)
+        out = shop_out(shop)
+        saved(session, "modification", "des règles de vente")
         return out
 
     # ── Machine ──

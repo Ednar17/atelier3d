@@ -39,6 +39,10 @@ class Settings:
     # Adresse publique du site, pour les liens des e-mails (https://mon-atelier.fr). Vide : celle de la requête.
     public_url: str = ""
     track_limit_per_minute: int = 60
+    # Paiement en ligne par page hébergée. Sans les deux clés : désactivé (paiement hors ligne).
+    payment_provider: str = "stripe"
+    stripe_secret_key: str = ""
+    stripe_webhook_secret: str = ""
 
 
 def load_settings() -> Settings:
@@ -69,4 +73,7 @@ def load_settings() -> Settings:
         else defaults.smtp_security,
         public_url=env.get("PUBLIC_URL", "").strip(),
         track_limit_per_minute=int(env.get("TRACK_LIMIT_PER_MINUTE", defaults.track_limit_per_minute)),
+        payment_provider=env.get("PAYMENT_PROVIDER", "").strip().lower() or defaults.payment_provider,
+        stripe_secret_key=env.get("STRIPE_SECRET_KEY", "").strip(),
+        stripe_webhook_secret=env.get("STRIPE_WEBHOOK_SECRET", "").strip(),
     )

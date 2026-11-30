@@ -17,9 +17,16 @@ export interface AdminPrinter {
 export type AdminItem = { id: string; position: number } & Record<string, string | number | boolean>;
 export type AdminKind = 'materials' | 'qualities' | 'colors' | 'products';
 
+/** Règles de vente : livraison, TVA, vendeur. invoiceNext et paiement : lecture seule. */
+export interface AdminShop {
+  pickupEnabled: boolean; shippingEnabled: boolean; shippingFlatCents: number; shippingTiers: [number, number][];
+  freeShippingOverCents: number; vatMode: 'franchise' | 'rate'; vatRate: number; sellerName: string; sellerAddress: string;
+  sellerSiret: string; sellerVatNumber: string; invoiceNext: number; paymentEnabled: boolean; paymentProvider: string;
+}
 export interface AdminState {
   pricing: AdminPricing;
   printer: AdminPrinter;
+  shop: AdminShop;
   materials: AdminItem[]; qualities: AdminItem[]; colors: AdminItem[]; products: AdminItem[];
   icons: string[];
 }
@@ -31,6 +38,8 @@ export interface AdminOrder {
   id: string; status: string; totalCents: number; currency: string; needsReview: boolean;
   customerEmail: string; customerName: string; createdAt: string; lines: AdminOrderLine[];
   note: string; trackingNumber: string; trackingToken: string; events: AdminEvent[]; next: string[];
+  deliveryMode: string; shippingCents: number; shipName: string; shipAddress: string; shipPostcode: string;
+  shipCity: string; shipCountry: string; vatCents: number; invoiceNumber: number | null; paymentRef: string;
 }
 export interface AdminOrders {
   total: number; orders: AdminOrder[]; mailEnabled: boolean; statuses: { code: string; label: string }[];
@@ -59,6 +68,13 @@ export class AdminService {
     return this.http.put<AdminOrder>(`api/admin/orders/${encodeURIComponent(id)}/note`, { note });
   }
   savePricing(pricing: AdminPricing): Observable<AdminPricing> { return this.http.put<AdminPricing>('api/admin/pricing', pricing); }
+  /** Envoie les règles de vente (sans le compteur de factures ni l'état du paiement, non modifiables). */
+  saveShop(shop: AdminShop): Observable<AdminShop> {
+    const { invoiceNext: _next, paymentEnabled: _enabled, paymentProvider: _provider, shippingTiers, ...rules } = shop;
+    return this.http.put<AdminShop>('api/admin/shop', {
+      ...rules, shippingTiers: shippingTiers.map(([maxGrams, priceCents]) => ({ maxGrams, priceCents })),
+    });
+  }
   savePrinter(printer: AdminPrinter): Observable<AdminPrinter> { return this.http.put<AdminPrinter>('api/admin/printer', printer); }
 
   save(kind: AdminKind, id: string, body: Record<string, unknown>): Observable<AdminItem> {
