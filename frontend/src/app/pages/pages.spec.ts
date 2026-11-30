@@ -760,6 +760,42 @@ describe('page de devis', () => {
     fixture.destroy();
   });
 
+  it('signale un maillage ouvert, des parois fines ou une unité douteuse, sans bloquer le prix', async () => {
+    const { fixture, c, quote } = await open();
+    expect(c.warnings()).toEqual([]);                // rien de chargé
+    c.loadDemo();
+    await quote();
+    expect(c.warnings()).toEqual([]);
+    expect(fixture.nativeElement.querySelector('#mesh-warnings')).toBeNull();
+
+    const holed = new Uint8Array(stlCube(30)).slice(0, 84 + 11 * 50);     // un triangle en moins
+    new DataView(holed.buffer).setUint32(80, 11, true);
+    await c.openFile(new File([holed], 'troue.stl'));
+    expect(c.holes()).toBe(3);
+    expect(c.warnings().length).toBe(1);
+    await quote();
+    expect(fixture.nativeElement.querySelector('#mesh-warnings').textContent).toContain('arêtes ouvertes : 3');
+    expect(c.estimate()).not.toBeNull();             // prévenu, pas bloqué
+
+    await c.openFile(new File([stlCube(1)], 'mini.stl'));
+    expect(c.holes()).toBe(0);
+    expect(c.warnings().map((w) => w.split(' ')[0])).toEqual(['Parois', 'Pièce']);
+    c.setUnit(event('in'));
+    expect(c.dims()).toBe('25,4 × 25,4 × 25,4 mm');
+    expect(c.warnings()).toEqual([]);
+    c.setUnit(event('cm'));
+    expect(c.dims()).toBe('10,0 × 10,0 × 10,0 mm');
+    c.setUnit(event('toString'));                    // valeur inconnue : millimètres
+    expect(c.unit()).toBe('mm');
+    c.setUnit(event('cm'));
+    await c.openFile(new File([stlCube(30)], 'suivant.stl'));
+    expect(c.unit()).withContext('un nouveau fichier repart en millimètres').toBe('mm');
+
+    c.holes.set(null);                               // fichier trop détaillé pour être contrôlé
+    expect(c.warnings()).toEqual(['Fichier très détaillé : la fermeture du maillage n’a pas pu être contrôlée.']);
+    fixture.destroy();
+  });
+
   it('affiche un message générique si la lecture échoue sans explication', async () => {
     const { fixture, c } = await open();
     const odd = new File(['x'], 'etrange.stl');

@@ -45,7 +45,7 @@ Traits pleins : **ce qui existe et est testé aujourd'hui**. Traits pointillés 
 | Partie | Rôle | Où |
 |---|---|---|
 | Front Angular | Affichage, visionneuse 3D, panier. Ne calcule **aucun prix**. | `frontend/src/app` |
-| Moteur géométrique | Volume, surface, surplombs, colonnes de support, orientation automatique. Fonctions pures. | `frontend/src/app/core/geometry.ts` |
+| Moteur géométrique | Volume, surface, surplombs, colonnes de support, orientation automatique, contrôle de fermeture du maillage. Fonctions pures. | `frontend/src/app/core/geometry.ts` |
 | Worker STEP | Lit les fichiers STEP hors du fil principal, avec sa propre politique de sécurité. | `frontend/public/occt/step-worker.js` |
 | API FastAPI | Catalogue, devis, chiffrage et enregistrement des commandes. | `backend/app/main.py` |
 | Moteur de prix | Matière, temps machine, supports, remises. Fonctions pures, centimes entiers. | `backend/app/pricing.py` |

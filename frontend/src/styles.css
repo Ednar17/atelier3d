@@ -31,6 +31,8 @@ button, input, select { font: inherit; color: inherit; }
 .small { font-size: 13px; }
 .mono { font-family: var(--mono); }
 .error { color: var(--danger); font-size: 13px; margin-top: 8px; }
+.warnings { margin: 8px 0 0; padding-left: 18px; color: #ffc46b; font-size: 13px; }
+.warnings li + li { margin-top: 4px; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .row.center { justify-content: center; flex-wrap: wrap; }
 .row.wrap { flex-wrap: wrap; justify-content: flex-start; }

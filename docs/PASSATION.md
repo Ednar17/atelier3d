@@ -97,6 +97,23 @@ qui ne se déclenche que sur une étiquette `v…`.
 la télécharge chez le client, il faut soit rendre le paquet public (réglages du paquet sur GitHub),
 soit que le client se connecte au registre (`docker login ghcr.io`) avec un compte autorisé.
 
+## 4 bis. Contrôle des pièces déposées (30 novembre 2026, branche `controle-pieces-deposees`)
+
+Ajouté à la demande du client, dont la première question a été « as-tu testé d'ajouter un fichier 3D ? » :
+
+- **Formats 3MF et OBJ**, en plus de STL et STEP (`loaders.ts`, lecteurs fournis par three.js).
+  Un fichier à plusieurs pièces est fusionné, chaque pièce à sa position.
+- **Unité du fichier** (millimètres, centimètres, pouces) : STL et OBJ ne la précisent pas. Le choix
+  repart en millimètres à chaque nouveau fichier. L'unité inscrite dans un 3MF n'est pas lue.
+- **Avertissements, jamais bloquants** (`warnings` dans `home.component.ts`) : maillage non fermé
+  (`openEdges` dans `geometry.ts`), parois très fines, pièce minuscule (unité douteuse).
+  Le refus d'une pièce plus grande que le plateau existait déjà.
+- **Limite assumée** : l'épaisseur des parois est une moyenne (2 × volume ÷ surface), pas une mesure
+  locale ; une pièce massive avec une seule zone fine n'est pas signalée. La fermeture du maillage
+  n'est pas contrôlée au-delà d'un million de triangles (le message le dit).
+- **Non vérifié** : un 3MF sorti d'un vrai trancheur (seul un 3MF minimal fabriqué pour le test a été
+  lu) ; les scénarios Gherkin du 3MF (testé au niveau unitaire seulement) ; la CI sur cette branche.
+
 ## 5. Pièges rencontrés
 
 - **Node** : Angular 22 exige Node ≥ 22.22. Sur le poste d'origine, Node 18 reste la version par

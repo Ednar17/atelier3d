@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { analyze, autoOrient, centerInPlace, transform } from './geometry';
+import { analyze, autoOrient, centerInPlace, openEdges, transform } from './geometry';
 
 // ── Maillages d'essai construits à la main ──
 function box(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): Float32Array {
@@ -165,5 +165,32 @@ describe('orientation automatique — cas limites', () => {
     const down = autoOrient(new Float32Array([...flat, ...degenerate]));
     expect(down.every(Number.isFinite)).toBeTrue();
     expect(Math.hypot(...down)).toBeCloseTo(1, 5);
+  });
+});
+
+describe('contrôle du maillage', () => {
+  it('ne trouve aucune arête ouverte sur un volume fermé, même fait de plusieurs pièces', () => {
+    expect(openEdges(box(0, 0, 0, 10, 10, 10))).toBe(0);
+    expect(openEdges(tee())).toBe(0);
+  });
+
+  it('compte les arêtes laissées ouvertes par un triangle manquant', () => {
+    expect(openEdges(box(0, 0, 0, 10, 10, 10).slice(9))).toBe(3);
+  });
+
+  it('ignore un triangle écrasé, qui ne ferme ni n’ouvre rien', () => {
+    const flat = new Float32Array([0, 0, 0, 0, 0, 0, 5, 5, 5]);
+    expect(openEdges(concat(box(0, 0, 0, 10, 10, 10), flat))).toBe(0);
+  });
+
+  it('soude les sommets à la tolérance demandée', () => {
+    const cube = box(0, 0, 0, 10, 10, 10);
+    cube[0] += 0.0002;                               // bruit d'arrondi d'un export
+    expect(openEdges(cube)).toBe(0);
+    expect(openEdges(cube, 1e-5)).toBeGreaterThan(0);
+  });
+
+  it('renonce au-delà de la taille maximale plutôt que de figer le navigateur', () => {
+    expect(openEdges(box(0, 0, 0, 10, 10, 10), 1e-3, 11)).toBeNull();
   });
 });

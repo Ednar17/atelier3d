@@ -2,7 +2,7 @@
 
 Un site pour vendre de l'impression 3D en ligne :
 
-- **Devis immédiat** — le client dépose son fichier 3D (STL, STEP ou STP), le tourne, voit les
+- **Devis immédiat** — le client dépose son fichier 3D (STL, STEP, 3MF ou OBJ), le tourne, voit les
   supports nécessaires et obtient son prix tout de suite.
 - **Boutique** — des objets déjà au catalogue, à commander dans la couleur de son choix.
 - **Administration** — vous réglez vous-même vos tarifs, vos matières, vos couleurs et vos

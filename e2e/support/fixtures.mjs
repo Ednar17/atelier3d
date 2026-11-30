@@ -25,6 +25,22 @@ export function stlCube(size) {
 
 export const stlFile = (size, name = `cube-${size}mm.stl`) => ({ name, mimeType: 'model/stl', buffer: stlCube(size) });
 
+/** Le même cube au format OBJ (texte), faces à quatre côtés. */
+export function objFile(size) {
+  const [a, b] = [-size / 2, size / 2];
+  const v = [[a, a, 0], [b, a, 0], [b, b, 0], [a, b, 0], [a, a, size], [b, a, size], [b, b, size], [a, b, size]];
+  const f = [[1, 4, 3, 2], [5, 6, 7, 8], [1, 2, 6, 5], [2, 3, 7, 6], [3, 4, 8, 7], [4, 1, 5, 8]];
+  const text = [...v.map((p) => 'v ' + p.join(' ')), ...f.map((q) => 'f ' + q.join(' '))].join('\n');
+  return { name: `cube-${size}mm.obj`, mimeType: 'model/obj', buffer: Buffer.from(text) };
+}
+
+/** Cube de 20 mm auquel il manque un triangle : un maillage ouvert. */
+export function holedStlFile() {
+  const buffer = Buffer.from(stlCube(20).subarray(0, 84 + 11 * 50));
+  buffer.writeUInt32LE(11, 80);
+  return { name: 'cube-troue.stl', mimeType: 'model/stl', buffer };
+}
+
 // Cube de 10 mm au format STEP, fabriqué par e2e/tools/make-example.mjs et versionné ici :
 // les tests ne dépendent d'aucun fichier caché dans node_modules.
 export const stepFile = () => ({
