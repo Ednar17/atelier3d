@@ -33,6 +33,14 @@ services:
       TRUST_PROXY: ${TRUST_PROXY:-0}
       # Fichiers 3D envoyés avec les commandes (taille maximale en Mo, réglable dans .env).
       UPLOAD_MAX_MB: ${UPLOAD_MAX_MB:-100}
+      # E-mails au client (facultatif) : voir .env.example.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURITY: ${SMTP_SECURITY:-starttls}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      PUBLIC_URL: ${PUBLIC_URL:-}
     ports:
       # Accessible depuis ce seul ordinateur. Pour ouvrir le site au réseau ou à Internet,
       # placez-le derrière un proxy HTTPS : voir LISEZMOI.md.

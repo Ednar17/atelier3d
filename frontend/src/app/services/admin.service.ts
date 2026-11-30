@@ -25,11 +25,16 @@ export interface AdminState {
 }
 /** Ligne de commande vue par l'administrateur : hasFile faux pour une impression = fichier à demander au client. */
 export interface AdminOrderLine extends OrderLine { id: number; fileName: string; fileSize: number; hasFile: boolean }
+/** emailStatus : sent, failed, disabled (SMTP non configuré) ou vide (envoi en cours). */
+export interface AdminEvent { status: string; at: string; emailStatus: string }
 export interface AdminOrder {
   id: string; status: string; totalCents: number; currency: string; needsReview: boolean;
   customerEmail: string; customerName: string; createdAt: string; lines: AdminOrderLine[];
+  note: string; trackingNumber: string; trackingToken: string; events: AdminEvent[]; next: string[];
 }
-export interface AdminOrders { total: number; orders: AdminOrder[] }
+export interface AdminOrders {
+  total: number; orders: AdminOrder[]; mailEnabled: boolean; statuses: { code: string; label: string }[];
+}
 /** Compte connecté. provisional : identifiants de départ encore en place, à remplacer. */
 export interface AdminAccount { authenticated: boolean; username: string; provisional: boolean }
 export interface AccountChange { currentPassword: string; username: string; newPassword?: string }
@@ -44,7 +49,15 @@ export class AdminService {
   saveAccount(change: AccountChange): Observable<AdminAccount> { return this.http.put<AdminAccount>('api/admin/account', change); }
   logout(): Observable<void> { return this.http.post<void>('api/admin/logout', {}); }
   state(): Observable<AdminState> { return this.http.get<AdminState>('api/admin/state'); }
-  orders(): Observable<AdminOrders> { return this.http.get<AdminOrders>('api/admin/orders'); }
+  orders(status = ''): Observable<AdminOrders> {
+    return this.http.get<AdminOrders>('api/admin/orders', status ? { params: { status } } : {});
+  }
+  setStatus(id: string, status: string, trackingNumber: string): Observable<AdminOrder> {
+    return this.http.put<AdminOrder>(`api/admin/orders/${encodeURIComponent(id)}/status`, { status, trackingNumber });
+  }
+  setNote(id: string, note: string): Observable<AdminOrder> {
+    return this.http.put<AdminOrder>(`api/admin/orders/${encodeURIComponent(id)}/note`, { note });
+  }
   savePricing(pricing: AdminPricing): Observable<AdminPricing> { return this.http.put<AdminPricing>('api/admin/pricing', pricing); }
   savePrinter(printer: AdminPrinter): Observable<AdminPrinter> { return this.http.put<AdminPrinter>('api/admin/printer', printer); }
 

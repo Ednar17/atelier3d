@@ -1,0 +1,133 @@
+"""Suivi des commandes : états, transitions permises, historique et e-mails au client.
+
+Le serveur seul décide des transitions. Tant que le paiement en ligne n'est pas branché, c'est
+le gérant qui passe une commande à « payée ». Chaque changement est horodaté dans `order_events`.
+
+Les e-mails partent APRÈS la validation en base, en tâche de fond : ils ne peuvent ni faire échouer
+ni ralentir l'enregistrement. Le résultat (envoyé, échec, envoi désactivé) est noté sur l'événement,
+donc visible du gérant ; un échec est aussi journalisé.
+"""
+import logging
+import secrets
+from datetime import UTC, datetime
+
+from sqlalchemy.orm import Session, sessionmaker
+
+from .mailer import Mailer
+from .models import Order, OrderEvent
+
+log = logging.getLogger("atelier3d.tracking")
+
+STATUSES = {
+    "pending_payment": "En attente de paiement",
+    "paid": "Payée",
+    "printing": "En impression",
+    "shipped": "Expédiée",
+    "ready": "Prête à retirer",
+    "done": "Terminée",
+    "cancelled": "Annulée",
+}
+TRANSITIONS = {
+    "pending_payment": ("paid", "cancelled"),
+    "paid": ("printing", "cancelled"),
+    "printing": ("shipped", "ready", "cancelled"),
+    "shipped": ("done",),
+    "ready": ("done",),
+    "done": (),
+    "cancelled": (),
+}
+# Phrase de l'e-mail pour chaque état atteint.
+MESSAGES = {
+    "pending_payment": "Nous avons bien reçu votre commande. Elle est en attente de paiement : "
+                       "nous revenons vers vous pour le règlement.",
+    "paid": "Votre paiement est enregistré. Votre commande va passer en fabrication.",
+    "printing": "Votre commande est en cours d'impression.",
+    "shipped": "Votre commande a été expédiée.",
+    "ready": "Votre commande est prête : vous pouvez venir la retirer à l'atelier.",
+    "done": "Votre commande est terminée. Merci pour votre confiance !",
+    "cancelled": "Votre commande a été annulée. Contactez-nous si c'est une erreur.",
+}
+
+
+class TransitionError(Exception):
+    pass
+
+
+def new_tracking_token() -> str:
+    """Jeton de la page de suivi : 32 caractères aléatoires, impossible à deviner ou à énumérer."""
+    return secrets.token_urlsafe(24)
+
+
+def record(order: Order, status: str, now: datetime | None = None) -> OrderEvent:
+    """Ajoute un événement à l'historique (l'appelant valide la transaction)."""
+    event = OrderEvent(status=status, at=now or datetime.now(UTC))
+    order.events.append(event)
+    return event
+
+
+def advance(order: Order, status: str, tracking_number: str = "") -> OrderEvent:
+    """Fait passer la commande à l'état demandé, si la transition est permise."""
+    if status not in TRANSITIONS.get(order.status, ()):
+        raise TransitionError(f"Passage de « {STATUSES.get(order.status, order.status)} » à "
+                              f"« {STATUSES.get(status, status)} » impossible.")
+    order.status = status
+    if status == "shipped" and tracking_number:
+        order.tracking_number = tracking_number
+    return record(order, status)
+
+
+def tracking_url(base_url: str, order: Order) -> str:
+    return f"{base_url.rstrip('/')}/suivi/{order.tracking_token}"
+
+
+def compose(order: Order, status: str, base_url: str) -> tuple[str, str]:
+    """(objet, corps) de l'e-mail. L'objet ne contient que du texte fixe et le numéro court
+    (hexadécimal) : rien de ce que le client a saisi ne peut atteindre un en-tête."""
+    short = order.id[:8].upper()
+    subject = f"Atelier 3D - commande {short} : {STATUSES[status].lower()}"
+    lines = [f"  - {line.qty} x {line.name} ({line.details}) : {_euros(line.total_cents)}"
+             for line in sorted(order.lines, key=lambda line: line.id)]
+    body = [
+        "Bonjour,",
+        "",
+        MESSAGES[status],
+    ]
+    if status == "shipped" and order.tracking_number:
+        body.append(f"Numéro de suivi du transporteur : {order.tracking_number}")
+    body += [
+        "",
+        f"Commande {short}",
+        *lines,
+        f"Total : {_euros(order.total_cents)}",
+        "",
+        "Suivez votre commande à tout moment à cette adresse (ne la partagez pas) :",
+        tracking_url(base_url, order),
+        "",
+        "L'équipe de l'atelier",
+    ]
+    return subject, "\n".join(body) + "\n"
+
+
+def _euros(amount_cents: int) -> str:
+    return f"{amount_cents // 100},{amount_cents % 100:02d} EUR"
+
+
+def notify(session_factory: sessionmaker[Session], mailer: Mailer, event_id: int, base_url: str) -> None:
+    """Tâche de fond : envoie l'e-mail d'un événement et note le résultat. Ne lève jamais."""
+    try:
+        with session_factory() as session:
+            event = session.get(OrderEvent, event_id)
+            order = event.order
+            if not mailer.enabled or not order.customer_email:
+                event.email_status = "disabled"
+            else:
+                subject, body = compose(order, event.status, base_url)
+                try:
+                    mailer.send(order.customer_email, subject, body)
+                    event.email_status = "sent"
+                except Exception:
+                    log.exception("e-mail non envoyé pour la commande %s", order.id[:8])
+                    event.email_status = "failed"
+            session.commit()
+    except Exception:
+        log.exception("suivi : impossible de noter le résultat de l'envoi (événement %s)", event_id)

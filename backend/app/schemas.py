@@ -4,6 +4,7 @@ Entrées : validation stricte (types exacts, bornes, champs inconnus refusés).
 Aucun schéma d'entrée ne contient de prix : le client ne peut pas en proposer.
 """
 import re
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
@@ -148,6 +149,27 @@ class OrderCreated(OrderQuote):
     status: str
     # Jeton d'envoi des fichiers 3D de la commande, remis une seule fois (None : rien à envoyer).
     upload_token: str | None = None
+    # Jeton de la page de suivi (/suivi/<jeton>) : à garder, il permet de voir la commande.
+    tracking_token: str
+
+
+class TrackingEvent(_Out):
+    status: str
+    label: str
+    at: datetime
+
+
+class TrackingOut(_Out):
+    """Page de suivi publique : état, lignes et total. Jamais l'e-mail, le nom ni la note interne."""
+    number: str
+    status: str
+    label: str
+    created_at: datetime
+    lines: list[OrderLineOut]
+    total_cents: int
+    currency: str
+    tracking_number: str
+    history: list[TrackingEvent]
 
 
 class TechnologyOut(_Out):

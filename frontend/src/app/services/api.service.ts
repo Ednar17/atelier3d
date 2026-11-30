@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import { Observable } from 'rxjs';
-import { AppConfig, Contact, OrderCreated, OrderItem, OrderQuote, PrintEstimate, PrintQuoteRequest } from '../core/models';
+import { AppConfig, Contact, OrderCreated, OrderItem, OrderQuote, PrintEstimate, PrintQuoteRequest, Tracking } from '../core/models';
 
 const CATALOGUE_ENTRY = 'atelier3d.catalogue.v';
 
@@ -59,6 +59,11 @@ export class ApiService {
 
   createOrder(items: OrderItem[], contact: Contact): Observable<OrderCreated> {
     return this.http.post<OrderCreated>('api/orders', { items, contact });
+  }
+
+  /** État d'une commande, par le jeton de sa page de suivi. */
+  track(token: string): Observable<Tracking> {
+    return this.http.get<Tracking>(`api/track/${encodeURIComponent(token)}`);
   }
 
   /** Envoie le fichier d'origine de la ligne « impression » n° index d'une commande qui vient d'être créée. */

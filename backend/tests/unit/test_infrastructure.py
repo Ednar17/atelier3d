@@ -261,3 +261,18 @@ def test_une_ancienne_base_est_mise_a_niveau_sans_perdre_ses_commandes(tmp_path)
         machine = connection.execute(text("SELECT bed_x, bed_y, bed_z, walls, time_factor FROM printer_settings")).one()
     assert tuple(machine) == (256, 256, 256, 3, 1.0)
     engine.dispose()
+
+
+def test_configuration_des_e_mails_et_du_suivi(monkeypatch):
+    for name, value in {"SMTP_HOST": " smtp.example.fr ", "SMTP_PORT": "465", "SMTP_USER": "atelier",
+                        "SMTP_PASSWORD": "valeur-de-test", "SMTP_FROM": "atelier@example.fr", "SMTP_SECURITY": "SSL",
+                        "PUBLIC_URL": "https://atelier.example.fr", "TRACK_LIMIT_PER_MINUTE": "12",
+                        "UPLOAD_DIR": "/srv/fichiers", "UPLOAD_MAX_MB": "50", "UPLOAD_LIMIT_PER_MINUTE": "4"}.items():
+        monkeypatch.setenv(name, value)
+    s = load_settings()
+    assert (s.smtp_host, s.smtp_port, s.smtp_user, s.smtp_from, s.smtp_security) == (
+        "smtp.example.fr", 465, "atelier", "atelier@example.fr", "ssl")
+    assert s.public_url == "https://atelier.example.fr" and s.track_limit_per_minute == 12
+    assert (str(s.upload_dir).replace("\\", "/"), s.upload_max_mb, s.upload_limit_per_minute) == ("/srv/fichiers", 50, 4)
+    monkeypatch.setenv("SMTP_SECURITY", "n'importe quoi")
+    assert load_settings().smtp_security == "starttls"          # valeur inconnue : la plus sûre

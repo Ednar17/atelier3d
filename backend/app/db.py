@@ -4,8 +4,9 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from .models import Base, Color, Material, PricingRules, PrinterSettings, Product, Quality
+from .models import Base, Color, Material, Order, PricingRules, PrinterSettings, Product, Quality
 from .pricing import cents
+from .tracking import new_tracking_token
 from .workshop import PRICING, PRINTER
 
 # Données de départ (exemples à ajuster). Insérées uniquement si la base est vide.
@@ -65,10 +66,14 @@ ADDED_COLUMNS = (
     ("orders", "upload_expires", text("ALTER TABLE orders ADD COLUMN upload_expires INTEGER NOT NULL DEFAULT 0")),
     ("order_lines", "file_key", text("ALTER TABLE order_lines ADD COLUMN file_key VARCHAR(64) NOT NULL DEFAULT ''")),
     ("order_lines", "file_name", text("ALTER TABLE order_lines ADD COLUMN file_name VARCHAR(120) NOT NULL DEFAULT ''")),
+    ("orders", "tracking_token", text("ALTER TABLE orders ADD COLUMN tracking_token VARCHAR(64) NOT NULL DEFAULT ''")),
+    ("orders", "note", text("ALTER TABLE orders ADD COLUMN note VARCHAR(1000) NOT NULL DEFAULT ''")),
+    ("orders", "tracking_number", text("ALTER TABLE orders ADD COLUMN tracking_number VARCHAR(100) NOT NULL DEFAULT ''")),
     ("order_lines", "file_size", text("ALTER TABLE order_lines ADD COLUMN file_size INTEGER NOT NULL DEFAULT 0")),
 )
 ADDED_INDEXES = (
     text("CREATE INDEX IF NOT EXISTS ix_orders_created_at ON orders (created_at)"),
+    text("CREATE INDEX IF NOT EXISTS ix_orders_tracking_token ON orders (tracking_token)"),
 )
 
 
@@ -105,6 +110,9 @@ def init_db(engine: Engine) -> sessionmaker[Session]:
                 waste_factor=PRICING.waste_factor,
                 discounts=[list(tier) for tier in PRICING.discounts],
             ))
+        # Commandes d'avant le suivi : chacune reçoit son jeton de page de suivi.
+        for order in session.scalars(select(Order).where(Order.tracking_token == "")):
+            order.tracking_token = new_tracking_token()
         if session.get(PrinterSettings, 1) is None:
             x, y, z = PRINTER.bed
             session.add(PrinterSettings(

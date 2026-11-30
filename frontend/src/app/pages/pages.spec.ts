@@ -1,6 +1,6 @@
 import { HttpTestingController } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Router, provideRouter } from '@angular/router';
+import { Router, provideRouter, withComponentInputBinding } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import * as THREE from 'three';
 import { AppComponent } from '../app.component';
@@ -12,8 +12,16 @@ import { ADMIN_STATE, CONFIG, ESTIMATE, flushConfig, httpTesting, stlCube, wait 
 import { AdminComponent } from './admin.component';
 import { BoutiqueComponent } from './boutique.component';
 import { HomeComponent } from './home.component';
+import { SuiviComponent } from './suivi.component';
 
 const QUOTE = { lines: [{ type: 'product', name: 'Crochet mural', details: 'Noir', qty: 2, unitCents: 490, feeCents: 0, totalCents: 980, verified: true }], totalCents: 980, currency: 'EUR', needsReview: false };
+const STATUSES = [
+  { code: 'pending_payment', label: 'En attente de paiement' }, { code: 'paid', label: 'Payée' },
+  { code: 'printing', label: 'En impression' }, { code: 'shipped', label: 'Expédiée' },
+  { code: 'ready', label: 'Prête à retirer' }, { code: 'done', label: 'Terminée' }, { code: 'cancelled', label: 'Annulée' },
+];
+const META = { mailEnabled: true, statuses: STATUSES };
+const FOLLOW = { note: '', trackingNumber: '', trackingToken: 'jeton-de-suivi-000000000000000', events: [], next: [] as string[] };
 const ITEM = { key: 'product:crochet:noir', name: 'Crochet mural', details: 'Noir', order: { type: 'product' as const, id: 'crochet', color: 'noir', qty: 2 } };
 
 function setup<T>(component: new (...args: never[]) => T): { fixture: ComponentFixture<T>; http: HttpTestingController; cart: CartService } {
@@ -138,11 +146,16 @@ describe('panneau du panier', () => {
     expect(text(fixture, '.cart-msg.bad')).toBe('Référence inconnue.');
 
     cart.checkout();
-    http.expectOne('api/orders').flush({ ...QUOTE, id: 'abcdef12-0000', status: 'pending_payment', needsReview: true });
+    http.expectOne('api/orders').flush({ ...QUOTE, id: 'abcdef12-0000', status: 'pending_payment', needsReview: true, trackingToken: 'jeton-de-suivi' });
     fixture.detectChanges();
     expect(text(fixture, '.order-id')).toBe('ABCDEF12');
     expect(text(fixture, '.order-total')).toContain('9,80');
     expect(text(fixture, '.cart-msg.ok')).toContain('contrôlées à réception');
+    const link = el.querySelector<HTMLAnchorElement>('.tracking-link')!;
+    expect(link.getAttribute('href')).toBe('/suivi/jeton-de-suivi');
+    cart.open.set(true);
+    link.click();
+    expect(cart.open()).withContext('le panier se ferme en suivant le lien').toBeFalse();
     expect(el.querySelector('#order-email')).withContext('panier vidé : plus de formulaire').toBeNull();
   });
 
@@ -159,7 +172,7 @@ describe('panneau du panier', () => {
     await wait(450);
     http.match(() => true);
 
-    cart.placed.set({ ...QUOTE, id: 'abcdef12-0000', status: 'pending_payment' } as never);
+    cart.placed.set({ ...QUOTE, id: 'abcdef12-0000', status: 'pending_payment', trackingToken: 'jeton' } as never);
     cart.uploads.set([
       { name: 'a.stl', state: 'sending' }, { name: 'b.stl', state: 'sent' },
       { name: 'c.stl', state: 'failed' }, { name: 'd.stl', state: 'missing' },
@@ -521,8 +534,8 @@ describe('écran d’administration', () => {
     el.querySelector<HTMLButtonElement>('[data-tab="orders"]')!.click();
     fixture.detectChanges();
     expect(text(fixture, '#admin-orders')).toContain('Chargement');
-    const order = { id: 'abcdef12-34', status: 'pending_payment', totalCents: 980, currency: 'EUR', needsReview: true, customerEmail: 'camille@exemple.fr', customerName: 'Camille Martin', createdAt: '2026-11-26T10:30:00Z', lines: QUOTE.lines };
-    http.expectOne('api/admin/orders').flush({ total: 2, orders: [order, { ...order, id: 'ancienne-00', customerEmail: '', customerName: '' }, { ...order, id: 'sans-nom-000', customerName: '' }] });
+    const order = { id: 'abcdef12-34', status: 'pending_payment', totalCents: 980, currency: 'EUR', needsReview: true, customerEmail: 'camille@exemple.fr', customerName: 'Camille Martin', createdAt: '2026-11-26T10:30:00Z', lines: QUOTE.lines, ...FOLLOW };
+    http.expectOne('api/admin/orders').flush({ ...META, total: 2, orders: [order, { ...order, id: 'ancienne-00', customerEmail: '', customerName: '' }, { ...order, id: 'sans-nom-000', customerName: '' }] });
     fixture.detectChanges();
     expect(el.querySelector<HTMLAnchorElement>('.customer-email')!.getAttribute('href')).toBe('mailto:camille@exemple.fr');
     expect(text(fixture, '.admin-order .contact')).toContain('Camille Martin');
@@ -534,14 +547,85 @@ describe('écran d’administration', () => {
     expect(removed.request.method).toBe('DELETE');
     removed.flush(null);
     expect(c.message()?.text).toBe('Commande ABCDEF12 supprimée, coordonnées et fichiers du client compris.');   // le message reste affiché
-    http.expectOne('api/admin/orders').flush({ total: 1, orders: [order] });
+    http.expectOne('api/admin/orders').flush({ ...META, total: 1, orders: [order] });
     http.match(() => true);
     fixture.detectChanges();
     expect(text(fixture, '.admin-order')).toContain('ABCDEF12');
     expect(text(fixture, '.admin-order')).toContain('En attente de paiement');
     expect(text(fixture, '.admin-order')).toContain('Mesures à vérifier');
     expect(text(fixture, '.admin-order ul')).toContain('2 × Crochet mural');
-    expect(c.status('paid')).toBe('paid');
+    expect(c.status('paid')).toBe('Payée');
+    expect(c.status('inconnu')).toBe('inconnu');
+  });
+
+  it('fait avancer une commande, filtre par état, garde une note interne et montre le sort des e-mails', () => {
+    const { fixture, http, c, el } = open();
+    expect(c.status('paid')).toBe('paid');                           // libellés pas encore chargés
+    el.querySelector<HTMLButtonElement>('[data-tab="orders"]')!.click();
+    const order = {
+      id: 'abcdef12-34', status: 'printing', totalCents: 980, currency: 'EUR', needsReview: false, customerEmail: 'a@b.fr',
+      customerName: '', createdAt: '2026-11-26T10:30:00Z', lines: QUOTE.lines, ...FOLLOW, note: 'Rappeler',
+      next: ['shipped', 'ready', 'cancelled'],
+      events: [{ status: 'pending_payment', at: '2026-11-26T10:30:00Z', emailStatus: 'sent' },
+               { status: 'paid', at: '2026-11-26T11:00:00Z', emailStatus: 'failed' },
+               { status: 'printing', at: '2026-11-26T12:00:00Z', emailStatus: '' }],
+    };
+    const done = { ...order, id: 'fedcba98-76', status: 'done', next: [] };
+    http.expectOne('api/admin/orders').flush({ total: 2, orders: [order, done], mailEnabled: false, statuses: STATUSES });
+    fixture.detectChanges();
+    expect(text(fixture, '#mail-disabled')).toContain('aucun serveur SMTP');
+    expect(all(fixture, '.admin-order')[1].querySelector('.order-actions')).toBeNull();   // terminée : plus rien à faire
+    const history = all(fixture, '.admin-order')[0].querySelectorAll('.order-history li');
+    expect(Array.from(history).map((li) => li.textContent)).toEqual([
+      jasmine.stringContaining('e-mail envoyé'), jasmine.stringContaining('e-mail NON envoyé'), jasmine.stringContaining('e-mail en cours')]);
+    expect(history[1].classList).toContain('bad');
+    expect(c.mailState('disabled')).toBe('e-mail désactivé');
+    expect(text(fixture, '.tracking-url')).toBe(`${location.origin}/suivi/jeton-de-suivi-000000000000000`);
+    expect(el.querySelector<HTMLTextAreaElement>('.order-note')!.value).toBe('Rappeler');
+
+    // Expédition avec numéro de suivi
+    el.querySelector<HTMLInputElement>('.tracking-number')!.value = ' 6A123 ';
+    el.querySelector<HTMLButtonElement>('.advance[data-status="shipped"]')!.click();
+    const shipped = http.expectOne('api/admin/orders/abcdef12-34/status');
+    expect(shipped.request.method).toBe('PUT');
+    expect(shipped.request.body).toEqual({ status: 'shipped', trackingNumber: '6A123' });
+    shipped.flush({ ...order, status: 'shipped', trackingNumber: '6A123', next: ['done'] });
+    http.match(() => true);
+    fixture.detectChanges();
+    expect(c.message()?.text).toBe('Commande ABCDEF12 : « Expédiée ».');
+    expect(text(fixture, '.admin-order .order-status')).toBe('Expédiée');
+    expect(all(fixture, '.tracking-number').length).toBe(0);
+
+    // Autre état : le numéro de suivi n'est pas envoyé
+    el.querySelector<HTMLButtonElement>('.advance[data-status="done"]')!.click();
+    const finished = http.expectOne('api/admin/orders/abcdef12-34/status');
+    expect(finished.request.body).toEqual({ status: 'done', trackingNumber: '' });
+    finished.flush({ error: 'Passage impossible.' }, { status: 409, statusText: 'x' });
+    expect(c.message()).toEqual({ text: 'Passage impossible.', error: true });
+    c.advance(order as never, 'shipped', null);                     // sans champ : aucun numéro
+    expect(http.expectOne('api/admin/orders/abcdef12-34/status').request.body.trackingNumber).toBe('');
+    http.match(() => true);
+    c.busy.set(false);
+
+    // Note interne
+    el.querySelector<HTMLTextAreaElement>('.order-note')!.value = 'Client prévenu';
+    el.querySelector<HTMLButtonElement>('.save-note')!.click();
+    const note = http.expectOne('api/admin/orders/abcdef12-34/note');
+    expect(note.request.body).toEqual({ note: 'Client prévenu' });
+    note.flush({ ...order, note: 'Client prévenu' });
+    http.match(() => true);
+    expect(c.message()?.text).toBe('Note enregistrée.');
+    expect(c.orders()!.orders[0].note).toBe('Client prévenu');
+
+    // Filtre
+    el.querySelector<HTMLButtonElement>('#order-filter [data-status="paid"]')!.click();
+    const filtered = http.expectOne((r) => r.url === 'api/admin/orders');
+    expect(filtered.request.params.get('status')).toBe('paid');
+    filtered.flush({ ...META, total: 2, orders: [] });
+    fixture.detectChanges();
+    expect(text(fixture, '#orders-total')).toContain('dans cet état');
+    el.querySelector<HTMLButtonElement>('#order-filter [data-status=""]')!.click();
+    expect(http.expectOne((r) => r.url === 'api/admin/orders').request.params.has('status')).toBeFalse();
   });
 
   it('propose le fichier de chaque impression, ou signale qu’il faut le demander au client', () => {
@@ -553,8 +637,8 @@ describe('écran d’administration', () => {
       { ...print, id: 2, fileName: 'potence.stl', fileSize: 1234, hasFile: true },
       { ...print, id: 3, fileName: '', fileSize: 0, hasFile: false },
     ];
-    const order = { id: 'abcdef12-34', status: 'pending_payment', totalCents: 2180, currency: 'EUR', needsReview: true, customerEmail: 'a@b.fr', customerName: '', createdAt: '2026-11-26T10:30:00Z', lines };
-    http.expectOne('api/admin/orders').flush({ total: 1, orders: [order] });
+    const order = { id: 'abcdef12-34', status: 'pending_payment', totalCents: 2180, currency: 'EUR', needsReview: true, customerEmail: 'a@b.fr', customerName: '', createdAt: '2026-11-26T10:30:00Z', lines, ...FOLLOW };
+    http.expectOne('api/admin/orders').flush({ ...META, total: 1, orders: [order] });
     fixture.detectChanges();
     const links = all(fixture, '.admin-order a.download') as HTMLAnchorElement[];
     expect(links.length).toBe(1);
@@ -565,7 +649,7 @@ describe('écran d’administration', () => {
     expect(c.date('2026-11-26T10:30:00Z')).toMatch(/26\/11\/2026/);
 
     c.open('orders');
-    http.expectOne('api/admin/orders').flush({ total: 0, orders: [] });
+    http.expectOne('api/admin/orders').flush({ ...META, total: 0, orders: [] });
     fixture.detectChanges();
     expect(text(fixture, '#admin-orders')).toContain('Aucune commande');
     c.open('orders');
@@ -623,6 +707,8 @@ describe('écran d’administration', () => {
     expect(closed.c.items({ kind: 'products', label: '', singular: '', fields: [] })).toEqual([]);
     closed.c.setPrice('minUnitCents', '9');
     closed.c.setPrinter('timeFactor', '1.2');
+    (closed.c as unknown as { replaceOrder(o: unknown): void }).replaceOrder({ id: 'x' });
+    expect(closed.c.orders()).toBeNull();
     closed.c.edit({ kind: 'products', label: '', singular: '', fields: [] }, { id: 'x', position: 0 }, 'name', 'text', { value: 'y' } as unknown as EventTarget);
     expect(closed.c.state()).toBeNull();
 
@@ -922,5 +1008,62 @@ describe('page de devis', () => {
     context.http.expectNone('api/quotes/print');     // pas de matière : pas de devis
     expect(c.bed()).toEqual([256, 256, 256]);
     context.fixture.destroy();
+  });
+});
+
+// ── Suivi de commande ──────────────────────────────────────────────────────
+describe('page de suivi', () => {
+  const TRACKING = {
+    number: 'ABCDEF12', status: 'shipped', label: 'Expédiée', createdAt: '2026-11-26T10:30:00Z', lines: QUOTE.lines,
+    totalCents: 980, currency: 'EUR', trackingNumber: '6A123',
+    history: [{ status: 'pending_payment', label: 'En attente de paiement', at: '2026-11-26T10:30:00Z' },
+              { status: 'shipped', label: 'Expédiée', at: '2026-11-27T10:30:00Z' }],
+  };
+
+  function show(token: string) {
+    const context = setup(SuiviComponent);
+    flushConfig(context.http);
+    context.fixture.componentRef.setInput('token', token);
+    context.fixture.detectChanges();
+    return context;
+  }
+
+  it('affiche l’état, l’historique, les lignes et le total, sans donnée personnelle', () => {
+    const { fixture, http } = show('jeton-de-suivi-0000');
+    expect(text(fixture, 'main')).toContain('Chargement');
+    http.expectOne('api/track/jeton-de-suivi-0000').flush(TRACKING);
+    fixture.detectChanges();
+    expect(text(fixture, 'h1')).toBe('Commande ABCDEF12');
+    expect(text(fixture, '#tracking-status')).toBe('Expédiée');
+    expect(text(fixture, '#tracking-number')).toBe('6A123');
+    expect(all(fixture, '#tracking-history li').length).toBe(2);
+    expect(text(fixture, '#tracking-total')).toContain('9,80');
+    expect(text(fixture, '.suivi-lines')).toContain('2 × Crochet mural');
+  });
+
+  it('sans numéro de transporteur, n’en affiche pas', () => {
+    const { fixture, http } = show('jeton');
+    http.expectOne('api/track/jeton').flush({ ...TRACKING, trackingNumber: '' });
+    fixture.detectChanges();
+    expect(all(fixture, '#tracking-number').length).toBe(0);
+  });
+
+  it('explique un lien de suivi non valable', () => {
+    const { fixture, http } = show('inconnu');
+    http.expectOne('api/track/inconnu').flush({ error: 'Introuvable' }, { status: 404, statusText: 'x' });
+    fixture.detectChanges();
+    expect(text(fixture, '#tracking-missing')).toContain('pas valable');
+  });
+
+  it('est atteinte par l’adresse /suivi/<jeton>', async () => {
+    localStorage.clear();
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({ providers: [...httpTesting(), provideRouter(routes, withComponentInputBinding())] });
+    const harness = await RouterTestingHarness.create();
+    const http = TestBed.inject(HttpTestingController);
+    flushConfig(http);
+    const page = await harness.navigateByUrl('/suivi/jeton-par-adresse', SuiviComponent);
+    expect(page.token()).toBe('jeton-par-adresse');
+    http.expectOne('api/track/jeton-par-adresse').flush(TRACKING);
   });
 });

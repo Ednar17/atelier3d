@@ -111,9 +111,16 @@ class Order(Base):
     # reçu) et date limite d'envoi (secondes depuis 1970). Le jeton lui-même n'est jamais stocké.
     upload_token: Mapped[str] = mapped_column(String(64), default="", server_default="")
     upload_expires: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # Suivi : jeton de la page publique (aléatoire, propre à la commande), note interne du gérant,
+    # numéro de suivi du transporteur. La note n'est jamais montrée au client.
+    tracking_token: Mapped[str] = mapped_column(String(64), default="", server_default="", index=True)
+    note: Mapped[str] = mapped_column(String(1000), default="", server_default="")
+    tracking_number: Mapped[str] = mapped_column(String(100), default="", server_default="")
     # Indexé : l'administration liste les commandes de la plus récente à la plus ancienne.
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True)
     lines: Mapped[list["OrderLine"]] = relationship(back_populates="order", cascade="all, delete-orphan")
+    events: Mapped[list["OrderEvent"]] = relationship(back_populates="order", cascade="all, delete-orphan",
+                                                      order_by="OrderEvent.id")
     __table_args__ = (CheckConstraint("total_cents >= 0"),)
 
 
@@ -142,3 +149,15 @@ class OrderLine(Base):
     def has_file(self) -> bool:
         return bool(self.file_key)
     __table_args__ = (CheckConstraint("qty > 0 AND unit_cents >= 0 AND fee_cents >= 0 AND total_cents >= 0"),)
+
+
+class OrderEvent(Base):
+    """Historique d'une commande : chaque état atteint, horodaté, et le sort de l'e-mail au client."""
+    __tablename__ = "order_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    order_id: Mapped[str] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(30))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+    # "" : en cours ; sent ; failed (journalisé) ; disabled (SMTP non configuré ou pas d'adresse).
+    email_status: Mapped[str] = mapped_column(String(20), default="")
+    order: Mapped[Order] = relationship(back_populates="events")

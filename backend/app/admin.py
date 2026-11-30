@@ -10,7 +10,7 @@ from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import Field, StrictBool, StrictInt, StrictStr, field_validator, model_validator
 from sqlalchemy import func, select
@@ -24,6 +24,7 @@ from .models import Color, Material, Order, OrderLine, PricingRules, PrinterSett
 from .schemas import MAX_BED, MAX_QTY, OrderLineOut, Ref, _In, _Out
 from .security import RateLimiter, same_origin
 from .settings import Settings
+from .tracking import STATUSES, TRANSITIONS, TransitionError, advance
 
 log = logging.getLogger("atelier3d.admin")
 
@@ -218,9 +219,29 @@ class AdminOrderLine(OrderLineOut):
     has_file: bool      # faux pour une ligne « impression » : fichier à demander au client
 
 
+class AdminEvent(_Out):
+    status: str
+    at: datetime
+    email_status: str
+
+
+class StatusIn(_Clean):
+    status: Literal[tuple(STATUSES)]
+    tracking_number: _text(100, 0) = ""      # facultatif, à l'expédition
+
+
+class NoteIn(_Clean):
+    note: _text(1000, 0)
+
+
 class AdminOrder(_Out):
     id: str
     status: str
+    note: str
+    tracking_number: str
+    tracking_token: str
+    events: list[AdminEvent]
+    next: list[str] = []             # états où le gérant peut faire passer la commande
     total_cents: int
     currency: str
     needs_review: bool
@@ -230,9 +251,16 @@ class AdminOrder(_Out):
     lines: list[AdminOrderLine]
 
 
+class StatusLabel(_Out):
+    code: str
+    label: str
+
+
 class AdminOrders(_Out):
     total: int
     orders: list[AdminOrder]
+    mail_enabled: bool
+    statuses: list[StatusLabel]
 
 
 def _pricing_out(rules: PricingRules) -> PricingOut:
@@ -254,7 +282,8 @@ RESOURCES = (
 
 
 def build_admin_router(settings: Settings, get_session: Callable, catalog_cache: CatalogCache,
-                       write_guards: Sequence, files: FileStore) -> APIRouter:
+                       write_guards: Sequence, files: FileStore, schedule_mail: Callable,
+                       mail_enabled: Callable[[], bool]) -> APIRouter:
     login_limit = RateLimiter(settings.admin_login_limit_per_minute, trust_proxy=settings.trust_proxy)
 
     def credentials(session: Session = Depends(get_session)) -> Credentials:
@@ -332,12 +361,50 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
                           qualities=ordered(Quality), colors=ordered(Color), products=ordered(Product),
                           icons=[i for i in ICONS if i])
 
+    def admin_order(order: Order) -> AdminOrder:
+        return AdminOrder.model_validate(order).model_copy(update={"next": list(TRANSITIONS[order.status])})
+
+    def find_order(session: Session, order_id: str) -> Order:
+        order = session.get(Order, order_id)
+        if order is None:
+            raise HTTPException(404, "Introuvable")
+        return order
+
     @router.get("/orders", response_model=AdminOrders, dependencies=guarded)
-    def orders(session: Session = Depends(get_session)):
-        # Jointure : une seule requête ramène les 100 dernières commandes ET leurs lignes.
-        recent = session.scalars(
-            select(Order).options(joinedload(Order.lines)).order_by(Order.created_at.desc()).limit(100)).unique().all()
-        return AdminOrders(total=session.scalar(select(func.count()).select_from(Order)), orders=recent)
+    def orders(status: Annotated[Literal[tuple(STATUSES)] | None, Query()] = None, session: Session = Depends(get_session)):
+        # Jointure : une seule requête ramène les 100 dernières commandes, leurs lignes et leur historique.
+        query = select(Order).options(joinedload(Order.lines), joinedload(Order.events))
+        if status is not None:
+            query = query.where(Order.status == status)
+        recent = session.scalars(query.order_by(Order.created_at.desc()).limit(100)).unique().all()
+        return AdminOrders(total=session.scalar(select(func.count()).select_from(Order)),
+                           orders=[admin_order(order) for order in recent], mail_enabled=mail_enabled(),
+                           statuses=[StatusLabel(code=c, label=label) for c, label in STATUSES.items()])
+
+    @router.put("/orders/{order_id}/status", response_model=AdminOrder, dependencies=writes)
+    def change_status(order_id: Annotated[str, Field(pattern=r"^[0-9a-f-]{36}$")], body: StatusIn, request: Request,
+                      background: BackgroundTasks, session: Session = Depends(get_session)):
+        order = find_order(session, order_id)
+        try:
+            event = advance(order, body.status, body.tracking_number)
+        except TransitionError as error:
+            raise HTTPException(409, str(error)) from error
+        session.flush()
+        out = admin_order(order)
+        session.commit()
+        schedule_mail(background, event.id, request)        # après la validation : jamais l'inverse
+        log.info("administration : commande %s passée à %s", order_id[:8], body.status)
+        return out
+
+    @router.put("/orders/{order_id}/note", response_model=AdminOrder, dependencies=writes)
+    def change_note(order_id: Annotated[str, Field(pattern=r"^[0-9a-f-]{36}$")], body: NoteIn,
+                    session: Session = Depends(get_session)):
+        order = find_order(session, order_id)
+        order.note = body.note
+        session.flush()
+        out = admin_order(order)
+        session.commit()
+        return out
 
     @router.delete("/orders/{order_id}", status_code=204, dependencies=deletes)
     def delete_order(order_id: Annotated[str, Field(pattern=r"^[0-9a-f-]{36}$")], session: Session = Depends(get_session)):

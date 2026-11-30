@@ -67,7 +67,7 @@ avec le mot de passe actuel. Faites-le avant d'ouvrir le site au public.
 | **Matières** | Prix au kilo, densité, vitesse d'impression relative, description affichée au client. |
 | **Qualités** | Les hauteurs de couche proposées (rapide, standard, fin…). |
 | **Couleurs** | Les teintes proposées. |
-| **Commandes** | Les 100 dernières commandes : détail, total, e-mail du client pour le recontacter, **téléchargement du fichier 3D** de chaque pièce sur mesure (ou « Fichier à demander au client » s'il n'a pas pu être envoyé) ; suppression d'une commande, de ses coordonnées et de ses fichiers. |
+| **Commandes** | Les 100 dernières commandes, filtrables par état. Faire avancer une commande en un clic (payée, en impression, expédiée avec numéro de suivi facultatif ou prête à retirer, terminée, annulée) : le client reçoit un e-mail à chaque étape si l'envoi d'e-mails est configuré. Note interne, historique, lien de la page de suivi du client. Détail, total, e-mail du client pour le recontacter, **téléchargement du fichier 3D** de chaque pièce sur mesure (ou « Fichier à demander au client » s'il n'a pas pu être envoyé) ; suppression d'une commande, de ses coordonnées et de ses fichiers. |
 | **Compte** | Changer votre identifiant et votre mot de passe. Mot de passe oublié : relancez le script d'installation. |
 
 Trois choses à retenir :

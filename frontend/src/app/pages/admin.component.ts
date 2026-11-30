@@ -128,7 +128,7 @@ export class AdminComponent {
   open(tab: Tab, keepMessage = false): void {
     this.tab.set(tab);
     if (!keepMessage) this.message.set(null);
-    if (tab === 'orders') this.admin.orders().subscribe({ next: (o) => this.orders.set(o), error: (e) => this.fail(e) });
+    if (tab === 'orders') this.admin.orders(this.filter()).subscribe({ next: (o) => this.orders.set(o), error: (e) => this.fail(e) });
   }
 
   // ── Tarifs ──
@@ -225,6 +225,38 @@ export class AdminComponent {
   }
 
   // ── Commandes ──
+  /** État affiché dans l'onglet Commandes ('' : tous). */
+  filter = signal('');
+
+  filterBy(status: string): void {
+    this.filter.set(status);
+    this.open('orders');
+  }
+
+  /** Fait avancer une commande ; le numéro de suivi n'est lu que pour une expédition. */
+  advance(order: AdminOrder, status: string, tracking: HTMLInputElement | null): void {
+    const trackingNumber = status === 'shipped' && tracking ? tracking.value.trim() : '';
+    this.run(this.admin.setStatus(order.id, status, trackingNumber),
+      `Commande ${order.id.slice(0, 8).toUpperCase()} : « ${this.status(status)} ».`, (updated) => this.replaceOrder(updated));
+  }
+
+  saveNote(order: AdminOrder, note: HTMLTextAreaElement): void {
+    this.run(this.admin.setNote(order.id, note.value), 'Note enregistrée.', (updated) => this.replaceOrder(updated));
+  }
+
+  private replaceOrder(updated: AdminOrder): void {
+    this.orders.update((o) => (o ? { ...o, orders: o.orders.map((x) => (x.id === updated.id ? { ...x, ...updated } : x)) } : o));
+  }
+
+  /** Lien de la page de suivi du client, à lui renvoyer s'il l'a perdu. */
+  trackingLink(order: AdminOrder): string {
+    return `${location.origin}/suivi/${order.trackingToken}`;
+  }
+
+  mailState(code: string): string {
+    return ({ sent: 'e-mail envoyé', failed: 'e-mail NON envoyé', disabled: 'e-mail désactivé' } as Record<string, string>)[code] ?? 'e-mail en cours';
+  }
+
   removeOrder(order: AdminOrder): void {
     this.run(this.admin.removeOrder(order.id), `Commande ${order.id.slice(0, 8).toUpperCase()} supprimée, coordonnées et fichiers du client compris.`,
       () => this.open('orders', true));
@@ -255,7 +287,8 @@ export class AdminComponent {
     return new Date(iso).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
   }
 
+  /** Libellé d'un état, tel que fourni par le serveur. */
   status(code: string): string {
-    return code === 'pending_payment' ? 'En attente de paiement' : code;
+    return this.orders()?.statuses.find((s) => s.code === code)?.label ?? code;
   }
 }

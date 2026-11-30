@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from .catalog import Catalog
 from .models import Order, OrderLine
 from .pricing import Estimate, estimate_fdm
+from .tracking import new_tracking_token, record
 from .schemas import Geometry, OrderCreateRequest, OrderLineOut, OrderQuote, OrderRequest, PrintItem, PrintOptions, ProductItem
 
 
@@ -90,11 +91,13 @@ def create_order(session: Session, catalog: Catalog, request: OrderCreateRequest
     """Prépare la commande au prix recalculé. L'appelant valide la transaction (commit)."""
     quote = quote_order(catalog, request)
     order = Order(total_cents=quote.total_cents, currency=quote.currency, needs_review=quote.needs_review,
-                  customer_email=request.contact.email, customer_name=request.contact.name)
+                  customer_email=request.contact.email, customer_name=request.contact.name,
+                  tracking_token=new_tracking_token())
     order.lines = [
         OrderLine(**line.model_dump(), spec=item.model_dump(mode="json", by_alias=True))
         for line, item in zip(quote.lines, request.items, strict=True)
     ]
+    record(order, order.status or "pending_payment")
     session.add(order)
     session.flush()
     return order, quote

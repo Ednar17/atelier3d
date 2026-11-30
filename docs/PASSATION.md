@@ -28,6 +28,7 @@ l'impression FDM, plus tard la découpe laser et la résine. Exigences ajoutées
 | Catalogue en mémoire | `backend/app/catalog.py` | Copie du catalogue et des tarifs, relue au plus une fois par minute |
 | Administration | `backend/app/admin.py`, `admin_auth.py`, `admin_password.py` | API protégée, session par cookie signé, outil de création de l'empreinte |
 | Fichiers des clients | `backend/app/files.py` | Fichiers 3D reçus à la commande : nom tiré par le serveur, dossier privé |
+| Suivi et e-mails | `backend/app/tracking.py`, `mailer.py` | États, transitions, historique, page de suivi, e-mails SMTP |
 | Défenses HTTP | `backend/app/security.py` | CSP, en-têtes, taille des requêtes, limite de débit, origine |
 | Schéma | `backend/app/models.py`, `db.py` | Tables et données de départ |
 | Moteur géométrique | `frontend/src/app/core/geometry.ts` | Volume, surplombs, supports, orientation automatique (fonctions pures) |
@@ -156,6 +157,25 @@ Ajouté à la demande du client, dont la première question a été « as-tu tes
 - **Non vérifié** : un fichier proche de 100 Mo (seuls de petits fichiers sont testés) ; l'image
   Docker avec le volume `fichiers` (`npm run test:docker` non lancé) ; la CI sur cette branche.
 
+## 4 quinquies. Suivi des commandes (1er décembre 2026, même branche)
+
+- **États** (`tracking.py`) : en attente de paiement → payée → en impression → expédiée ou prête à
+  retirer → terminée ; annulée possible jusqu'à l'impression. Transitions vérifiées par le serveur
+  (409 sinon), chaque état horodaté dans la table `order_events` (créée seule sur une base existante ;
+  colonnes `tracking_token`, `note`, `tracking_number` ajoutées par `upgrade_schema`, jetons de suivi
+  attribués aux anciennes commandes au démarrage). Le gérant passe lui-même une commande à « payée ».
+- **Administration**, onglet Commandes : boutons d'état, filtre par état, numéro de suivi facultatif à
+  l'expédition, note interne, historique avec le sort de chaque e-mail, lien de suivi du client.
+- **Page de suivi** `/suivi/<jeton>` (`GET /api/track/{jeton}`, limite `TRACK_LIMIT_PER_MINUTE`) : jeton
+  aléatoire de 32 caractères propre à la commande ; ni e-mail, ni nom, ni note, ni numéro complet. Le
+  jeton est stocké en clair (il sert à recomposer le lien des e-mails) : c'est une clé de lecture seule.
+- **E-mails** (`mailer.py`) : texte brut, SMTP réglé par `SMTP_*` dans `.env` ; sans hôte ni expéditeur,
+  désactivés et signalés dans l'onglet Commandes. Envoyés en tâche de fond APRÈS la validation en base ;
+  résultat noté sur l'événement (`sent`, `failed`, `disabled`), échec journalisé. Objet = texte fixe +
+  numéro court ; `EmailMessage` refuse tout retour à la ligne dans un en-tête.
+- **Non vérifié** : l'envoi réel d'un e-mail (aucun serveur SMTP ici ; SMTP simulé dans les tests) ;
+  la CI sur cette branche.
+
 ## 5. Pièges rencontrés
 
 - **Node** : Angular 22 exige Node ≥ 22.22. Sur le poste d'origine, Node 18 reste la version par
@@ -195,7 +215,8 @@ Ajouté à la demande du client, dont la première question a été « as-tu tes
    objet privé, worker d'analyse, comparaison avec les mesures déclarées, passage de
    `verified` à vrai.
 3. **Sauvegarde du dossier des fichiers clients** (volume `fichiers`) : rien ne la planifie.
-3 bis. **Suivi des commandes** dans l'administration : changement d'état, coordonnées du client,
+3 bis. ~~Suivi des commandes~~ : fait (section 4 quinquies). Reste : relance automatique d'un e-mail en échec.
+3 ter. (ancien) **Suivi des commandes** dans l'administration : changement d'état, coordonnées du client,
    e-mails. Cela introduit des données personnelles, donc RGPD.
 4. **Migrations de schéma** (Alembic). Aujourd'hui `create_all` crée les tables manquantes mais
    ne modifie pas une table existante.

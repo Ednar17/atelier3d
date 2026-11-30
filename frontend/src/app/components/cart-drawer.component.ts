@@ -1,9 +1,11 @@
 import { ChangeDetectionStrategy, Component, HostListener, inject } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { euro } from '../core/format';
 import { CartService } from '../services/cart.service';
 
 @Component({
   selector: 'app-cart-drawer',
+  imports: [RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <aside class="cart-drawer" [class.open]="cart.open()">
@@ -50,6 +52,8 @@ import { CartService } from '../services/cart.service';
                 <p>Les pièces sur mesure seront contrôlées à réception du fichier.</p>
               }
               <p>Le paiement en ligne n’est pas encore branché : la commande reste en attente de paiement.</p>
+              <p><a class="tracking-link" [routerLink]="['/suivi', order.trackingToken]" (click)="cart.open.set(false)">Suivre ma commande</a>
+                — gardez ce lien (il vous est aussi envoyé par e-mail), il est personnel.</p>
               @if (cart.uploads().length) {
                 <ul class="uploads">
                   @for (u of cart.uploads(); track $index) {

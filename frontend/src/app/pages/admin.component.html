@@ -164,7 +164,16 @@
       <section class="admin-card" id="admin-orders">
         <h2>Commandes</h2>
         @if (orders(); as o) {
-          <p class="muted small" id="orders-total">{{ o.total }} commande(s) au total — les 100 plus récentes sont affichées.</p>
+          @if (!o.mailEnabled) {
+            <p class="notice warn" id="mail-disabled">Les e-mails aux clients sont désactivés : aucun serveur SMTP n’est configuré (voir le fichier .env).</p>
+          }
+          <div class="chips" id="order-filter">
+            <button class="chip" data-status="" [class.active]="filter() === ''" (click)="filterBy('')">Toutes</button>
+            @for (s of o.statuses; track s.code) {
+              <button class="chip" [attr.data-status]="s.code" [class.active]="filter() === s.code" (click)="filterBy(s.code)">{{ s.label }}</button>
+            }
+          </div>
+          <p class="muted small" id="orders-total">{{ o.total }} commande(s) au total — les 100 plus récentes {{ filter() ? 'dans cet état ' : '' }}sont affichées.</p>
           @for (order of o.orders; track order.id) {
             <article class="admin-order" [attr.data-id]="order.id">
               <div class="row">
@@ -181,9 +190,21 @@
                   <span class="muted">Commande passée avant la saisie des coordonnées.</span>
                 }
               </p>
-              <p class="small"><span class="tag">{{ status(order.status) }}</span>
+              <p class="small"><span class="tag order-status" [attr.data-status]="order.status">{{ status(order.status) }}</span>
                 @if (order.needsReview) { <span class="tag warn">Mesures à vérifier</span> }
+                @if (order.trackingNumber) { <span class="tag">Suivi {{ order.trackingNumber }}</span> }
               </p>
+              @if (order.next.length) {
+                <div class="row wrap order-actions">
+                  @if (order.next.includes('shipped')) {
+                    <input class="tracking-number" type="text" maxlength="100" placeholder="N° de suivi (facultatif)" aria-label="Numéro de suivi du transporteur" />
+                  }
+                  @for (next of order.next; track next) {
+                    <button class="btn small advance" [class.ghost]="next === 'cancelled'" [attr.data-status]="next" [disabled]="busy()"
+                            (click)="advance(order, next, $any($event.target).closest('.order-actions').querySelector('.tracking-number'))">{{ status(next) }}</button>
+                  }
+                </div>
+              }
               <ul class="small muted">
                 @for (line of order.lines; track $index) {
                   <li>{{ line.qty }} × {{ line.name }} — {{ line.details }} — {{ euro(line.totalCents) }}
@@ -197,6 +218,19 @@
                   </li>
                 }
               </ul>
+              <details class="small order-history">
+                <summary>Historique et e-mails</summary>
+                <ul>
+                  @for (e of order.events; track $index) {
+                    <li [class.bad]="e.emailStatus === 'failed'">{{ status(e.status) }} — {{ date(e.at) }} — {{ mailState(e.emailStatus) }}</li>
+                  }
+                </ul>
+                <p>Page de suivi du client : <span class="mono tracking-url">{{ trackingLink(order) }}</span></p>
+              </details>
+              <label class="field small">Note interne (jamais montrée au client)
+                <textarea #note class="order-note" maxlength="1000" rows="2" [value]="order.note"></textarea>
+              </label>
+              <button class="btn small save-note" (click)="saveNote(order, note)" [disabled]="busy()">Enregistrer la note</button>
             </article>
           } @empty {
             <p class="muted">Aucune commande pour l’instant.</p>

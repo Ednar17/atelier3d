@@ -9,11 +9,11 @@ from collections.abc import Iterator
 from dataclasses import asdict
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Path, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Header, HTTPException, Path, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -23,18 +23,22 @@ from .admin import build_admin_router
 from .catalog import Catalog, CatalogCache
 from .db import init_db, make_engine
 from .files import FileStore, TooLarge, clean_name, extension
+from .mailer import Mailer
 from .models import Order
 from .orders import (OrderError, close_uploads_if_complete, create_order, estimate_print, open_uploads, quote_order,
                      upload_allowed)
-from .schemas import MAX_LINES, ConfigOut, OrderCreated, OrderCreateRequest, OrderQuote, OrderRequest, PrintEstimate, PrintQuoteRequest
+from .schemas import (MAX_LINES, ConfigOut, OrderCreated, OrderCreateRequest, OrderLineOut, OrderQuote, OrderRequest,
+                      PrintEstimate, PrintQuoteRequest, TrackingEvent, TrackingOut)
 from .security import BodyLimitMiddleware, RateLimiter, SecurityHeadersMiddleware, json_only, same_origin
 from .settings import Settings, load_settings
+from .tracking import STATUSES, notify
 from .workshop import TECHNOLOGIES
 
 log = logging.getLogger("atelier3d")
 
 UPLOAD_PATH = re.compile(r"/api/orders/[0-9a-f-]{36}/files/\d+")
 OrderId = Annotated[str, Path(pattern=r"^[0-9a-f-]{36}$")]
+TrackingToken = Annotated[str, Path(pattern=r"^[A-Za-z0-9_-]{20,64}$")]
 
 
 class SpaStaticFiles(StaticFiles):
@@ -62,6 +66,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     upload_max = int(settings.upload_max_mb * 1024 * 1024)
     files = FileStore(settings.upload_dir, upload_max)
     app.state.files = files
+    app.state.mailer = Mailer(settings)
+
+    def schedule_mail(background: BackgroundTasks, event_id: int, request: Request) -> None:
+        """Après la validation en base : l'e-mail part en tâche de fond, la réponse n'attend pas."""
+        base_url = settings.public_url or str(request.base_url)
+        background.add_task(notify, session_factory, app.state.mailer, event_id, base_url)
 
     def get_catalog() -> Catalog:
         return catalog_cache.get()
@@ -79,6 +89,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     read_limit = RateLimiter(settings.rate_limit_per_minute, trust_proxy=settings.trust_proxy)
     order_limit = RateLimiter(settings.order_limit_per_minute, trust_proxy=settings.trust_proxy)
     upload_limit = RateLimiter(settings.upload_limit_per_minute, trust_proxy=settings.trust_proxy)
+    track_limit = RateLimiter(settings.track_limit_per_minute, trust_proxy=settings.trust_proxy)
     write_guards = [Depends(same_origin), Depends(json_only)]
 
     api = APIRouter(prefix="/api")
@@ -104,14 +115,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return quote_order(catalog, body)
 
     @api.post("/orders", response_model=OrderCreated, status_code=201, dependencies=[Depends(order_limit), *write_guards])
-    def place_order(body: OrderCreateRequest, session: Session = Depends(get_session), catalog: Catalog = Depends(get_catalog)):
+    def place_order(body: OrderCreateRequest, request: Request, background: BackgroundTasks,
+                    session: Session = Depends(get_session), catalog: Catalog = Depends(get_catalog)):
         order, quoted = create_order(session, catalog, body)
         token = open_uploads(order, time.time())
-        created = OrderCreated(id=order.id, status=order.status, upload_token=token, **quoted.model_dump())
+        created = OrderCreated(id=order.id, status=order.status, upload_token=token, tracking_token=order.tracking_token,
+                               **quoted.model_dump())
         # Validation AVANT de répondre : si l'enregistrement échoue, le client reçoit une
         # erreur et rien n'est conservé. Une commande et ses lignes sont écrites ensemble ou pas du tout.
         session.commit()
+        schedule_mail(background, order.events[0].id, request)     # confirmation au client
         return created
+
+    @api.get("/track/{token}", response_model=TrackingOut, dependencies=[Depends(track_limit)])
+    def track(token: TrackingToken, session: Session = Depends(get_session)):
+        """Page de suivi : on y accède par le jeton aléatoire de la commande, jamais par son numéro."""
+        order = session.scalars(select(Order).where(Order.tracking_token == token)
+                                .options(selectinload(Order.lines), selectinload(Order.events))).first()
+        if order is None:
+            raise HTTPException(404, "Introuvable")
+        return TrackingOut(
+            number=order.id[:8].upper(), status=order.status, label=STATUSES[order.status], created_at=order.created_at,
+            lines=[OrderLineOut.model_validate(line) for line in sorted(order.lines, key=lambda line: line.id)],
+            total_cents=order.total_cents, currency=order.currency, tracking_number=order.tracking_number,
+            history=[TrackingEvent(status=e.status, label=STATUSES[e.status], at=e.at) for e in order.events],
+        )
 
     @api.put("/orders/{order_id}/files/{index}", status_code=204, dependencies=[Depends(upload_limit), Depends(same_origin)])
     async def upload_file(order_id: OrderId, index: Annotated[int, Path(ge=0, lt=MAX_LINES)],
@@ -150,7 +178,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         log.info("fichier reçu pour la commande %s (%d octets)", order_id[:8], size)
 
     # Avant la route « attrape-tout » ci-dessous, sinon /api/admin/* répondrait toujours 404.
-    api.include_router(build_admin_router(settings, get_session, catalog_cache, write_guards, files))
+    api.include_router(build_admin_router(settings, get_session, catalog_cache, write_guards, files, schedule_mail,
+                                          lambda: app.state.mailer.enabled))
 
     @api.api_route("/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)
     def api_not_found(rest: str):
