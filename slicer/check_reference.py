@@ -26,6 +26,7 @@ def slice_part(url: str, part: dict) -> dict:
     started = time.monotonic()
     with urllib.request.urlopen(request, timeout=900) as response:  # noqa: S310
         result = json.loads(response.headers["X-Slice-Result"])
+        response.read()                   # lit le G-code jusqu'au bout : le service n'écrit pas dans le vide
     result["wall_seconds"] = round(time.monotonic() - started, 1)
     return result
 

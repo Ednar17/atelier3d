@@ -173,6 +173,8 @@ def test_controle_des_pieces_de_reference(engine, tmp_path, monkeypatch, capsys)
     server = f"http://127.0.0.1:{httpd.server_address[1]}"
     reference = tmp_path / "reference.json"
     data = json.loads(check_reference.REFERENCE.read_text(encoding="utf-8"))
+    for part in data["parts"]:                                            # comme avant le premier relevé
+        part["expected"] = {key: None for key in part["expected"]}
     reference.write_text(json.dumps(data), encoding="utf-8")
     monkeypatch.setattr(check_reference, "REFERENCE", reference)
     assert check_reference.main(["x", server]) == 1                       # valeurs pas encore enregistrées

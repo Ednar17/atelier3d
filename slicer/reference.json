@@ -1,20 +1,76 @@
 {
   "tolerance": 0.05,
-  "note": "Valeurs attendues du vrai moteur, à enregistrer avec « check_reference.py <url> --record » à la première construction de l'image, puis à chaque montée de version voulue.",
+  "note": "Valeurs mesurées avec le vrai PrusaSlicer 2.8.1 (AppImage « older-distros ») en CI le 1er décembre 2026 (run 46741678493). À réenregistrer avec « check_reference.py <url> --record » à chaque montée de version voulue.",
   "parts": [
     {
       "file": "example/potence.stl",
-      "settings": {"layer_height": 0.2, "infill": 0.2, "supports": true, "rotation": [0, 0, 0], "scale": 1.0,
-                   "material": {"density": 1.24, "speed_factor": 1.0},
-                   "printer": {"bed": [256, 256, 256], "line_width": 0.42, "walls": 3, "avg_speed": 55, "support_density": 0.15}},
-      "expected": {"seconds": null, "part_grams": null, "support_grams": null, "engine": null}
+      "settings": {
+        "layer_height": 0.2,
+        "infill": 0.2,
+        "supports": true,
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": 1.0,
+        "material": {
+          "density": 1.24,
+          "speed_factor": 1.0
+        },
+        "printer": {
+          "bed": [
+            256,
+            256,
+            256
+          ],
+          "line_width": 0.42,
+          "walls": 3,
+          "avg_speed": 55,
+          "support_density": 0.15
+        }
+      },
+      "expected": {
+        "seconds": 4335.0,
+        "part_grams": 14.123,
+        "support_grams": 4.74,
+        "engine": "PrusaSlicer-2.8.1+linux-x64-GTK3-202409181354 based on Slic3r (with GUI support)"
+      }
     },
     {
       "file": "example/equerre.step",
-      "settings": {"layer_height": 0.2, "infill": 0.2, "supports": false, "rotation": [0, 0, 0], "scale": 1.0,
-                   "material": {"density": 1.24, "speed_factor": 1.0},
-                   "printer": {"bed": [256, 256, 256], "line_width": 0.42, "walls": 3, "avg_speed": 55, "support_density": 0.15}},
-      "expected": {"seconds": null, "part_grams": null, "support_grams": null, "engine": null}
+      "settings": {
+        "layer_height": 0.2,
+        "infill": 0.2,
+        "supports": false,
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": 1.0,
+        "material": {
+          "density": 1.24,
+          "speed_factor": 1.0
+        },
+        "printer": {
+          "bed": [
+            256,
+            256,
+            256
+          ],
+          "line_width": 0.42,
+          "walls": 3,
+          "avg_speed": 55,
+          "support_density": 0.15
+        }
+      },
+      "expected": {
+        "seconds": 2604.0,
+        "part_grams": 17.091,
+        "support_grams": 0.0,
+        "engine": "PrusaSlicer-2.8.1+linux-x64-GTK3-202409181354 based on Slic3r (with GUI support)"
+      }
     }
   ]
 }
