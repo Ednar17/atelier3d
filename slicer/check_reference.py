@@ -10,6 +10,7 @@ vrai moteur, le contrôle échoue en le disant (aucune valeur n'est inventée).
 import json
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -45,7 +46,12 @@ def main(argv: list[str]) -> int:
     data = json.loads(REFERENCE.read_text(encoding="utf-8"))
     failures = 0
     for part in data["parts"]:
-        measured = slice_part(url, part)
+        try:
+            measured = slice_part(url, part)
+        except urllib.error.HTTPError as error:      # refus du moteur : son message dit pourquoi
+            print(f"{part['file']} : REFUSÉ ({error.code}) {error.read().decode('utf-8', 'replace')}")
+            failures += 1
+            continue
         print(f"{part['file']} : {measured}")
         if record:
             part["expected"] = {k: measured[k] for k in ("seconds", "part_grams", "support_grams", "engine")}
@@ -54,7 +60,7 @@ def main(argv: list[str]) -> int:
         for problem in problems:
             print(f"  ÉCART {problem}")
         failures += bool(problems)
-    if record:
+    if record and not failures:
         REFERENCE.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         print("Valeurs enregistrées dans slicer/reference.json : relisez-les puis versionnez-les.")
     return 1 if failures else 0

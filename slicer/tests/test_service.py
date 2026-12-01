@@ -184,5 +184,12 @@ def test_controle_des_pieces_de_reference(engine, tmp_path, monkeypatch, capsys)
     reference.write_text(json.dumps(recorded), encoding="utf-8")
     assert check_reference.main(["x", server]) == 1                       # le moteur a changé : écart signalé
     assert "ÉCART seconds" in capsys.readouterr().out
+    recorded["parts"][0]["settings"]["layer_height"] = 9                  # refusé par le service
+    reference.write_text(json.dumps(recorded), encoding="utf-8")
+    before = reference.read_text(encoding="utf-8")
+    assert check_reference.main(["x", server, "--record"]) == 1
+    out = capsys.readouterr().out
+    assert "REFUSÉ (422)" in out and "layer_height" in out                # le motif du refus est affiché
+    assert reference.read_text(encoding="utf-8") == before                # rien d'enregistré après un refus
     httpd.shutdown()
     httpd.server_close()

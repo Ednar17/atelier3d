@@ -230,7 +230,8 @@ jobs:
         run: |
           docker run -d --name tranchage -p 127.0.0.1:8200:8200 --memory 2g --cpus 2 --read-only --tmpfs /tmp atelier3d-tranchage:ci
           for i in $(seq 1 30); do curl -fs http://127.0.0.1:8200/healthz && break; sleep 1; done
-          python3 slicer/check_reference.py http://127.0.0.1:8200
+          docker exec tranchage /opt/prusa-slicer/AppRun --help | head -n 1
+          python3 slicer/check_reference.py http://127.0.0.1:8200 || { docker logs tranchage; docker stats --no-stream tranchage; exit 1; }
           docker stats --no-stream tranchage
 
   # ── e2e ─────────────────────────────────────────────────────────────────
