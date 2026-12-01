@@ -96,6 +96,17 @@ Les tests Docker (`npm run test:docker`) n'ont pas pu être lancés (moteur Dock
 Non vérifié : le rendu sur de vrais téléphones et sur de très gros fichiers (durée du contrôle des
 parois au-delà de quelques milliers de faces).
 
+## Prochaine étape : caler le site sur la vraie imprimante
+
+Avant l'ouverture, l'imprimeur déroule la [fiche de test à l'atelier](FICHE-TEST-ATELIER.md) : relire
+les réglages de la machine, imprimer quatre pièces avec le G-code produit par le site, comparer durée
+et poids réels aux prévisions, ajuster la correction de la durée, et vérifier que la pièce est imprimée
+dans l'orientation choisie sur le site (seul point du calcul encore non vérifié).
+
+Les règles d'impression utilisées sont les règles courantes (surplomb à 45°, paroi minimale de
+0,8 mm pour une buse de 0,4 mm, prix final par PrusaSlicer). « La plus solide » et « la plus belle »
+sont des approximations : la moins haute, et la moins touchée par les supports.
+
 ## Ce que le client doit fournir ou décider
 
 - Hébergeur et nom de domaine (DNS pointé vers le serveur).

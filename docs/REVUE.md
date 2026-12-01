@@ -59,6 +59,7 @@ marqués « (vérifié) » sur l'état réel du site.
 | 9 | Accès à l'image | Dépôt privé : rendre le paquet public ou connecter le client au registre. | Propriétaire du dépôt |
 | 10 | Service de tranchage (facultatif) | Image à construire (version et empreinte de PrusaSlicer), valeurs de référence à enregistrer. | Développeur |
 | 11 | Vitrine | Photos de vraies réalisations, présentation, coordonnées, délai de fabrication réaliste. | Client |
+| 11 bis | Calage sur la vraie imprimante | Dérouler `docs/FICHE-TEST-ATELIER.md` : quatre pièces imprimées, correction de la durée ajustée, orientation vérifiée. | Client (imprimeur) |
 | 12 | Vérification de bout en bout sur le serveur choisi | `npm run test:docker` (dont le test d'exploitation) et un essai réel en HTTPS : jamais lancés sur ce poste. | Développeur |
 
 ## 5. Limites connues, acceptables pour un démarrage
