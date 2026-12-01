@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import * as fflateModule from 'three/examples/jsm/libs/fflate.module.js';
 import { cubePositions, stlCube, wait } from '../testing';
 import { ACCEPTED, MAX_FILE_BYTES, demoModel, loadModelFile } from './loaders';
-import { Viewer } from './viewer';
+import { MARK, Viewer } from './viewer';
 
 const file = (content: BlobPart, name: string): File => new File([content], name);
 
@@ -145,6 +145,8 @@ describe('lecture des fichiers client', () => {
   });
 });
 
+const LOOK = { color: '#336699', roughness: 0.6, metalness: 0 };
+
 describe('visionneuse 3D', () => {
   let host: HTMLDivElement;
   let viewer: Viewer;
@@ -167,7 +169,8 @@ describe('visionneuse 3D', () => {
 
   const internals = () => viewer as unknown as {
     mesh: THREE.Mesh | null; supports: THREE.InstancedMesh | null; scene: THREE.Scene; camera: THREE.PerspectiveCamera;
-    resize(): void; renderer: THREE.WebGLRenderer;
+    resize(): void; renderer: THREE.WebGLRenderer; bedBox: THREE.LineSegments; bedGroup: THREE.Group;
+    clip: THREE.Plane; measure: THREE.Group; material: THREE.MeshStandardMaterial;
   };
 
   function click(from: [number, number], to: [number, number] = from): void {
@@ -186,17 +189,76 @@ describe('visionneuse 3D', () => {
     const positions = cubePositions(40);
     const flags = new Uint8Array(12);
     flags[0] = 1;
-    viewer.setModel(positions, flags, '#336699', true);
+    viewer.setModel(positions, flags, LOOK);
     const first = internals().mesh!;
     const colors = first.geometry.getAttribute('color').array as Float32Array;
     expect([colors[0], colors[1], colors[2]]).not.toEqual([colors[9 * 2], colors[9 * 2 + 1], colors[9 * 2 + 2]]);   // triangle 0 en rouge
     const disposed = spyOn(first.geometry, 'dispose').and.callThrough();
 
-    viewer.setModel(positions, flags, '#336699', false);                 // surplombs masqués
+    viewer.setModel(positions, new Uint8Array(12), LOOK);                // aucune marque
     expect(disposed).toHaveBeenCalled();
     const flat = internals().mesh!.geometry.getAttribute('color').array as Float32Array;
     expect([flat[0], flat[1], flat[2]]).toEqual([flat[18], flat[19], flat[20]]);
     expect(internals().scene.children.filter((c) => (c as THREE.Mesh).isMesh && c === first).length).toBe(0);
+  });
+
+  it('peint chaque marque de sa couleur et applique l’aspect de la matière', () => {
+    const marks = new Uint8Array(12);
+    marks[0] = MARK.overhang; marks[2] = MARK.outside; marks[4] = MARK.thin;
+    viewer.setModel(cubePositions(40), marks, { color: '#ffffff', roughness: 0.2, metalness: 0.3 });
+    const colors = internals().mesh!.geometry.getAttribute('color').array as Float32Array;
+    const rgb = (t: number) => [colors[t * 9], colors[t * 9 + 1], colors[t * 9 + 2]].map((v) => Math.round(v * 100));
+    expect(new Set([rgb(0), rgb(2), rgb(4), rgb(6)].map(String)).size).toBe(4);       // quatre couleurs distinctes
+    expect(rgb(6)).toEqual([100, 100, 100]);                                              // sans marque : la couleur du filament
+    expect([internals().material.roughness, internals().material.metalness]).toEqual([0.2, 0.3]);
+  });
+
+  it('suit le volume réel de la machine et le cadre rougit quand la pièce dépasse', () => {
+    const before = internals().bedBox;
+    viewer.setBed([256, 256, 256]);
+    expect(internals().bedBox).withContext('même volume : rien à refaire').toBe(before);
+    viewer.setBed([180, 180, 180]);
+    const box = internals().bedBox;
+    expect(box).not.toBe(before);
+    expect(new THREE.Box3().setFromObject(box).max.z).toBeCloseTo(180, 3);
+    expect(internals().bedGroup.children.length).toBe(3);                                 // grille, plateau, cadre
+    viewer.setBedAlert(true);
+    expect((box.material as THREE.LineBasicMaterial).color.getHexString()).toBe('e5132e');
+    viewer.setBedAlert(false);
+    expect((box.material as THREE.LineBasicMaterial).color.getHexString()).toBe('3d4654');
+  });
+
+  it('aperçu des couches : coupe la pièce et les supports à la hauteur choisie', () => {
+    viewer.setClip(12.5);
+    expect(internals().clip.constant).toBe(12.5);
+    expect(internals().material.clippingPlanes).toContain(internals().clip);
+    viewer.setClip(null);
+    expect(internals().clip.constant).toBe(Infinity);
+  });
+
+  it('mesure : affiche les points et le segment qui les relie', () => {
+    viewer.setMeasure([new THREE.Vector3(0, 0, 0)]);
+    expect(internals().measure.children.length).toBe(1);
+    viewer.setMeasure([new THREE.Vector3(0, 0, 0), new THREE.Vector3(10, 0, 0)]);
+    expect(internals().measure.children.length).toBe(3);                                 // deux points, un segment
+    viewer.setMeasure([]);
+    expect(internals().measure.children.length).toBe(0);
+  });
+
+  it('mode mesure : un clic sur la pièce renvoie le point touché', () => {
+    viewer.setModel(cubePositions(60), new Uint8Array(12), LOOK);
+    viewer.fit([60, 60, 60]);
+    const points: THREE.Vector3[] = [];
+    const faces = jasmine.createSpy('face');
+    viewer.onPointPick = (p) => points.push(p);
+    viewer.onFacePick = faces;
+    viewer.measureMode = true;
+    click([160, 120]);
+    expect(points.length).toBe(1);
+    expect(faces).not.toHaveBeenCalled();
+    viewer.onPointPick = null;
+    click([160, 120]);                                                                    // sans écouteur : rien
+    expect(points.length).toBe(1);
   });
 
   it('dessine les colonnes de support en une seule passe, puis les retire', () => {
@@ -221,7 +283,7 @@ describe('visionneuse 3D', () => {
   });
 
   it('« poser une face » : un clic sur la pièce renvoie la normale de la face, pas un glisser', () => {
-    viewer.setModel(cubePositions(60), new Uint8Array(12), '#ffffff', false);
+    viewer.setModel(cubePositions(60), new Uint8Array(12), LOOK);
     viewer.fit([60, 60, 60]);
     const picked: THREE.Vector3[] = [];
     viewer.onFacePick = (normal) => picked.push(normal);
@@ -273,7 +335,7 @@ describe('visionneuse 3D', () => {
   });
 
   it('libère le canevas et la mémoire graphique à la destruction', () => {
-    viewer.setModel(cubePositions(10), new Uint8Array(12), '#ffffff', true);
+    viewer.setModel(cubePositions(10), new Uint8Array(12), LOOK);
     viewer.setSupports([0, 0, 0, 5], 2);
     const other = document.createElement('div');
     other.style.cssText = 'width:100px;height:100px';
