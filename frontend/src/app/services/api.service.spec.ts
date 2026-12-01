@@ -113,6 +113,8 @@ describe('AdminService', () => {
     http.expectOne('api/admin/state').flush(ADMIN_STATE);
     admin.orders().subscribe();
     expect(http.expectOne('api/admin/orders').request.method).toBe('GET');
+    admin.checklist().subscribe();
+    expect(http.expectOne('api/admin/checklist').request.method).toBe('GET');
     admin.saveContent(ADMIN_STATE.content).subscribe();
     expect(http.expectOne('api/admin/content').request.method).toBe('PUT');
     admin.savePhoto({ id: 3, url: 'medias/x.png', alt: 'Vase', caption: '', material: '', position: 2 }).subscribe();

@@ -256,3 +256,12 @@ class GalleryPhoto(Base):
     caption: Mapped[str] = mapped_column(String(200), default="")
     material: Mapped[str] = mapped_column(String(80), default="")
     position: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class BackupStatus(Base):
+    """État des sauvegardes, écrit par le conteneur « sauvegarde » après chaque tentative (id = 1)."""
+    __tablename__ = "backup_status"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    last_attempt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_success: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str] = mapped_column(String(500), default="", server_default="")

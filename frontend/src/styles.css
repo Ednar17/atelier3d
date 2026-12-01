@@ -347,3 +347,10 @@ div.file-missing strong { color: #ffb02e; }
 .admin-photo img { width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; }
 .field.wide { grid-column: 1 / -1; }
 .field textarea { width: 100%; }
+
+/* Liste de contrôle avant ouverture */
+.checklist { list-style: none; padding: 0; display: grid; gap: 8px; margin: 12px 0; }
+.checklist li { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.check-mark { width: 1.4em; font-weight: 700; color: var(--danger); }
+.checklist li.ok .check-mark { color: #35c2b0; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

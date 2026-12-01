@@ -86,12 +86,37 @@ while ($ask) {
     $ask = $false
 }
 
-# 6. Écriture des réglages (fichier .env, à ne jamais partager)
+# 6. Nom de domaine (facultatif) : s'il est donné, un proxy HTTPS (Caddy) obtient seul le certificat
+# et le site n'est plus joignable que par lui. Sans réponse, le site reste local, comme avant.
+# Installation automatisée : ATELIER3D_DOMAIN (vide = site local), aucune question.
+$domain = $settings['DOMAIN']
+if (Test-Path Env:ATELIER3D_DOMAIN) {
+    $domain = $env:ATELIER3D_DOMAIN
+} elseif (-not $unattended) {
+    while ($true) {
+        $shown = if ($domain) { $domain } else { 'aucun' }
+        $typed = (Read-Host "Nom de domaine pour ouvrir le site sur Internet en HTTPS (Entrée pour « $shown », « aucun » pour un site local)").Trim()
+        if (-not $typed) { break }
+        if ($typed -eq 'aucun') { $domain = ''; break }
+        if ($typed -match '^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$') { $domain = $typed; break }
+        Write-Host 'Nom de domaine invalide (ex. : atelier.mondomaine.fr).' -ForegroundColor Yellow
+    }
+}
+foreach ($key in 'DOMAIN', 'COMPOSE_FILE', 'COMPOSE_PATH_SEPARATOR') { $settings.Remove($key) }
+if ($domain) {
+    $settings['DOMAIN'] = $domain
+    $settings['PUBLIC_URL'] = "https://$domain"
+    $settings['COMPOSE_PATH_SEPARATOR'] = ':'
+    $settings['COMPOSE_FILE'] = 'docker-compose.yml:docker-compose.https.yml'
+}
+New-Item -ItemType Directory -Force -Path (Join-Path $PSScriptRoot 'sauvegardes') | Out-Null   # sauvegardes de chaque nuit
+
+# 7. Écriture des réglages (fichier .env, à ne jamais partager)
 $lines = @('# Réglages d''Atelier 3D, créés par installer.ps1. Ne partagez jamais ce fichier.')
 foreach ($key in ($settings.Keys | Sort-Object)) { $lines += "$key=$($settings[$key])" }
 [IO.File]::WriteAllLines((Join-Path $PSScriptRoot '.env'), $lines, (New-Object Text.UTF8Encoding $false))
 
-# 7. Démarrage
+# 8. Démarrage
 Write-Host 'Démarrage du site...'
 docker compose up -d --wait
 if ($LASTEXITCODE -ne 0) { Stop-Install 'Le site n''a pas démarré. Lancez « docker compose logs web » dans ce dossier pour voir pourquoi.' }
@@ -101,10 +126,12 @@ if ($LASTEXITCODE -ne 0) { Stop-Install 'Le site n''a pas démarré. Lancez « d
 if ($reset) { docker compose exec -T db psql -q -U atelier3d -d atelier3d -c "DELETE FROM admin_account" *> $null }
 
 $port = if ($settings['PORT']) { $settings['PORT'] } else { '8000' }
+$address = if ($domain) { "https://$domain" } else { "http://localhost:$port" }
 Write-Host ''
 Write-Host 'Atelier 3D est installé et démarré.' -ForegroundColor Green
-Write-Host "  Le site           : http://localhost:$port"
-Write-Host "  L'administration  : http://localhost:$port/admin"
+Write-Host "  Le site           : $address"
+Write-Host "  L'administration  : $address/admin"
+Write-Host '  Sauvegardes       : chaque nuit dans le dossier « sauvegardes » (7 quotidiennes, 4 hebdomadaires)'
 $login = if ($settings['ADMIN_USERNAME']) { $settings['ADMIN_USERNAME'] } else { 'admin' }
 Write-Host "  Identifiant       : $login (modifiable ensuite dans l'onglet Compte)"
 Write-Host ''

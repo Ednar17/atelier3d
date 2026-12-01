@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session, joinedload
 from .account import AccountError, Credentials, change_credentials, check_login, current_credentials
 from .admin_auth import COOKIE, MIN_PASSWORD_LENGTH, issue_token, token_is_valid
 from .catalog import CatalogCache
+from .checklist import checklist
 from .files import FileStore
 from .slicing import orphan_gcode
 from .models import (Color, GalleryPhoto, Material, Order, OrderLine, PricingRules, PrinterSettings, Product, Quality,
@@ -310,6 +311,13 @@ class AdminPhoto(_Out):
     position: int
 
 
+class CheckOut(_Out):
+    id: str
+    label: str
+    ok: bool
+    detail: str
+
+
 class AdminState(_Out):
     pricing: PricingOut
     printer: PrinterOut
@@ -593,6 +601,13 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
     def shop_out(shop: ShopSettings) -> ShopOut:
         provider = payment_provider()
         return ShopOut.model_validate(shop).model_copy(update={"payment_enabled": bool(provider), "payment_provider": provider})
+
+    # ── Mise en ligne : liste de contrôle calculée ──
+    @router.get("/checklist", response_model=list[CheckOut])
+    def get_checklist(request: Request, account: Credentials = Depends(require_admin), session: Session = Depends(get_session)):
+        https = is_https(request) or settings.public_url.startswith("https://")
+        return [CheckOut(**vars(c)) for c in checklist(session, provisional=account.provisional, https=https,
+                                                        mail=mail_enabled(), payment=payment_provider())]
 
     # ── Vitrine : textes de l'atelier, réalisations ──
     def content_of(session: Session) -> dict[str, str]:

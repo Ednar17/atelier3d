@@ -4,10 +4,10 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { Observable } from 'rxjs';
 import { KINDS, KindDef, centsToEuros, emptyItem, errorMessage, eurosToCents, slugify, toBody, toNumber } from '../core/admin-fields';
 import { euro } from '../core/format';
-import { AdminAccount, AdminContent, AdminItem, AdminOrder, AdminOrders, AdminPhoto, AdminPricing, AdminPrinter, AdminService, AdminShop, AdminState } from '../services/admin.service';
+import { AdminAccount, AdminContent, Check, AdminItem, AdminOrder, AdminOrders, AdminPhoto, AdminPricing, AdminPrinter, AdminService, AdminShop, AdminState } from '../services/admin.service';
 import { ApiService } from '../services/api.service';
 
-type Tab = 'pricing' | 'printer' | 'shop' | 'vitrine' | 'orders' | 'account' | KindDef['kind'];
+type Tab = 'pricing' | 'printer' | 'shop' | 'vitrine' | 'launch' | 'orders' | 'account' | KindDef['kind'];
 const MIN_PASSWORD = 12;
 const PRICING_FIELDS: { key: keyof AdminPricing; id: string; label: string; hint: string }[] = [
   { key: 'machineHourlyCents', id: 'p-machine', label: 'Heure machine (€)', hint: 'Facturée au temps d’impression estimé.' },
@@ -55,6 +55,10 @@ export class AdminComponent {
   tab = signal<Tab>('pricing');
   state = signal<AdminState | null>(null);
   orders = signal<AdminOrders | null>(null);
+  /** Liste de contrôle avant l'ouverture au public (onglet Mise en ligne). */
+  checks = signal<Check[] | null>(null);
+  remaining = computed(() => this.checks()?.filter((c) => !c.ok).length ?? 0);
+  ready = computed(() => this.checks() !== null && this.remaining() === 0);
   /** Lignes en cours de création, une par type de catalogue. */
   drafts = signal<Record<string, AdminItem>>(Object.fromEntries(KINDS.map((k) => [k.kind, emptyItem(k)])));
   current = computed(() => KINDS.find((k) => k.kind === this.tab()) ?? null);
@@ -130,6 +134,7 @@ export class AdminComponent {
     this.tab.set(tab);
     if (!keepMessage) this.message.set(null);
     if (tab === 'orders') this.admin.orders(this.filter()).subscribe({ next: (o) => this.orders.set(o), error: (e) => this.fail(e) });
+    if (tab === 'launch') this.admin.checklist().subscribe({ next: (c) => this.checks.set(c), error: (e) => this.fail(e) });
   }
 
   // ── Tarifs ──

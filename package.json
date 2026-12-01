@@ -13,7 +13,7 @@
     "test:system": "playwright test",
     "test:acceptance": "cucumber-js",
     "test:acceptance:mobile": "cucumber-js --world-parameters \"{\\\"profile\\\":\\\"mobile\\\"}\"",
-    "test:docker": "node e2e/tools/test-docker.mjs",
+    "test:docker": "node e2e/tools/test-docker.mjs && node e2e/tools/test-exploitation.mjs",
     "test": "npm run test:backend && npm run test:slicer && npm run test:front && npm run build && npm run test:system && npm run test:acceptance && npm run test:acceptance:mobile",
     "test:acceptance:pixel": "node e2e/tools/acceptation.mjs pixel",
     "test:acceptance:iphone": "node e2e/tools/acceptation.mjs iphone",

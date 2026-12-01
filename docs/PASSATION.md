@@ -268,6 +268,44 @@ l'onglet **Vente**, fiches dans **Matières**).
   la CI sur cette branche. **À fournir par le client** : photos de ses réalisations, textes légaux
   (mentions, CGV, confidentialité), présentation et coordonnées.
 
+## 4 nonies. Préparation de la mise en ligne (1er décembre 2026, même branche)
+
+Aucun déploiement, achat ni compte : l'hébergeur et le domaine sont des choix du client.
+
+- **HTTPS** : `installation/docker-compose.https.yml` + `Caddyfile` (Caddy 2.8.4, certificat obtenu et
+  renouvelé seul, HTTP → HTTPS). Activé par le fichier `.env` (`DOMAIN`, `COMPOSE_FILE=…:docker-compose.https.yml`,
+  écrits par le script d'installation si un domaine est donné). Le site y reçoit `ALLOWED_HOSTS`,
+  `TRUST_PROXY=1`, `PUBLIC_URL` ; HSTS et cookies `Secure` suivent (déjà conditionnés à une requête
+  arrivée en HTTPS par un proxy déclaré) ; le site n'est plus publié sur l'hôte (`ports: !reset`,
+  Compose ≥ 2.24). `CADDY_TLS=internal` : certificat local pour les tests. Sans domaine : inchangé.
+- **Sauvegardes** : conteneur `sauvegarde` (image PostgreSQL), `installation/sauvegarde.sh` : chaque nuit
+  `pg_dump` + archive du volume `fichiers` (fichiers clients, G-code, photos), écrite d'abord en `.tmp`
+  puis renommée (jamais à moitié), rotation 7 quotidiennes / 4 hebdomadaires (`BACKUP_KEEP_*`), dossier
+  `BACKUP_DIR` (`./sauvegardes`). Résultat noté dans la table `backup_status` (créée par le site),
+  affiché dans l'onglet **Mise en ligne**. Restauration : `installation/restaurer.sh` (`--oui` exigé).
+- **Exploitation** : `healthcheck` Compose du site sur `/readyz` (la base aussi), `/healthz` reste celui
+  de l'image ; redémarrage automatique ; journaux bornés (10 Mo × 3) ; limites de mémoire ; site, proxy
+  et sauvegarde en lecture seule, utilisateurs non privilégiés pour le site et le proxy. Exceptions :
+  PostgreSQL (écrit dans plusieurs dossiers système) et le conteneur de sauvegarde (root sans capacités
+  ajoutées, pour écrire dans le dossier de l'hôte), documentées dans les fichiers.
+- **Liste de contrôle** (`backend/app/checklist.py`, onglet « Mise en ligne ») : identifiants, HTTPS,
+  pages légales, coordonnées du vendeur, données d'exemple, sauvegarde de moins de 36 h, e-mail,
+  paiement Stripe — calculés à chaque affichage, rien à cocher.
+- **Migrations** : Alembic **pas nécessaire à ce jour**. Tous les axes n'ont fait qu'ajouter des
+  tables (créées par `create_all`), des colonnes à valeur par défaut et des index (rejoués par
+  `upgrade_schema`, testé sur une base ancienne). Passer à Alembic dès qu'il faudra renommer, changer un
+  type ou supprimer une colonne.
+- **Déploiement CI** : job `deploiement` laissé sans cible ; secrets `DEPLOY_HOST`, `DEPLOY_USER`,
+  `DEPLOY_SSH_KEY`, `DEPLOY_PATH` décrits dans `docs/DEVELOPPEMENT.md`.
+- **Tests** : liste de contrôle (pytest, Karma, Gherkin `13-mise-en-ligne.feature`) ; rotation des
+  sauvegardes vérifiée à la main sur un dossier de test ; `e2e/tools/test-exploitation.mjs` (proxy avec
+  certificat local, redirection, HSTS, ports non publiés, sauvegarde réelle puis restauration), branché
+  sur `npm run test:docker`.
+- **Non vérifié** (moteur Docker arrêté sur ce poste) : `npm run test:docker` et donc le test
+  d'exploitation, le proxy, la sauvegarde et la restauration réelles ; **un vrai certificat et un vrai
+  serveur ne peuvent pas l'être ici** ; les scripts d'installation en mode interactif (syntaxe contrôlée
+  seulement) ; la CI sur cette branche.
+
 ## 5. Pièges rencontrés
 
 - **Node** : Angular 22 exige Node ≥ 22.22. Sur le poste d'origine, Node 18 reste la version par
@@ -310,11 +348,11 @@ l'onglet **Vente**, fiches dans **Matières**).
 3 bis. ~~Suivi des commandes~~ : fait (section 4 quinquies). Reste : relance automatique d'un e-mail en échec.
 3 ter. (ancien) **Suivi des commandes** dans l'administration : changement d'état, coordonnées du client,
    e-mails. Cela introduit des données personnelles, donc RGPD.
-4. **Migrations de schéma** (Alembic). Aujourd'hui `create_all` crée les tables manquantes mais
-   ne modifie pas une table existante.
+4. **Migrations de schéma** (Alembic) : pas encore nécessaire (section 4 nonies), à introduire au
+   premier renommage ou changement de type.
 5. **Limite de débit partagée** (Redis ou WAF) dès qu'il y a plusieurs instances.
 6. **Résine et découpe laser** : écrire leur moteur de prix, puis `enabled=True` dans `workshop.py`.
-7. **Cible de déploiement** : choisir l'hébergeur, renseigner les secrets `DEPLOY_*`.
+7. **Cible de déploiement** : choisir l'hébergeur, renseigner les secrets `DEPLOY_*` (le reste est prêt, section 4 nonies).
 
 ## 7. Comment travailler dans ce dépôt
 

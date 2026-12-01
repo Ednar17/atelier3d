@@ -29,6 +29,8 @@ export interface AdminContent {
   about: string; contactEmail: string; contactPhone: string; contactAddress: string; legalMentions: string; cgv: string; privacy: string;
 }
 export interface AdminPhoto { id: number; url: string; alt: string; caption: string; material: string; position: number }
+/** Point de la liste de contrôle avant ouverture, calculé par le serveur à partir de l'état réel. */
+export interface Check { id: string; label: string; ok: boolean; detail: string }
 export interface AdminState {
   pricing: AdminPricing;
   printer: AdminPrinter;
@@ -89,6 +91,7 @@ export class AdminService {
       ...rules, shippingTiers: shippingTiers.map(([maxGrams, priceCents]) => ({ maxGrams, priceCents })),
     });
   }
+  checklist(): Observable<Check[]> { return this.http.get<Check[]>('api/admin/checklist'); }
   saveContent(content: AdminContent): Observable<AdminContent> { return this.http.put<AdminContent>('api/admin/content', content); }
   /** Photo envoyée brute : le serveur contrôle son type réel et son poids. */
   addPhoto(file: File, alt: string, caption: string, material: string): Observable<AdminPhoto> {

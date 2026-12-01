@@ -622,6 +622,33 @@ describe('écran d’administration', () => {
     expect([c.state()!.shop.leadDays, c.state()!.shop.leadHoursPerDay]).toEqual([5, 8]);
   });
 
+  it('liste ce qui reste à faire avant l’ouverture, calculé par le serveur', () => {
+    const { fixture, http, c, el } = open();
+    expect(c.remaining()).toBe(0);
+    expect(c.ready()).toBeFalse();                                     // pas encore vérifié : jamais « prêt »
+    el.querySelector<HTMLButtonElement>('[data-tab="launch"]')!.click();
+    fixture.detectChanges();
+    expect(text(fixture, '#admin-launch')).toContain('Vérification');
+    http.expectOne('api/admin/checklist').flush([
+      { id: 'https', label: 'Site servi en HTTPS', ok: false, detail: 'Indiquez votre nom de domaine.' },
+      { id: 'sauvegarde', label: 'Sauvegarde récente', ok: true, detail: 'Dernière sauvegarde réussie : 01/12/2026 03:00 (UTC).' },
+      { id: 'e-mail', label: 'Envoi d’e-mails configuré', ok: false, detail: 'Variables SMTP_*.' },
+    ]);
+    fixture.detectChanges();
+    expect(text(fixture, '#launch-summary')).toBe('Points à régler avant l’ouverture : 2');
+    const items = all(fixture, '#checklist li');
+    expect(items.map((li) => li.querySelector('.check-mark')!.textContent)).toEqual(['✗', '✓', '✗']);
+    expect(items[1].classList).toContain('ok');
+    expect(items[0].textContent).toContain('(à faire)');
+    el.querySelector<HTMLButtonElement>('#refresh-checklist')!.click();
+    http.expectOne('api/admin/checklist').flush([{ id: 'https', label: 'Site servi en HTTPS', ok: true, detail: 'Connexion chiffrée.' }]);
+    fixture.detectChanges();
+    expect(text(fixture, '#launch-summary')).toBe('Tout est prêt.');
+    c.open('launch');
+    http.expectOne('api/admin/checklist').flush({}, { status: 500, statusText: 'x' });
+    expect(c.message()?.error).toBeTrue();
+  });
+
   it('montre la livraison et la facture de chaque commande', () => {
     const { fixture, http, el } = open();
     el.querySelector<HTMLButtonElement>('[data-tab="orders"]')!.click();

@@ -1,0 +1,2 @@
+# Certificat local, signé par l'autorité interne de Caddy : tests seulement (navigateur averti).
+tls internal

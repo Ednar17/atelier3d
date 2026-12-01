@@ -44,8 +44,31 @@
         <button class="chip" [attr.data-tab]="k.kind" [class.active]="tab() === k.kind" (click)="open(k.kind)">{{ k.label }}</button>
       }
       <button class="chip" data-tab="orders" [class.active]="tab() === 'orders'" (click)="open('orders')">Commandes</button>
+      <button class="chip" data-tab="launch" [class.active]="tab() === 'launch'" (click)="open('launch')">Mise en ligne</button>
       <button class="chip" data-tab="account" [class.active]="tab() === 'account'" (click)="open('account')">Compte</button>
     </div>
+
+    @if (tab() === 'launch') {
+      <section class="admin-card" id="admin-launch">
+        <h2>Avant d’ouvrir au public</h2>
+        <p class="muted small">Chaque point est vérifié sur l’état réel du site à chaque ouverture de cet onglet : rien ne se coche à la main.</p>
+        @if (checks(); as list) {
+          <p id="launch-summary" class="notice" [class.warn]="!ready()">{{ ready() ? 'Tout est prêt.' : 'Points à régler avant l’ouverture : ' + remaining() }}</p>
+          <ul class="checklist" id="checklist">
+            @for (c of list; track c.id) {
+              <li [attr.data-id]="c.id" [class.ok]="c.ok">
+                <span class="check-mark" aria-hidden="true">{{ c.ok ? '✓' : '✗' }}</span>
+                <b>{{ c.label }}</b> <span class="sr-only">{{ c.ok ? '(fait)' : '(à faire)' }}</span>
+                <span class="muted small">— {{ c.detail }}</span>
+              </li>
+            }
+          </ul>
+          <button id="refresh-checklist" class="btn small" (click)="open('launch', true)">Vérifier à nouveau</button>
+        } @else {
+          <p class="muted">Vérification…</p>
+        }
+      </section>
+    }
 
     @if (tab() === 'account') {
       <section class="admin-card" id="admin-account">

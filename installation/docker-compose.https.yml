@@ -1,0 +1,48 @@
+# HTTPS par un proxy Caddy. Activé par le script d'installation quand un nom de domaine est donné :
+# le fichier .env contient alors DOMAIN=…, PUBLIC_URL=https://… et
+# COMPOSE_FILE=docker-compose.yml:docker-compose.https.yml (lu par docker compose).
+# Le site n'est plus publié sur l'hôte : seul le proxy écoute (ports 80 et 443).
+services:
+  web:
+    ports: !reset []
+    environment:
+      ALLOWED_HOSTS: ${DOMAIN:?Indiquez DOMAIN dans .env}
+      TRUST_PROXY: "1"
+      PUBLIC_URL: https://${DOMAIN}
+
+  proxy:
+    image: caddy:2.8.4-alpine
+    restart: unless-stopped
+    depends_on:
+      web:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN}
+      CADDY_TLS: ${CADDY_TLS:-auto}       # « internal » : certificat local, pour les tests seulement
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./tls-auto.caddy:/etc/caddy/tls-auto.caddy:ro
+      - ./tls-internal.caddy:/etc/caddy/tls-internal.caddy:ro
+      - caddy-donnees:/data             # certificats : à conserver
+      - caddy-config:/config
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    healthcheck:
+      # API d'administration de Caddy, sur l'interface locale du conteneur seulement.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+
+volumes:
+  caddy-donnees:
+  caddy-config:
