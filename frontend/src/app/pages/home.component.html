@@ -54,10 +54,18 @@
           @if (loadError()) { <p id="load-error" class="viewer-hint error" role="alert">{{ loadError() }}</p> }
           @if (loading()) { <div id="loading" class="loading">Lecture du fichier…</div> }
           @if (pickMode()) { <div id="viewer-hint" class="viewer-hint">Cliquez sur la face à poser sur le plateau</div> }
-          @if (needsSupports() && supportsOn()) {
+          @if (measureMode()) {
+            <div id="measure-hint" class="viewer-hint">
+              @if (measured() !== null) { Distance : <b id="measure-value">{{ decimal(measured()!) }} mm</b> — cliquez pour recommencer }
+              @else { Cliquez deux points de la pièce pour mesurer }
+            </div>
+          }
+          @if (loaded()) {
             <div class="legend" id="legend">
-              <span><i class="k-overhang"></i>Surplomb</span>
-              <span><i class="k-support"></i>Support</span>
+              @if (needsSupports()) { <span><i class="k-overhang"></i>Surplomb</span> }
+              @if (needsSupports() && supportsOn()) { <span><i class="k-support"></i>Support</span> }
+              @if (!fits()) { <span><i class="k-outside"></i>Hors du plateau</span> }
+              @if (thinFaces()) { <span><i class="k-thin"></i>Paroi fine</span> }
             </div>
           }
         </div>
@@ -112,10 +120,45 @@
                 <button id="auto-orient" class="btn small accent" (click)="autoOrient()">Orientation automatique</button>
                 <button id="lay-flat" class="btn small" [class.active]="pickMode()" (click)="togglePick()">Poser une face</button>
                 <button id="reset-orient" class="btn small" (click)="reset()">Réinitialiser</button>
+                <button id="compare-orient" class="btn small" [disabled]="comparing()" (click)="compareOrientations()">Comparer des orientations</button>
               </div>
+              @if (offers(); as list) {
+                <ul class="offers" id="offers">
+                  @for (o of list; track o.kind) {
+                    <li [attr.data-kind]="o.kind">
+                      <b>{{ o.label }}</b>
+                      <span class="muted small mono">{{ decimal(o.size[2]) }} mm de haut</span>
+                      @if (o.estimate; as e) {
+                        <span class="offer-price">{{ euro(e.totalCents) }} · {{ duration(e.seconds) }}</span>
+                      } @else {
+                        <span class="muted small">Hors du plateau ou prix indisponible</span>
+                      }
+                      <button class="btn small" (click)="chooseOrientation(o)">Choisir</button>
+                    </li>
+                  }
+                </ul>
+              }
               <label class="field">Échelle (%)
                 <input id="scale" type="number" min="1" max="1000" step="1" [value]="scale()" (input)="setScale($event)">
               </label>
+            </section>
+
+            <section>
+              <h3>Examiner la pièce</h3>
+              <label class="field">Aperçu des couches : <output id="layer-val">{{ layerCut() === null ? 'pièce entière' : decimal(layerCut()!) + ' mm' }}</output>
+                <input id="layer-cut" type="range" min="0" [max]="size()[2]" step="0.1" [value]="layerCut() ?? size()[2]" (input)="setLayer($event)">
+              </label>
+              <div class="row wrap">
+                <button id="measure" class="btn small" [class.active]="measureMode()" (click)="toggleMeasure()">Mesurer</button>
+                <button id="check-walls" class="btn small" (click)="checkWalls()">Repérer les parois fines</button>
+              </div>
+              @if (thin(); as t) {
+                <p id="walls-info" class="muted small" role="status">
+                  @if (thinFaces()) { Parois de moins de 0,8 mm en violet ({{ thinFaces() }} faces). }
+                  @else { Aucune paroi sous 0,8 mm repérée. }
+                  @if (t.sampled) { Pièce très détaillée : contrôle par échantillon, une partie des faces seulement. }
+                </p>
+              }
             </section>
 
             <section>

@@ -354,3 +354,11 @@ div.file-missing strong { color: #ffb02e; }
 .check-mark { width: 1.4em; font-weight: 700; color: var(--danger); }
 .checklist li.ok .check-mark { color: #35c2b0; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Axe 9 : légende de la visionneuse et orientations comparées */
+.legend .k-outside { background: #e5132e; }
+.legend .k-thin { background: #b44dff; }
+.offers { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 8px; }
+.offers li { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.offers li .btn { grid-row: span 2; }
+.offer-price { font-weight: 600; }

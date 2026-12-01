@@ -7,6 +7,7 @@ import { AppComponent } from '../app.component';
 import { appConfig } from '../app.config';
 import { routes } from '../app.routes';
 import { CartDrawerComponent } from '../components/cart-drawer.component';
+import { ApiService } from '../services/api.service';
 import { CartService } from '../services/cart.service';
 import { ADMIN_STATE, CONFIG, ESTIMATE, flushConfig, httpTesting, stlCube, wait } from '../testing';
 import { AppConfig } from '../core/models';
@@ -1048,6 +1049,7 @@ describe('page de devis', () => {
     c.setScale(event(150));                          // aucun fichier : le réglage est mémorisé, rien à recalculer
     await wait(250);
     expect(c.loaded()).toBeFalse();
+    expect(c.needsSupports()).toBeFalse();
     expect(c.materialNames()).toBe('PLA · PETG');
     expect(c.materialNote()).toBe('Standard');
     expect(c.dims()).toBe('');
@@ -1125,6 +1127,152 @@ describe('page de devis', () => {
     viewer.onFacePick(new THREE.Vector3(2, 0, 0));
     expect(c.pickMode()).toBeFalse();
     expect(c.size()[2]).toBeCloseTo(60, 3);          // la face « +X » repose sur le plateau
+    fixture.destroy();
+  });
+
+  // ── Axe 9 : la pièce en 3D ──
+  type ViewerSpy = {
+    onFacePick: (n: THREE.Vector3) => void; onPointPick: (p: THREE.Vector3) => void;
+    pickMode: boolean; measureMode: boolean; bed: number[]; clip: THREE.Plane;
+  };
+  const viewerOf = (c: HomeComponent) => (c as unknown as { viewer: ViewerSpy }).viewer;
+
+  it('mesure la distance entre deux points cliqués, puis recommence au troisième', async () => {
+    const { fixture, c } = await open();
+    c.loadDemo();
+    c.togglePick();
+    c.toggleMeasure();
+    expect([c.measureMode(), c.pickMode()]).withContext('un seul mode à la fois').toEqual([true, false]);
+    const viewer = viewerOf(c);
+    expect([viewer.measureMode, viewer.pickMode]).toEqual([true, false]);
+    fixture.detectChanges();
+    expect(text(fixture, '#measure-hint')).toContain('Cliquez deux points');
+    viewer.onPointPick(new THREE.Vector3(0, 0, 0));
+    expect(c.measured()).toBeNull();
+    viewer.onPointPick(new THREE.Vector3(30, 40, 0));
+    expect(c.measured()).toBeCloseTo(50, 6);
+    fixture.detectChanges();
+    expect(text(fixture, '#measure-value')).toBe('50,0 mm');
+    viewer.onPointPick(new THREE.Vector3(1, 1, 1));
+    expect(c.measurePoints().length).toBe(1);
+    c.togglePick();
+    expect([c.measureMode(), c.pickMode()]).toEqual([false, true]);
+    c.toggleMeasure();
+    c.rotate('x', 1);
+    expect(c.measurePoints().length).withContext('la pièce a bougé : mesure effacée').toBe(0);
+    c.toggleMeasure();
+    expect(c.measureMode()).toBeFalse();
+    fixture.destroy();
+  });
+
+  it('aperçu des couches : coupe la pièce à la hauteur choisie, pièce entière en haut', async () => {
+    const { fixture, c } = await open();
+    c.loadDemo();
+    c.setLayer(event(12.5));
+    expect(c.layerCut()).toBe(12.5);
+    expect(viewerOf(c).clip.constant).toBe(12.5);
+    fixture.detectChanges();
+    expect(text(fixture, '#layer-val')).toBe('12,5 mm');
+    c.setLayer(event(999));
+    expect(c.layerCut()).toBeNull();
+    fixture.detectChanges();
+    expect(text(fixture, '#layer-val')).toBe('pièce entière');
+    c.setLayer(event(40));
+    c.rotate('x', 1);                                 // 24 mm de haut : la coupe à 40 mm ne coupe plus rien
+    expect(c.layerCut()).toBeNull();
+    c.setLayer(event(10));
+    c.rotate('x', -1);
+    expect(c.layerCut()).withContext('coupe toujours dans la pièce : gardée').toBe(10);
+    fixture.destroy();
+  });
+
+  it('repère les parois fines sur la pièce, à l’échelle choisie', async () => {
+    const { fixture, c } = await open();
+    c.checkWalls();                                   // rien de chargé : rien à mesurer
+    expect(c.thin()).toBeNull();
+    c.loadDemo();
+    c.checkWalls();
+    expect(c.thin()).not.toBeNull();
+    expect(c.thinFaces()).toBe(0);
+    fixture.detectChanges();
+    expect(text(fixture, '#walls-info')).toContain('Aucune paroi');
+    c.setScale(event(5));                             // réduite à 5 % : les parois passent sous 0,8 mm
+    await wait(250);
+    expect(c.thinFaces()).toBeGreaterThan(0);
+    fixture.detectChanges();
+    expect(text(fixture, '#walls-info')).toContain('en violet');
+    expect(text(fixture, '#legend')).toContain('Paroi fine');
+    c.thin.set({ values: c.thin()!.values, sampled: true });
+    fixture.detectChanges();
+    expect(text(fixture, '#walls-info')).toContain('échantillon');
+    c.loadDemo();
+    expect(c.thin()).withContext('nouveau fichier : contrôle à refaire').toBeNull();
+    fixture.destroy();
+  });
+
+  it('compare des orientations, chacune chiffrée par le serveur, et applique celle choisie', async () => {
+    const { fixture, c, http, quote } = await open();
+    c.compareOrientations();                          // rien de chargé
+    expect(c.comparing()).toBeFalse();
+    c.loadDemo();
+    await quote();
+    c.compareOrientations();
+    expect(c.comparing()).toBeTrue();
+    const requests = http.match('api/quotes/print');
+    expect(requests.length).toBe(c.offers() === null ? requests.length : 0);
+    for (const r of requests) {
+      expect(JSON.stringify(r.request.body)).not.toMatch(/cents|price/i);
+      r.flush(ESTIMATE);
+    }
+    expect(c.comparing()).toBeFalse();
+    const offers = c.offers()!;
+    expect(offers.length).toBe(requests.length);
+    expect(offers[0].label).toBe('La moins chère');
+    expect(offers[0].estimate).toEqual(ESTIMATE as never);
+    fixture.detectChanges();
+    expect(all(fixture, '#offers li').length).toBe(offers.length);
+    expect(text(fixture, '#offers li .offer-price')).toContain('8,95');
+    c.rotate('x', 1);
+    c.chooseOrientation(offers[0]);
+    expect(c.needsSupports()).toBeFalse();            // la moins chère : sans support
+
+    c.compareOrientations();                          // le serveur ne répond pas : pas de prix inventé
+    http.match('api/quotes/print').forEach((r) => r.flush('x', { status: 500, statusText: 'Panne' }));
+    expect(c.offers()!.every((o) => o.estimate === null)).toBeTrue();
+    fixture.detectChanges();
+    expect(text(fixture, '#offers')).toContain('prix indisponible');
+
+    c.setScale(event(1000));                          // trop grande partout : rien à chiffrer
+    await wait(400);
+    http.match('api/quotes/print');
+    c.compareOrientations();
+    http.expectNone('api/quotes/print');
+    expect(c.offers()!.every((o) => o.estimate === null)).toBeTrue();
+    fixture.destroy();
+  });
+
+  it('dessine le vrai volume de la machine, et peint en rouge ce qui dépasse', async () => {
+    const { fixture, c } = await open();
+    c.loadDemo();
+    const api = TestBed.inject(ApiService);
+    api.config.update((cfg) => ({ ...cfg!, bed: [50, 50, 50] }));
+    TestBed.flushEffects();
+    expect(viewerOf(c).bed).toEqual([50, 50, 50]);
+    expect(c.fits()).toBeFalse();
+    fixture.detectChanges();
+    expect(text(fixture, '#legend')).toContain('Hors du plateau');
+    expect(text(fixture, '#fit-warning')).toContain('50 × 50 × 50');
+    fixture.destroy();
+  });
+
+  it('rend la pièce dans l’aspect de la matière choisie', async () => {
+    const { fixture, c } = await open();
+    c.loadDemo();
+    const material = () => (c as unknown as { viewer: { material: THREE.MeshStandardMaterial } }).viewer.material;
+    expect(material().roughness).toBeCloseTo(0.65, 5);   // PLA : satiné
+    c.select('material', event('petg'));
+    await wait(250);
+    expect(material().roughness).toBeCloseTo(0.28, 5);   // PETG : brillant
     fixture.destroy();
   });
 
