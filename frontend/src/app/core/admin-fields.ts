@@ -14,6 +14,7 @@ export const KINDS: KindDef[] = [
     { key: 'priceCents', label: 'Prix (€)', type: 'euro' },
     { key: 'icon', label: 'Pictogramme', type: 'icon' },
     { key: 'description', label: 'Description', type: 'text', wide: true },
+    { key: 'weightGrams', label: 'Poids (g)', type: 'number', step: 1 },
     { key: 'active', label: 'En vente', type: 'bool' },
   ] },
   { kind: 'materials', label: 'Matières', singular: 'une matière', fields: [
@@ -22,6 +23,10 @@ export const KINDS: KindDef[] = [
     { key: 'density', label: 'Densité (g/cm³)', type: 'number', step: 0.01 },
     { key: 'speedFactor', label: 'Vitesse relative', type: 'number', step: 0.05 },
     { key: 'note', label: 'Description', type: 'text', wide: true },
+    { key: 'uses', label: 'Usages', type: 'text', wide: true },
+    { key: 'strength', label: 'Résistance', type: 'text' },
+    { key: 'heat', label: 'Tenue à la chaleur', type: 'text' },
+    { key: 'look', label: 'Aspect', type: 'text' },
   ] },
   { kind: 'qualities', label: 'Qualités', singular: 'une qualité', fields: [
     { key: 'label', label: 'Libellé', type: 'text', wide: true },
@@ -63,6 +68,7 @@ export function emptyValue(field: FieldDef): string | number | boolean {
   if (field.key === 'speedFactor') return 1;
   if (field.key === 'density') return 1.24;
   if (field.key === 'layer') return 0.2;
+  if (field.key === 'weightGrams') return 100;
   return '';
 }
 

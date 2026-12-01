@@ -48,7 +48,7 @@ def test_nombre_de_lignes_borne(product_item, n):
 
 @pytest.mark.parametrize("key, value", [
     ("volume", 0), ("volume", -5), ("volume", 1e12), ("volume", "64000"),
-    ("area", 0), ("area", 1e9), ("height", 0), ("height", 300), ("supportVolume", -1),
+    ("area", 0), ("area", 1e9), ("height", 0), ("height", 1001), ("supportVolume", -1), ("supportVolume", 1.1e9),
 ])
 def test_geometrie_hors_limites(print_item, key, value):
     item = copy.deepcopy(print_item)

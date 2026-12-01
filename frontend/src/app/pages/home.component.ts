@@ -7,9 +7,9 @@ import { RouterLink } from '@angular/router';
 import { Subject, catchError, debounceTime, map, of, switchMap } from 'rxjs';
 import * as THREE from 'three';
 import { decimal, duration, euro } from '../core/format';
-import { Analysis, Vec3, analyze, autoOrient, centerInPlace, transform } from '../core/geometry';
+import { Analysis, Vec3, analyze, autoOrient, centerInPlace, openEdges, transform } from '../core/geometry';
 import { demoModel, loadModelFile } from '../core/loaders';
-import { PrintEstimate, PrintOptions, PrintQuoteRequest } from '../core/models';
+import { PrintEstimate, PrintOptions, Transform, PrintQuoteRequest } from '../core/models';
 import { Viewer } from '../core/viewer';
 import { ApiService } from '../services/api.service';
 import { CartService } from '../services/cart.service';
@@ -18,6 +18,11 @@ const DOWN = new THREE.Vector3(0, 0, -1);
 const AXES: Record<string, THREE.Vector3> = {
   x: new THREE.Vector3(1, 0, 0), y: new THREE.Vector3(0, 1, 0), z: new THREE.Vector3(0, 0, 1),
 };
+
+/** Unité dans laquelle le fichier a été dessiné → millimètres. STL et OBJ ne la précisent pas. */
+const UNITS: Record<string, number> = { mm: 1, cm: 10, in: 25.4 };
+const MIN_WALL = 0.8;   // mm : deux passes de buse, en dessous une paroi ne tient pas
+const TINY = 2;         // mm : plus grande dimension en dessous de laquelle on doute de l'unité
 
 @Component({
   selector: 'app-home',
@@ -37,6 +42,8 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
 
   // ── État de l'écran (signaux : seul ce qui change est redessiné) ──
   fileName = signal('Aucun fichier');
+  /** Fichier d'origine de la pièce affichée (null pour l'exemple) : envoyé à l'atelier à la commande. */
+  private sourceFile: File | null = null;
   loaded = signal(false);
   loading = signal(false);
   loadError = signal('');
@@ -68,6 +75,9 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   quoting = computed(() => this.request() !== null && this.requestKey() !== this.answeredKey());
 
   rotStep = signal(90);
+  unit = signal('mm');
+  /** Arêtes ouvertes du fichier chargé ; null = trop gros pour être contrôlé. */
+  holes = signal<number | null>(0);
   scale = signal(100);
   supportsOn = signal(true);
   overhang = signal(45);
@@ -80,8 +90,29 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   bed = computed<Vec3>(() => this.config()?.bed ?? [256, 256, 256]);
   fits = computed(() => this.size().every((v, k) => v <= this.bed()[k]));
   dims = computed(() => (this.loaded() ? this.size().map((v) => decimal(v)).join(' × ') + ' mm' : ''));
+  /**
+   * Défauts qui rendent le prix ou l'impression douteux. Ils préviennent sans bloquer :
+   * l'atelier contrôle de toute façon le fichier avant de fabriquer.
+   */
+  warnings = computed<string[]>(() => {
+    const a = this.analysis();
+    if (!a) return [];
+    const out: string[] = [];
+    const holes = this.holes();
+    if (holes === null) out.push('Fichier très détaillé : la fermeture du maillage n’a pas pu être contrôlée.');
+    else if (holes > 0) out.push(`Le maillage n’est pas fermé (arêtes ouvertes : ${holes}) : le volume, donc le prix, peut être faux. Réparez le fichier avant de commander.`);
+    const wall = (2 * a.volume) / a.area;
+    if (wall < MIN_WALL) out.push(`Parois très fines (environ ${decimal(wall)} mm en moyenne) : en dessous de ${decimal(MIN_WALL)} mm, la pièce risque de ne pas s’imprimer.`);
+    if (this.unit() === 'mm' && Math.max(...this.size()) < TINY) out.push('Pièce minuscule : le fichier est peut-être en centimètres ou en pouces. Changez l’unité du fichier.');
+    return out;
+  });
   needsSupports = computed(() => (this.analysis()?.columns.length ?? 0) > 0);
   materialNote = computed(() => this.config()?.materials.find((m) => m.id === this.material())?.note ?? '');
+  /** Fiche conseil de la matière choisie, si le gérant en a rédigé une. */
+  materialAdvice = computed(() => {
+    const m = this.config()?.materials.find((x) => x.id === this.material());
+    return m && (m.uses || m.strength || m.heat || m.look) ? m : null;
+  });
   materialNames = computed(() => this.config()?.materials.map((m) => m.name).join(' · ') ?? '—');
 
   // ── État interne non affiché ──
@@ -139,6 +170,13 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     this.viewer?.dispose();
   }
 
+  /** Orientation et échelle choisies, pour que le trancheur imprime exactement la pièce chiffrée. */
+  private transform(): Transform {
+    const e = new THREE.Euler().setFromQuaternion(this.quat, 'XYZ');
+    const deg = (r: number) => Math.round((r * 180) / Math.PI * 1000) / 1000 + 0;   // + 0 : jamais « -0 »
+    return { rotation: [deg(e.x), deg(e.y), deg(e.z)], scale: (this.scale() / 100) * UNITS[this.unit()] };
+  }
+
   private options(): PrintOptions {
     return {
       material: this.material(), quality: this.quality(), color: this.color(),
@@ -154,6 +192,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     this.section().nativeElement.scrollIntoView({ block: 'start' });
     try {
       this.setModel(await loadModelFile(file), file.name);
+      this.sourceFile = file;
     } catch (err) {
       this.loadError.set(err instanceof Error ? err.message : 'Lecture impossible.');
     } finally {
@@ -180,6 +219,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
 
   loadDemo(): void {
     this.setModel(demoModel(), 'exemple-equerre.stl', new THREE.Quaternion().setFromAxisAngle(AXES['x'], -Math.PI / 2));
+    this.sourceFile = null;
   }
 
   private setModel(positions: Float32Array, name: string, quat = new THREE.Quaternion()): void {
@@ -187,6 +227,8 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     this.initialQuat = quat.clone();
     this.quat = quat.clone();
     this.scale.set(100);
+    this.unit.set('mm');
+    this.holes.set(openEdges(this.base));
     this.fileName.set(name);
     this.estimate.set(null);
     this.loaded.set(true);
@@ -198,7 +240,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   private updateGeometry(): void {
     if (!this.base) return;
     const e = new THREE.Matrix4().makeRotationFromQuaternion(this.quat).elements;
-    const { pos, size } = transform(this.base, e, this.scale() / 100);
+    const { pos, size } = transform(this.base, e, (this.scale() / 100) * UNITS[this.unit()]);
     const analysis = analyze(pos, size, this.overhang());
     const hex = this.config()?.colors.find((c) => c.id === this.color())?.hex ?? '#f26b21';
     this.viewer?.setModel(pos, analysis.flags, hex, this.supportsOn());
@@ -252,6 +294,12 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   }
 
   setScale(e: Event): void { this.scale.set(this.num(e, 1, 1000, 100)); this.scheduleGeometry(); }
+  setUnit(e: Event): void {
+    const value = (e.target as HTMLSelectElement).value;
+    this.unit.set(Object.hasOwn(UNITS, value) ? value : 'mm');
+    this.updateGeometry();
+    this.viewer?.fit(this.size());
+  }
   setOverhang(e: Event): void { this.overhang.set(this.num(e, 20, 80, 45)); this.scheduleGeometry(); }
   setSupports(e: Event): void { this.supportsOn.set((e.target as HTMLInputElement).checked); this.scheduleGeometry(); }
   setColor(e: Event): void { this.color.set((e.target as HTMLSelectElement).value); this.scheduleGeometry(); }
@@ -282,7 +330,8 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
         geometry: { volume: a.volume, area: a.area, height: this.size()[2], supportVolume: a.supportVolume },
         options,
         qty: this.qty(),
+        transform: this.transform(),
       },
-    });
+    }, this.sourceFile ?? undefined);
   }
 }

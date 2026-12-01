@@ -186,3 +186,35 @@ export function autoOrient(base: Float32Array, overhangDeg = 45): Vec3 {
   }
   return best;
 }
+
+/**
+ * Compte les arêtes « ouvertes » : celles qui ne sont pas partagées par exactement deux
+ * triangles. Zéro = maillage fermé (étanche), donc un volume fiable. Les sommets sont
+ * soudés à la tolérance `eps` (mm), car une soupe de triangles répète chaque sommet.
+ * Renvoie null au-delà de `maxTriangles` : le contrôle figerait le navigateur.
+ */
+export function openEdges(pos: Float32Array, eps = 1e-3, maxTriangles = 1_000_000): number | null {
+  const n = pos.length / 9;
+  if (n > maxTriangles) return null;
+  const ids = new Map<string, number>();
+  const idOf = (i: number): number => {
+    const key = Math.round(pos[i] / eps) + ',' + Math.round(pos[i + 1] / eps) + ',' + Math.round(pos[i + 2] / eps);
+    let id = ids.get(key);
+    if (id === undefined) ids.set(key, (id = ids.size));
+    return id;
+  };
+  const SPAN = n * 3 + 1; // majorant du nombre de sommets : une arête = un entier unique
+  const uses = new Map<number, number>();
+  for (let t = 0; t < n; t++) {
+    const v = [idOf(t * 9), idOf(t * 9 + 3), idOf(t * 9 + 6)];
+    if (v[0] === v[1] || v[1] === v[2] || v[0] === v[2]) continue; // triangle écrasé : il ne ferme rien
+    for (let k = 0; k < 3; k++) {
+      const a = v[k], b = v[(k + 1) % 3];
+      const edge = Math.min(a, b) * SPAN + Math.max(a, b);
+      uses.set(edge, (uses.get(edge) ?? 0) + 1);
+    }
+  }
+  let open = 0;
+  for (const count of uses.values()) if (count !== 2) open++;
+  return open;
+}

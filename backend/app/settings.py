@@ -25,6 +25,28 @@ class Settings:
     admin_username: str = "admin"
     admin_session_hours: float = 8
     admin_login_limit_per_minute: int = 5
+    # Fichiers 3D envoyés à la commande : dossier privé (jamais servi publiquement), taille maximale.
+    upload_dir: Path = field(default=ROOT / "data" / "fichiers")
+    upload_max_mb: float = 100
+    upload_limit_per_minute: int = 30
+    # E-mails au client (confirmation, changements d'état). Sans hôte ni expéditeur : désactivés.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    smtp_security: str = "starttls"      # starttls, ssl ou none
+    # Adresse publique du site, pour les liens des e-mails (https://mon-atelier.fr). Vide : celle de la requête.
+    public_url: str = ""
+    track_limit_per_minute: int = 60
+    # Paiement en ligne par page hébergée. Sans les deux clés : désactivé (paiement hors ligne).
+    payment_provider: str = "stripe"
+    stripe_secret_key: str = ""
+    stripe_webhook_secret: str = ""
+    # Service de tranchage (conteneur séparé, réseau interne). Vide : pas de prix ferme, estimation seule.
+    slicer_url: str = ""
+    slicer_concurrency: int = 1
+    slicer_timeout: float = 600
 
 
 def load_settings() -> Settings:
@@ -43,4 +65,22 @@ def load_settings() -> Settings:
         admin_username=env.get("ADMIN_USERNAME", "").strip() or defaults.admin_username,
         admin_session_hours=float(env.get("ADMIN_SESSION_HOURS", defaults.admin_session_hours)),
         admin_login_limit_per_minute=int(env.get("ADMIN_LOGIN_LIMIT_PER_MINUTE", defaults.admin_login_limit_per_minute)),
+        upload_dir=Path(env["UPLOAD_DIR"]) if env.get("UPLOAD_DIR") else defaults.upload_dir,
+        upload_max_mb=float(env.get("UPLOAD_MAX_MB", defaults.upload_max_mb)),
+        upload_limit_per_minute=int(env.get("UPLOAD_LIMIT_PER_MINUTE", defaults.upload_limit_per_minute)),
+        smtp_host=env.get("SMTP_HOST", "").strip(),
+        smtp_port=int(env.get("SMTP_PORT", defaults.smtp_port)),
+        smtp_user=env.get("SMTP_USER", "").strip(),
+        smtp_password=env.get("SMTP_PASSWORD", ""),
+        smtp_from=env.get("SMTP_FROM", "").strip(),
+        smtp_security=security if (security := env.get("SMTP_SECURITY", "").strip().lower()) in ("ssl", "none")
+        else defaults.smtp_security,
+        public_url=env.get("PUBLIC_URL", "").strip(),
+        track_limit_per_minute=int(env.get("TRACK_LIMIT_PER_MINUTE", defaults.track_limit_per_minute)),
+        payment_provider=env.get("PAYMENT_PROVIDER", "").strip().lower() or defaults.payment_provider,
+        stripe_secret_key=env.get("STRIPE_SECRET_KEY", "").strip(),
+        stripe_webhook_secret=env.get("STRIPE_WEBHOOK_SECRET", "").strip(),
+        slicer_url=env.get("SLICER_URL", "").strip(),
+        slicer_concurrency=max(1, int(env.get("SLICER_CONCURRENCY", defaults.slicer_concurrency))),
+        slicer_timeout=float(env.get("SLICER_TIMEOUT", defaults.slicer_timeout)),
     )

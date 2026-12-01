@@ -1,6 +1,6 @@
 import { HttpTestingController } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Router, provideRouter } from '@angular/router';
+import { Router, provideRouter, withComponentInputBinding } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import * as THREE from 'three';
 import { AppComponent } from '../app.component';
@@ -9,11 +9,26 @@ import { routes } from '../app.routes';
 import { CartDrawerComponent } from '../components/cart-drawer.component';
 import { CartService } from '../services/cart.service';
 import { ADMIN_STATE, CONFIG, ESTIMATE, flushConfig, httpTesting, stlCube, wait } from '../testing';
+import { AppConfig } from '../core/models';
 import { AdminComponent } from './admin.component';
 import { BoutiqueComponent } from './boutique.component';
 import { HomeComponent } from './home.component';
+import { SuiviComponent } from './suivi.component';
+import { FactureComponent, PRINTER } from './facture.component';
+import { NAVIGATE } from '../services/cart.service';
+import { LegalComponent } from './legal.component';
+import { SeoService, structuredData } from '../services/seo.service';
 
-const QUOTE = { lines: [{ type: 'product', name: 'Crochet mural', details: 'Noir', qty: 2, unitCents: 490, feeCents: 0, totalCents: 980, verified: true }], totalCents: 980, currency: 'EUR', needsReview: false };
+const QUOTE = { lines: [{ type: 'product', name: 'Crochet mural', details: 'Noir', qty: 2, unitCents: 490, feeCents: 0, totalCents: 980, verified: true }], itemsCents: 980, deliveryMode: 'pickup', shippingCents: 0, weightGrams: 200, totalCents: 980,
+  vat: { mode: 'franchise', rate: 0, htCents: 980, vatCents: 0, ttcCents: 980, mention: 'TVA non applicable, art. 293 B du CGI' }, leadDays: 3,
+  currency: 'EUR', needsReview: false };
+const STATUSES = [
+  { code: 'pending_payment', label: 'En attente de paiement' }, { code: 'paid', label: 'Payée' },
+  { code: 'printing', label: 'En impression' }, { code: 'shipped', label: 'Expédiée' },
+  { code: 'ready', label: 'Prête à retirer' }, { code: 'done', label: 'Terminée' }, { code: 'cancelled', label: 'Annulée' },
+];
+const META = { mailEnabled: true, statuses: STATUSES };
+const FOLLOW = { note: '', trackingNumber: '', trackingToken: 'jeton-de-suivi-000000000000000', events: [], next: [] as string[] };
 const ITEM = { key: 'product:crochet:noir', name: 'Crochet mural', details: 'Noir', order: { type: 'product' as const, id: 'crochet', color: 'noir', qty: 2 } };
 
 function setup<T>(component: new (...args: never[]) => T): { fixture: ComponentFixture<T>; http: HttpTestingController; cart: CartService } {
@@ -138,12 +153,43 @@ describe('panneau du panier', () => {
     expect(text(fixture, '.cart-msg.bad')).toBe('Référence inconnue.');
 
     cart.checkout();
-    http.expectOne('api/orders').flush({ ...QUOTE, id: 'abcdef12-0000', status: 'pending_payment', needsReview: true });
+    http.expectOne('api/orders').flush({ ...QUOTE, id: 'abcdef12-0000', status: 'pending_payment', needsReview: true, trackingToken: 'jeton-de-suivi' });
     fixture.detectChanges();
     expect(text(fixture, '.order-id')).toBe('ABCDEF12');
     expect(text(fixture, '.order-total')).toContain('9,80');
     expect(text(fixture, '.cart-msg.ok')).toContain('contrôlées à réception');
+    const link = el.querySelector<HTMLAnchorElement>('.tracking-link')!;
+    expect(link.getAttribute('href')).toBe('/suivi/jeton-de-suivi');
+    cart.open.set(true);
+    link.click();
+    expect(cart.open()).withContext('le panier se ferme en suivant le lien').toBeFalse();
     expect(el.querySelector('#order-email')).withContext('panier vidé : plus de formulaire').toBeNull();
+  });
+
+  it('dit au client où en est l’envoi de ses fichiers, et lequel manque', async () => {
+    const { fixture, http, cart } = setup(CartDrawerComponent);
+    flushConfig(http);
+    const print = { key: 'print:a', name: 'potence.stl', details: 'PLA', order: { type: 'print' as const, qty: 1 } as unknown as typeof ITEM.order };
+    cart.add(print);                                                       // comme après un rechargement : pas de fichier
+    fixture.detectChanges();
+    expect(text(fixture, '.cart-item .file-missing')).toContain('Fichier non joint');
+    cart.add({ ...print, key: 'print:b' }, new File(['x'], 'b.stl'));
+    fixture.detectChanges();
+    expect(all(fixture, '.cart-item .file-missing').length).toBe(1);
+    await wait(450);
+    http.match(() => true);
+
+    cart.placed.set({ ...QUOTE, id: 'abcdef12-0000', status: 'pending_payment', trackingToken: 'jeton' } as never);
+    cart.uploads.set([
+      { name: 'a.stl', state: 'sending' }, { name: 'b.stl', state: 'sent' },
+      { name: 'c.stl', state: 'failed' }, { name: 'd.stl', state: 'missing' },
+    ]);
+    fixture.detectChanges();
+    const states = all(fixture, '.uploads li').map((li) => li.textContent!.trim());
+    expect(states[0]).toContain('Envoi de « a.stl »');
+    expect(states[1]).toContain('« b.stl » envoyé à l’atelier');
+    expect(states[2]).toContain('n’a pas pu être envoyé. Votre commande est bien enregistrée');
+    expect(states[3]).toContain('« d.stl » non joint');
   });
 });
 
@@ -376,6 +422,252 @@ describe('écran d’administration', () => {
     expect(http.expectOne((r) => r.url.startsWith('api/config')).request.url).toMatch(/\?v=\d+$/);   // le site se met à jour, quel que soit le navigateur
   });
 
+  it('règle la machine et le calage de la durée, et envoie les valeurs au serveur', () => {
+    const { fixture, http, c, el } = open();
+    el.querySelector<HTMLButtonElement>('[data-tab="printer"]')!.click();
+    fixture.detectChanges();
+    expect(el.querySelector<HTMLInputElement>('#m-bed-z')!.value).toBe('256');
+    expect(el.querySelector<HTMLInputElement>('#m-time')!.value).toBe('1');
+    expect(text(fixture, '#admin-printer')).toContain('mettez 1,2');
+
+    input(el, '#m-time', '1.2');
+    c.setPrinter('lineWidth', '0,45');              // la virgule est comprise
+    input(el, '#m-bed-z', '');                      // champ vidé : valeur conservée, jamais 0
+    input(el, '#m-walls', '4');
+    c.setPrinter('avgSpeed', 'abc');
+    fixture.detectChanges();
+
+    el.querySelector<HTMLButtonElement>('#save-printer')!.click();
+    c.savePrinter();                                 // déjà en cours : ignoré
+    const save = http.expectOne('api/admin/printer');
+    expect(save.request.body).toEqual({ ...ADMIN_STATE.printer, timeFactor: 1.2, walls: 4, lineWidth: 0.45 });
+    save.flush({ ...save.request.body, bedZ: 300 });
+    fixture.detectChanges();
+    expect(text(fixture, '#admin-message')).toContain('Réglages de la machine enregistrés');
+    expect(el.querySelector<HTMLInputElement>('#m-bed-z')!.value).toBe('300');   // la réponse du serveur fait foi
+    expect(http.expectOne((r) => r.url.startsWith('api/config')).request.url).toMatch(/\?v=\d+$/);
+  });
+
+  it('affiche le refus du serveur pour un réglage de machine hors bornes', () => {
+    const { fixture, http, el } = open();
+    el.querySelector<HTMLButtonElement>('[data-tab="printer"]')!.click();
+    fixture.detectChanges();
+    input(el, '#m-time', '5');
+    el.querySelector<HTMLButtonElement>('#save-printer')!.click();
+    http.expectOne('api/admin/printer').flush({ error: 'Requête invalide.', fields: ['timeFactor'] }, { status: 422, statusText: 'x' });
+    fixture.detectChanges();
+    expect(text(fixture, '#admin-message')).toBe('Saisie refusée : timeFactor.');
+  });
+
+  it('règle la livraison, la TVA et le vendeur, sans jamais envoyer le compteur de factures', () => {
+    const { fixture, http, c, el } = open();
+    el.querySelector<HTMLButtonElement>('[data-tab="shop"]')!.click();
+    fixture.detectChanges();
+    expect(text(fixture, '#payment-state')).toContain('Désactivé');
+    expect(text(fixture, '#invoice-next')).toContain('n° 1');
+    input(el, '#s-pickup', false);
+    input(el, '#s-flat', '12.50');
+    input(el, '#s-free', '');                                       // vidé : valeur gardée
+    input(el, '#s-free', '60');
+    input(el, '#shipping-tiers .tier-grams', '800');
+    input(el, '#shipping-tiers .tier-price', '5.90');
+    c.setShippingTier(0, 0, 'abc');                                   // illisible : ignoré
+    el.querySelector<HTMLButtonElement>('#add-shipping-tier')!.click();
+    fixture.detectChanges();
+    all(fixture, '.shipping-tier-remove')[1].click();
+    fixture.detectChanges();
+    expect(c.state()!.shop.shippingTiers).toEqual([[800, 590], [4000, 990]]);
+    const mode = el.querySelector<HTMLSelectElement>('#s-vat-mode')!;
+    mode.value = 'rate';
+    mode.dispatchEvent(new Event('change'));
+    input(el, '#s-vat-rate', '5.5');
+    c.setVat('rate', '');                                             // taux vidé : gardé
+    input(el, '#s-seller-name', 'Atelier Exemple');
+    input(el, '#s-seller-siret', '123 456 789 00011');
+    input(el, '#s-seller-vat', 'fr 123');
+    const address = el.querySelector<HTMLTextAreaElement>('#s-seller-address')!;
+    address.value = '1 place du Marché\n69000 Lyon';
+    address.dispatchEvent(new Event('change'));
+    el.querySelector<HTMLButtonElement>('#save-shop')!.click();
+    const save = http.expectOne('api/admin/shop');
+    expect(save.request.body).toEqual({
+      pickupEnabled: false, shippingEnabled: true, shippingFlatCents: 1250, freeShippingOverCents: 6000,
+      shippingTiers: [{ maxGrams: 800, priceCents: 590 }, { maxGrams: 4000, priceCents: 990 }],
+      vatMode: 'rate', vatRate: 5.5, sellerName: 'Atelier Exemple', sellerAddress: '1 place du Marché\n69000 Lyon',
+      sellerSiret: '12345678900011', sellerVatNumber: 'FR123', leadDays: 3, leadHoursPerDay: 8,
+    });
+    save.flush({ ...ADMIN_STATE.shop, paymentEnabled: true, paymentProvider: 'stripe', shippingTiers: [] });
+    http.match(() => true);
+    fixture.detectChanges();
+    expect(text(fixture, '#admin-message')).toContain('Règles de vente enregistrées');
+    expect(text(fixture, '#payment-state')).toContain('Actif (stripe)');
+    expect(text(fixture, '#shipping-tiers')).toContain('Aucune tranche');
+    mode.value = 'franchise';
+    mode.dispatchEvent(new Event('change'));
+    expect(c.state()!.shop.vatMode).toBe('franchise');
+  });
+
+  it('montre le prix ferme du tranchage, le G-code et l’écart à confirmer', () => {
+    const { fixture, http, c, el } = open();
+    el.querySelector<HTMLButtonElement>('[data-tab="orders"]')!.click();
+    const print = { type: 'print', name: 'potence.stl', details: 'PLA', qty: 1, unitCents: 900, feeCents: 300, totalCents: 1200,
+      verified: true, fileName: 'potence.stl', fileSize: 10, hasFile: true, sliceMessage: '', firmUnitCents: null,
+      firmTotalCents: null, sliceSeconds: null, sliceGrams: null, engineVersion: '', hasGcode: false };
+    const lines = [
+      { ...print, id: 1, sliceStatus: 'done', firmUnitCents: 1500, firmTotalCents: 1800, sliceSeconds: 3900, sliceGrams: 42.5,
+        engineVersion: 'PrusaSlicer-2.8.1', hasGcode: true },
+      { ...print, id: 2, sliceStatus: 'failed', sliceMessage: 'hors du plateau' },
+      { ...print, id: 3, sliceStatus: 'pending' },
+      { ...print, id: 4, sliceStatus: 'unavailable' },
+      { ...print, id: 5, sliceStatus: '' },
+      { ...print, id: 6, sliceStatus: 'done', firmTotalCents: 1200, sliceSeconds: 60, sliceGrams: 1, hasGcode: false },
+    ];
+    const order = { id: 'abcdef12-34', status: 'paid', totalCents: 7200, currency: 'EUR', needsReview: false, customerEmail: 'a@b.fr',
+      customerName: '', createdAt: '2026-11-26T10:30:00Z', lines, ...FOLLOW, deliveryMode: 'pickup', shippingCents: 0, shipName: '',
+      shipAddress: '', shipPostcode: '', shipCity: '', shipCountry: '', vatCents: 0, invoiceNumber: null, paymentRef: '', priceToConfirm: true };
+    http.expectOne('api/admin/orders').flush({ ...META, slicerEnabled: true, total: 1, orders: [order] });
+    fixture.detectChanges();
+    const items = all(fixture, '.admin-order ul li');
+    expect(items[0].querySelector('.firm-price')!.textContent).toContain('Prix ferme 18,00');
+    expect(items[0].querySelector('.firm-price')!.textContent).toContain('1 h 05');
+    expect(items[0].querySelector<HTMLAnchorElement>('a.gcode')!.getAttribute('href')).toBe('api/admin/orders/abcdef12-34/gcode/1');
+    expect(items[1].querySelector('.slice-state')!.textContent).toContain('Tranchage impossible : hors du plateau');
+    expect(items[1].querySelector('.slice-state')!.classList).toContain('bad');
+    expect(items[2].textContent).toContain('Tranchage en cours');
+    expect(items[3].textContent).toContain('estimation conservée');
+    expect(items[4].querySelector('.slice-state')).toBeNull();
+    expect(items[5].querySelector('a.gcode')).toBeNull();
+    expect(text(fixture, '.price-to-confirm')).toContain('Prix à confirmer');
+    expect(c.sliceState('inconnu')).toBe('');
+  });
+
+  it('gère la vitrine : textes de l’atelier, pages légales et réalisations', () => {
+    const { fixture, http, c, el } = open();
+    el.querySelector<HTMLButtonElement>('[data-tab="vitrine"]')!.click();
+    fixture.detectChanges();
+    expect(text(fixture, '#gallery-empty')).toContain('Aucune réalisation');
+    const area = (selector: string, value: string) => {
+      const field = el.querySelector<HTMLTextAreaElement | HTMLInputElement>(selector)!;
+      field.value = value;
+      field.dispatchEvent(new Event('change'));
+      fixture.detectChanges();
+    };
+    area('#c-about', 'Atelier familial.');
+    area('#c-email', 'a@b.fr');
+    area('#c-phone', '01 23');
+    area('#c-address', 'Lyon');
+    area('#c-legal', 'Éditeur : …');
+    area('#c-cgv', 'Article 1');
+    area('#c-privacy', 'Données : …');
+    el.querySelector<HTMLButtonElement>('#save-content')!.click();
+    const save = http.expectOne('api/admin/content');
+    expect(save.request.body).toEqual({ about: 'Atelier familial.', contactEmail: 'a@b.fr', contactPhone: '01 23', contactAddress: 'Lyon',
+      legalMentions: 'Éditeur : …', cgv: 'Article 1', privacy: 'Données : …' });
+    save.flush(save.request.body);
+    http.match(() => true);
+    expect(c.message()?.text).toContain('Textes enregistrés');
+
+    // Ajout d'une réalisation : photo et description obligatoires
+    const form = el.querySelector<HTMLFormElement>('#photo-form')!;
+    const submit = () => form.dispatchEvent(new Event('submit', { cancelable: true }));
+    submit();
+    expect(c.message()?.text).toContain('Choisissez une photo');
+    const file = new File([new Uint8Array([0x89, 0x50])], 'vase.png', { type: 'image/png' });
+    const picker = el.querySelector<HTMLInputElement>('#photo-file')!;
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    picker.files = transfer.files;
+    submit();
+    expect(c.message()?.text).toContain('texte alternatif');
+    el.querySelector<HTMLInputElement>('#photo-alt')!.value = ' Vase orange ';
+    el.querySelector<HTMLInputElement>('#photo-caption')!.value = 'Vase';
+    el.querySelector<HTMLInputElement>('#photo-material')!.value = 'PETG';
+    c.busy.set(false);
+    submit();
+    const add = http.expectOne((r) => r.url === 'api/admin/gallery');
+    expect(add.request.method).toBe('POST');
+    expect(add.request.body).toBe(file);
+    expect(add.request.headers.get('Content-Type')).toBe('image/png');
+    expect(add.request.params.get('alt')).toBe('Vase orange');
+    add.flush({ id: 1, url: 'medias/a.png', alt: 'Vase orange', caption: 'Vase', material: 'PETG', position: 1 });
+    expect(el.querySelector<HTMLInputElement>('#photo-alt')!.value).toBe('');
+    http.expectOne('api/admin/state').flush({ ...structuredClone(ADMIN_STATE),
+      gallery: [{ id: 1, url: 'medias/a.png', alt: 'Vase orange', caption: 'Vase', material: 'PETG', position: 1 },
+                { id: 2, url: 'medias/b.png', alt: 'Crochet', caption: '', material: '', position: 2 }] });
+    http.match(() => true);
+    fixture.detectChanges();
+    area('.admin-photo .p-alt', 'Vase spirale');
+    area('.admin-photo .p-caption', 'Spirale');
+    area('.admin-photo .p-material', 'PLA');
+    area('.admin-photo .p-position', '');                          // vidé : ordre gardé
+    area('.admin-photo .p-position', '4');
+    el.querySelector<HTMLButtonElement>('.save-photo')!.click();
+    const saved = http.expectOne('api/admin/gallery/1');
+    expect(saved.request.body).toEqual({ alt: 'Vase spirale', caption: 'Spirale', material: 'PLA', position: 4 });
+    saved.flush({});
+    http.match(() => true);
+    fixture.detectChanges();
+    el.querySelector<HTMLButtonElement>('.remove-photo')!.click();
+    const removed = http.expectOne('api/admin/gallery/1');
+    expect(removed.request.method).toBe('DELETE');
+    removed.flush(null);
+    http.match(() => true);
+    expect(c.message()?.text).toBe('Réalisation retirée du site.');
+
+    // Délais dans l'onglet Vente
+    el.querySelector<HTMLButtonElement>('[data-tab="shop"]')!.click();
+    fixture.detectChanges();
+    input(el, '#s-lead-days', '5');
+    input(el, '#s-lead-hours', '');
+    expect([c.state()!.shop.leadDays, c.state()!.shop.leadHoursPerDay]).toEqual([5, 8]);
+  });
+
+  it('liste ce qui reste à faire avant l’ouverture, calculé par le serveur', () => {
+    const { fixture, http, c, el } = open();
+    expect(c.remaining()).toBe(0);
+    expect(c.ready()).toBeFalse();                                     // pas encore vérifié : jamais « prêt »
+    el.querySelector<HTMLButtonElement>('[data-tab="launch"]')!.click();
+    fixture.detectChanges();
+    expect(text(fixture, '#admin-launch')).toContain('Vérification');
+    http.expectOne('api/admin/checklist').flush([
+      { id: 'https', label: 'Site servi en HTTPS', ok: false, detail: 'Indiquez votre nom de domaine.' },
+      { id: 'sauvegarde', label: 'Sauvegarde récente', ok: true, detail: 'Dernière sauvegarde réussie : 01/12/2026 03:00 (UTC).' },
+      { id: 'e-mail', label: 'Envoi d’e-mails configuré', ok: false, detail: 'Variables SMTP_*.' },
+    ]);
+    fixture.detectChanges();
+    expect(text(fixture, '#launch-summary')).toBe('Points à régler avant l’ouverture : 2');
+    const items = all(fixture, '#checklist li');
+    expect(items.map((li) => li.querySelector('.check-mark')!.textContent)).toEqual(['✗', '✓', '✗']);
+    expect(items[1].classList).toContain('ok');
+    expect(items[0].textContent).toContain('(à faire)');
+    el.querySelector<HTMLButtonElement>('#refresh-checklist')!.click();
+    http.expectOne('api/admin/checklist').flush([{ id: 'https', label: 'Site servi en HTTPS', ok: true, detail: 'Connexion chiffrée.' }]);
+    fixture.detectChanges();
+    expect(text(fixture, '#launch-summary')).toBe('Tout est prêt.');
+    c.open('launch');
+    http.expectOne('api/admin/checklist').flush({}, { status: 500, statusText: 'x' });
+    expect(c.message()?.error).toBeTrue();
+  });
+
+  it('montre la livraison et la facture de chaque commande', () => {
+    const { fixture, http, el } = open();
+    el.querySelector<HTMLButtonElement>('[data-tab="orders"]')!.click();
+    const base = { id: 'abcdef12-34', status: 'paid', totalCents: 1670, currency: 'EUR', needsReview: false, customerEmail: 'a@b.fr',
+      customerName: '', createdAt: '2026-11-26T10:30:00Z', lines: QUOTE.lines, ...FOLLOW, vatCents: 0, paymentRef: '' };
+    const shipped = { ...base, deliveryMode: 'shipping', shippingCents: 690, shipName: 'Camille', shipAddress: '12 rue des Lilas',
+      shipPostcode: '75011', shipCity: 'Paris', shipCountry: 'FR', invoiceNumber: 7 };
+    const pickup = { ...base, id: 'fedcba98-76', deliveryMode: 'pickup', shippingCents: 0, shipName: '', shipAddress: '',
+      shipPostcode: '', shipCity: '', shipCountry: '', invoiceNumber: null };
+    http.expectOne('api/admin/orders').flush({ ...META, total: 2, orders: [shipped, pickup] });
+    fixture.detectChanges();
+    const [first, second] = all(fixture, '.admin-order .delivery-info');
+    expect(first.textContent).toContain('Envoi');
+    expect(first.textContent).toContain('12 rue des Lilas');
+    expect(first.querySelector('.invoice-link')!.getAttribute('href')).toBe('facture/jeton-de-suivi-000000000000000');
+    expect(second.textContent).toContain('Retrait à l’atelier');
+    expect(second.querySelector('.invoice-link')).toBeNull();
+  });
+
   it('modifie, ajoute et supprime un produit', () => {
     const { fixture, http, c, el } = open();
     el.querySelector<HTMLButtonElement>('[data-tab="products"]')!.click();
@@ -389,7 +681,7 @@ describe('écran d’administration', () => {
     fixture.detectChanges();
     el.querySelector<HTMLButtonElement>(row + '.save')!.click();
     const save = http.expectOne('api/admin/products/crochet');
-    expect(save.request.body).toEqual({ name: 'Crochet renforcé', category: 'Maison', priceCents: 590, icon: 'box', description: 'Solide', active: false });
+    expect(save.request.body).toEqual({ name: 'Crochet renforcé', category: 'Maison', priceCents: 590, icon: 'box', description: 'Solide', active: false, weightGrams: 100 });
     save.flush({});
     http.expectOne('api/admin/state').flush(structuredClone(ADMIN_STATE));
     http.match((r) => r.url.startsWith('api/config'));
@@ -458,8 +750,8 @@ describe('écran d’administration', () => {
     el.querySelector<HTMLButtonElement>('[data-tab="orders"]')!.click();
     fixture.detectChanges();
     expect(text(fixture, '#admin-orders')).toContain('Chargement');
-    const order = { id: 'abcdef12-34', status: 'pending_payment', totalCents: 980, currency: 'EUR', needsReview: true, customerEmail: 'camille@exemple.fr', customerName: 'Camille Martin', createdAt: '2026-11-26T10:30:00Z', lines: QUOTE.lines };
-    http.expectOne('api/admin/orders').flush({ total: 2, orders: [order, { ...order, id: 'ancienne-00', customerEmail: '', customerName: '' }, { ...order, id: 'sans-nom-000', customerName: '' }] });
+    const order = { id: 'abcdef12-34', status: 'pending_payment', totalCents: 980, currency: 'EUR', needsReview: true, customerEmail: 'camille@exemple.fr', customerName: 'Camille Martin', createdAt: '2026-11-26T10:30:00Z', lines: QUOTE.lines, ...FOLLOW };
+    http.expectOne('api/admin/orders').flush({ ...META, total: 2, orders: [order, { ...order, id: 'ancienne-00', customerEmail: '', customerName: '' }, { ...order, id: 'sans-nom-000', customerName: '' }] });
     fixture.detectChanges();
     expect(el.querySelector<HTMLAnchorElement>('.customer-email')!.getAttribute('href')).toBe('mailto:camille@exemple.fr');
     expect(text(fixture, '.admin-order .contact')).toContain('Camille Martin');
@@ -470,19 +762,110 @@ describe('écran d’administration', () => {
     const removed = http.expectOne('api/admin/orders/abcdef12-34');
     expect(removed.request.method).toBe('DELETE');
     removed.flush(null);
-    expect(c.message()?.text).toBe('Commande ABCDEF12 supprimée, coordonnées du client comprises.');   // le message reste affiché
-    http.expectOne('api/admin/orders').flush({ total: 1, orders: [order] });
+    expect(c.message()?.text).toBe('Commande ABCDEF12 supprimée, coordonnées et fichiers du client compris.');   // le message reste affiché
+    http.expectOne('api/admin/orders').flush({ ...META, total: 1, orders: [order] });
     http.match(() => true);
     fixture.detectChanges();
     expect(text(fixture, '.admin-order')).toContain('ABCDEF12');
     expect(text(fixture, '.admin-order')).toContain('En attente de paiement');
     expect(text(fixture, '.admin-order')).toContain('Mesures à vérifier');
     expect(text(fixture, '.admin-order ul')).toContain('2 × Crochet mural');
-    expect(c.status('paid')).toBe('paid');
+    expect(c.status('paid')).toBe('Payée');
+    expect(c.status('inconnu')).toBe('inconnu');
+  });
+
+  it('fait avancer une commande, filtre par état, garde une note interne et montre le sort des e-mails', () => {
+    const { fixture, http, c, el } = open();
+    expect(c.status('paid')).toBe('paid');                           // libellés pas encore chargés
+    el.querySelector<HTMLButtonElement>('[data-tab="orders"]')!.click();
+    const order = {
+      id: 'abcdef12-34', status: 'printing', totalCents: 980, currency: 'EUR', needsReview: false, customerEmail: 'a@b.fr',
+      customerName: '', createdAt: '2026-11-26T10:30:00Z', lines: QUOTE.lines, ...FOLLOW, note: 'Rappeler',
+      next: ['shipped', 'ready', 'cancelled'],
+      events: [{ status: 'pending_payment', at: '2026-11-26T10:30:00Z', emailStatus: 'sent' },
+               { status: 'paid', at: '2026-11-26T11:00:00Z', emailStatus: 'failed' },
+               { status: 'printing', at: '2026-11-26T12:00:00Z', emailStatus: '' }],
+    };
+    const done = { ...order, id: 'fedcba98-76', status: 'done', next: [] };
+    http.expectOne('api/admin/orders').flush({ total: 2, orders: [order, done], mailEnabled: false, statuses: STATUSES });
+    fixture.detectChanges();
+    expect(text(fixture, '#mail-disabled')).toContain('aucun serveur SMTP');
+    expect(all(fixture, '.admin-order')[1].querySelector('.order-actions')).toBeNull();   // terminée : plus rien à faire
+    const history = all(fixture, '.admin-order')[0].querySelectorAll('.order-history li');
+    expect(Array.from(history).map((li) => li.textContent)).toEqual([
+      jasmine.stringContaining('e-mail envoyé'), jasmine.stringContaining('e-mail NON envoyé'), jasmine.stringContaining('e-mail en cours')]);
+    expect(history[1].classList).toContain('bad');
+    expect(c.mailState('disabled')).toBe('e-mail désactivé');
+    expect(text(fixture, '.tracking-url')).toBe(`${location.origin}/suivi/jeton-de-suivi-000000000000000`);
+    expect(el.querySelector<HTMLTextAreaElement>('.order-note')!.value).toBe('Rappeler');
+
+    // Expédition avec numéro de suivi
+    el.querySelector<HTMLInputElement>('.tracking-number')!.value = ' 6A123 ';
+    el.querySelector<HTMLButtonElement>('.advance[data-status="shipped"]')!.click();
+    const shipped = http.expectOne('api/admin/orders/abcdef12-34/status');
+    expect(shipped.request.method).toBe('PUT');
+    expect(shipped.request.body).toEqual({ status: 'shipped', trackingNumber: '6A123' });
+    shipped.flush({ ...order, status: 'shipped', trackingNumber: '6A123', next: ['done'] });
+    http.match(() => true);
+    fixture.detectChanges();
+    expect(c.message()?.text).toBe('Commande ABCDEF12 : « Expédiée ».');
+    expect(text(fixture, '.admin-order .order-status')).toBe('Expédiée');
+    expect(all(fixture, '.tracking-number').length).toBe(0);
+
+    // Autre état : le numéro de suivi n'est pas envoyé
+    el.querySelector<HTMLButtonElement>('.advance[data-status="done"]')!.click();
+    const finished = http.expectOne('api/admin/orders/abcdef12-34/status');
+    expect(finished.request.body).toEqual({ status: 'done', trackingNumber: '' });
+    finished.flush({ error: 'Passage impossible.' }, { status: 409, statusText: 'x' });
+    expect(c.message()).toEqual({ text: 'Passage impossible.', error: true });
+    c.advance(order as never, 'shipped', null);                     // sans champ : aucun numéro
+    expect(http.expectOne('api/admin/orders/abcdef12-34/status').request.body.trackingNumber).toBe('');
+    http.match(() => true);
+    c.busy.set(false);
+
+    // Note interne
+    el.querySelector<HTMLTextAreaElement>('.order-note')!.value = 'Client prévenu';
+    el.querySelector<HTMLButtonElement>('.save-note')!.click();
+    const note = http.expectOne('api/admin/orders/abcdef12-34/note');
+    expect(note.request.body).toEqual({ note: 'Client prévenu' });
+    note.flush({ ...order, note: 'Client prévenu' });
+    http.match(() => true);
+    expect(c.message()?.text).toBe('Note enregistrée.');
+    expect(c.orders()!.orders[0].note).toBe('Client prévenu');
+
+    // Filtre
+    el.querySelector<HTMLButtonElement>('#order-filter [data-status="paid"]')!.click();
+    const filtered = http.expectOne((r) => r.url === 'api/admin/orders');
+    expect(filtered.request.params.get('status')).toBe('paid');
+    filtered.flush({ ...META, total: 2, orders: [] });
+    fixture.detectChanges();
+    expect(text(fixture, '#orders-total')).toContain('dans cet état');
+    el.querySelector<HTMLButtonElement>('#order-filter [data-status=""]')!.click();
+    expect(http.expectOne((r) => r.url === 'api/admin/orders').request.params.has('status')).toBeFalse();
+  });
+
+  it('propose le fichier de chaque impression, ou signale qu’il faut le demander au client', () => {
+    const { fixture, http, c, el } = open();
+    el.querySelector<HTMLButtonElement>('[data-tab="orders"]')!.click();
+    const print = { type: 'print', name: 'potence.stl', details: 'PLA', qty: 1, unitCents: 900, feeCents: 300, totalCents: 1200, verified: false };
+    const lines = [
+      { ...QUOTE.lines[0], id: 1, fileName: '', fileSize: 0, hasFile: false },
+      { ...print, id: 2, fileName: 'potence.stl', fileSize: 1234, hasFile: true },
+      { ...print, id: 3, fileName: '', fileSize: 0, hasFile: false },
+    ];
+    const order = { id: 'abcdef12-34', status: 'pending_payment', totalCents: 2180, currency: 'EUR', needsReview: true, customerEmail: 'a@b.fr', customerName: '', createdAt: '2026-11-26T10:30:00Z', lines, ...FOLLOW };
+    http.expectOne('api/admin/orders').flush({ ...META, total: 1, orders: [order] });
+    fixture.detectChanges();
+    const links = all(fixture, '.admin-order a.download') as HTMLAnchorElement[];
+    expect(links.length).toBe(1);
+    expect(links[0].getAttribute('href')).toBe('api/admin/orders/abcdef12-34/files/2');
+    expect(links[0].hasAttribute('download')).toBeTrue();
+    expect(all(fixture, '.admin-order .file-missing').length).toBe(1);   // la ligne de la boutique n'attend pas de fichier
+    expect(text(fixture, '.admin-order .file-missing')).toBe('Fichier à demander au client');
     expect(c.date('2026-11-26T10:30:00Z')).toMatch(/26\/11\/2026/);
 
     c.open('orders');
-    http.expectOne('api/admin/orders').flush({ total: 0, orders: [] });
+    http.expectOne('api/admin/orders').flush({ ...META, total: 0, orders: [] });
     fixture.detectChanges();
     expect(text(fixture, '#admin-orders')).toContain('Aucune commande');
     c.open('orders');
@@ -539,6 +922,12 @@ describe('écran d’administration', () => {
     expect(closed.c.wastePercent()).toBe(0);
     expect(closed.c.items({ kind: 'products', label: '', singular: '', fields: [] })).toEqual([]);
     closed.c.setPrice('minUnitCents', '9');
+    closed.c.setPrinter('timeFactor', '1.2');
+    closed.c.setShopFlag('pickupEnabled', false);
+    closed.c.setContent('about', 'x');
+    closed.c.editPhoto({ id: 1, url: '', alt: '', caption: '', material: '', position: 0 }, 'alt', 'y');
+    (closed.c as unknown as { replaceOrder(o: unknown): void }).replaceOrder({ id: 'x' });
+    expect(closed.c.orders()).toBeNull();
     closed.c.edit({ kind: 'products', label: '', singular: '', fields: [] }, { id: 'x', position: 0 }, 'name', 'text', { value: 'y' } as unknown as EventTarget);
     expect(closed.c.state()).toBeNull();
 
@@ -551,6 +940,27 @@ describe('écran d’administration', () => {
     c.logout();
     http.expectOne('api/admin/logout').flush(null);
     http.expectOne('api/admin/pricing').flush(ADMIN_STATE.pricing);        // la réponse arrive après la déconnexion
+    expect(c.state()).toBeNull();
+    c.authenticated.set(true);
+    c.state.set(structuredClone(ADMIN_STATE));
+    c.savePrinter();
+    c.logout();
+    http.expectOne('api/admin/logout').flush(null);
+    http.expectOne('api/admin/printer').flush(ADMIN_STATE.printer);        // idem pour la machine
+    expect(c.state()).toBeNull();
+    c.authenticated.set(true);
+    c.state.set(structuredClone(ADMIN_STATE));
+    c.saveShop();
+    c.logout();
+    http.expectOne('api/admin/logout').flush(null);
+    http.expectOne('api/admin/shop').flush(ADMIN_STATE.shop);              // idem pour la vente
+    expect(c.state()).toBeNull();
+    c.authenticated.set(true);
+    c.state.set(structuredClone(ADMIN_STATE));
+    c.saveContent();
+    c.logout();
+    http.expectOne('api/admin/logout').flush(null);
+    http.expectOne('api/admin/content').flush(ADMIN_STATE.content);        // idem pour les textes
     expect(c.state()).toBeNull();
     http.match(() => true);
   });
@@ -568,10 +978,10 @@ describe('écran d’administration', () => {
 describe('page de devis', () => {
   const event = (value: string | number, checked = false) => ({ target: { value: String(value), checked } }) as unknown as Event;
 
-  async function open() {
+  async function open(config: AppConfig = CONFIG) {
     const context = setup(HomeComponent);
     context.fixture.detectChanges();
-    flushConfig(context.http);
+    flushConfig(context.http, config);
     context.fixture.detectChanges();
     const c = context.fixture.componentInstance;
     const settle = async (): Promise<void> => {
@@ -592,6 +1002,45 @@ describe('page de devis', () => {
   }
 
   afterEach(() => TestBed.inject(HttpTestingController).match(() => true));
+
+  it('montre la fiche de la matière, l’aide aux réglages et le délai estimé', async () => {
+    const { fixture, c, quote } = await open();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(text(fixture, '#material-advice')).toContain('Prototypes');
+    expect(text(fixture, '#material-advice')).toContain('Jusqu’à 55 °C');
+    expect(all(fixture, 'details.help').length).toBe(3);
+    expect(text(fixture, '#help-infill summary')).toContain('remplissage');
+    c.select('material', { target: { value: 'petg' } } as unknown as Event);
+    fixture.detectChanges();
+    expect(all(fixture, '#material-advice').length).withContext('fiche vide : rien à montrer').toBe(0);
+    expect(text(fixture, '#est-lead')).toBe('—');
+    c.loadDemo();
+    await quote();
+    expect(text(fixture, '#est-lead')).toBe('4 jours ouvrés');
+    expect(el.querySelector('#realisations')).withContext('galerie vide : masquée').toBeNull();
+    expect(el.querySelector('#a-propos')).toBeNull();
+    fixture.destroy();
+  });
+
+  it('présente les réalisations et l’atelier quand le gérant les a renseignés', async () => {
+    const { fixture } = await open({
+      ...CONFIG,
+      gallery: [{ id: 1, url: 'medias/a.png', alt: 'Vase orange', caption: 'Vase', material: 'PETG' },
+                { id: 2, url: 'medias/b.png', alt: 'Crochet', caption: '', material: '' }],
+      site: { ...CONFIG.site, about: 'Atelier familial.', contactEmail: 'a@b.fr', contactPhone: '01 23 45 67 89', contactAddress: 'Lyon' },
+    });
+    const imgs = all(fixture, '#realisations img') as HTMLImageElement[];
+    expect(imgs.map((i) => i.alt)).toEqual(['Vase orange', 'Crochet']);
+    expect(imgs[0].getAttribute('loading')).toBe('lazy');
+    expect(all(fixture, '#realisations figcaption').map((f) => f.textContent!.trim())).toEqual(['Vase · PETG']);
+    expect(text(fixture, '#a-propos .about')).toBe('Atelier familial.');
+    expect((fixture.nativeElement as HTMLElement).querySelector('#a-propos a[href^="tel:"]')!.getAttribute('href')).toBe('tel:0123456789');
+    fixture.destroy();
+    const bare = await open({ ...CONFIG, site: { ...CONFIG.site, about: 'Seul.' } });
+    expect(all(bare.fixture, '#a-propos a').length).toBe(0);
+    expect(all(bare.fixture, '#a-propos address span').length).toBe(0);
+    bare.fixture.destroy();
+  });
 
   it('choisit les réglages par défaut dès que le catalogue arrive', async () => {
     const { fixture, c } = await open();
@@ -724,6 +1173,21 @@ describe('page de devis', () => {
     c.addToCart();
     expect(cart.items()[1].details).toContain('sans support');
     expect(cart.open()).toBeTrue();
+    expect(cart.files().size).withContext('l’exemple n’a pas de fichier à envoyer').toBe(0);
+
+    const file = new File([stlCube(30)], 'cube.stl');
+    await c.openFile(file);
+    await wait(250);
+    await quote();
+    c.addToCart();
+    expect(cart.files().get(cart.items()[2].key)).toBe(file);
+    const order = cart.items()[2].order as { transform: { rotation: number[]; scale: number } };
+    expect(order.transform).toEqual({ rotation: [0, 0, 0], scale: 1 });
+    c.loadDemo();
+    await wait(250);
+    await quote();
+    c.addToCart();
+    expect(cart.files().size).withContext('l’exemple chargé ensuite n’hérite pas du fichier précédent').toBe(1);
     fixture.destroy();
   });
 
@@ -760,6 +1224,42 @@ describe('page de devis', () => {
     fixture.destroy();
   });
 
+  it('signale un maillage ouvert, des parois fines ou une unité douteuse, sans bloquer le prix', async () => {
+    const { fixture, c, quote } = await open();
+    expect(c.warnings()).toEqual([]);                // rien de chargé
+    c.loadDemo();
+    await quote();
+    expect(c.warnings()).toEqual([]);
+    expect(fixture.nativeElement.querySelector('#mesh-warnings')).toBeNull();
+
+    const holed = new Uint8Array(stlCube(30)).slice(0, 84 + 11 * 50);     // un triangle en moins
+    new DataView(holed.buffer).setUint32(80, 11, true);
+    await c.openFile(new File([holed], 'troue.stl'));
+    expect(c.holes()).toBe(3);
+    expect(c.warnings().length).toBe(1);
+    await quote();
+    expect(fixture.nativeElement.querySelector('#mesh-warnings').textContent).toContain('arêtes ouvertes : 3');
+    expect(c.estimate()).not.toBeNull();             // prévenu, pas bloqué
+
+    await c.openFile(new File([stlCube(1)], 'mini.stl'));
+    expect(c.holes()).toBe(0);
+    expect(c.warnings().map((w) => w.split(' ')[0])).toEqual(['Parois', 'Pièce']);
+    c.setUnit(event('in'));
+    expect(c.dims()).toBe('25,4 × 25,4 × 25,4 mm');
+    expect(c.warnings()).toEqual([]);
+    c.setUnit(event('cm'));
+    expect(c.dims()).toBe('10,0 × 10,0 × 10,0 mm');
+    c.setUnit(event('toString'));                    // valeur inconnue : millimètres
+    expect(c.unit()).toBe('mm');
+    c.setUnit(event('cm'));
+    await c.openFile(new File([stlCube(30)], 'suivant.stl'));
+    expect(c.unit()).withContext('un nouveau fichier repart en millimètres').toBe('mm');
+
+    c.holes.set(null);                               // fichier trop détaillé pour être contrôlé
+    expect(c.warnings()).toEqual(['Fichier très détaillé : la fermeture du maillage n’a pas pu être contrôlée.']);
+    fixture.destroy();
+  });
+
   it('affiche un message générique si la lecture échoue sans explication', async () => {
     const { fixture, c } = await open();
     const odd = new File(['x'], 'etrange.stl');
@@ -782,5 +1282,390 @@ describe('page de devis', () => {
     context.http.expectNone('api/quotes/print');     // pas de matière : pas de devis
     expect(c.bed()).toEqual([256, 256, 256]);
     context.fixture.destroy();
+  });
+});
+
+// ── Suivi de commande ──────────────────────────────────────────────────────
+describe('page de suivi', () => {
+  const TRACKING = {
+    number: 'ABCDEF12', status: 'shipped', label: 'Expédiée', createdAt: '2026-11-26T10:30:00Z', lines: QUOTE.lines,
+    totalCents: 980, currency: 'EUR', trackingNumber: '6A123',
+    history: [{ status: 'pending_payment', label: 'En attente de paiement', at: '2026-11-26T10:30:00Z' },
+              { status: 'shipped', label: 'Expédiée', at: '2026-11-27T10:30:00Z' }],
+  };
+
+  function show(token: string) {
+    const context = setup(SuiviComponent);
+    flushConfig(context.http);
+    context.fixture.componentRef.setInput('token', token);
+    context.fixture.detectChanges();
+    return context;
+  }
+
+  it('affiche l’état, l’historique, les lignes et le total, sans donnée personnelle', () => {
+    const { fixture, http } = show('jeton-de-suivi-0000');
+    expect(text(fixture, 'main')).toContain('Chargement');
+    http.expectOne('api/track/jeton-de-suivi-0000').flush(TRACKING);
+    fixture.detectChanges();
+    expect(text(fixture, 'h1')).toBe('Commande ABCDEF12');
+    expect(text(fixture, '#tracking-status')).toBe('Expédiée');
+    expect(text(fixture, '#tracking-number')).toBe('6A123');
+    expect(all(fixture, '#tracking-history li').length).toBe(2);
+    expect(text(fixture, '#tracking-total')).toContain('9,80');
+    expect(text(fixture, '.suivi-lines')).toContain('2 × Crochet mural');
+  });
+
+  it('sans numéro de transporteur, n’en affiche pas', () => {
+    const { fixture, http } = show('jeton');
+    http.expectOne('api/track/jeton').flush({ ...TRACKING, trackingNumber: '' });
+    fixture.detectChanges();
+    expect(all(fixture, '#tracking-number').length).toBe(0);
+  });
+
+  it('explique un lien de suivi non valable', () => {
+    const { fixture, http } = show('inconnu');
+    http.expectOne('api/track/inconnu').flush({ error: 'Introuvable' }, { status: 404, statusText: 'x' });
+    fixture.detectChanges();
+    expect(text(fixture, '#tracking-missing')).toContain('pas valable');
+  });
+
+  it('est atteinte par l’adresse /suivi/<jeton>', async () => {
+    localStorage.clear();
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({ providers: [...httpTesting(), provideRouter(routes, withComponentInputBinding())] });
+    const harness = await RouterTestingHarness.create();
+    const http = TestBed.inject(HttpTestingController);
+    flushConfig(http);
+    const page = await harness.navigateByUrl('/suivi/jeton-par-adresse', SuiviComponent);
+    expect(page.token()).toBe('jeton-par-adresse');
+    http.expectOne('api/track/jeton-par-adresse').flush(TRACKING);
+  });
+});
+
+// ── Livraison, TVA, paiement dans le panier ────────────────────────────────
+describe('panier : livraison, TVA et paiement', () => {
+  const SHIPPED = { ...QUOTE, deliveryMode: 'shipping', shippingCents: 690, totalCents: 1670,
+    vat: { mode: 'rate', rate: 20, htCents: 1392, vatCents: 278, ttcCents: 1670, mention: '' } };
+
+  function drawer(config: AppConfig = CONFIG) {
+    const context = setup(CartDrawerComponent);
+    flushConfig(context.http, config);
+    return { ...context, el: context.fixture.nativeElement as HTMLElement };
+  }
+
+  it('propose retrait et envoi, demande l’adresse pour un envoi et détaille la TVA', async () => {
+    const { fixture, http, cart, el } = drawer({ ...CONFIG, sale: { ...CONFIG.sale, freeShippingOverCents: 5000 } });
+    cart.add(ITEM);
+    await wait(450);
+    http.expectOne('api/orders/quote').flush(QUOTE);
+    fixture.detectChanges();
+    expect(all(fixture, '#delivery input').length).toBe(2);
+    expect(text(fixture, '#delivery')).toContain('offert dès 50,00');
+    expect(all(fixture, '#address').length).toBe(0);
+    expect(text(fixture, '.cart-vat-mention')).toContain('293 B');
+    expect(all(fixture, '.cart-shipping').length).toBe(0);
+
+    const shipping = el.querySelector<HTMLInputElement>('#delivery input[value="shipping"]')!;
+    shipping.checked = true;
+    shipping.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(cart.delivery()).toBe('shipping');
+    await wait(450);
+    http.expectOne('api/orders/quote').flush(SHIPPED);
+    fixture.detectChanges();
+    expect(text(fixture, '.cart-shipping')).toContain('6,90');
+    expect(text(fixture, '.cart-lead')).toContain('3 jours ouvrés');
+    expect(el.querySelector('.contact-note a')!.getAttribute('href')).toBe('/confidentialite');
+    expect(text(fixture, '.cart-vat')).toContain('TVA 20 %');
+    expect(text(fixture, '.cart-vat')).toContain('2,78');
+    const type = (selector: string, value: string) => {
+      const field = el.querySelector<HTMLInputElement>(selector)!;
+      field.value = value;
+      field.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+    };
+    type('#order-email', 'camille@exemple.fr');
+    const checkout = el.querySelector<HTMLButtonElement>('.checkout')!;
+    expect(checkout.disabled).withContext('adresse manquante').toBeTrue();
+    type('.ship-name', 'Camille');
+    type('.ship-line1', '12 rue des Lilas');
+    type('.ship-line2', 'Bât. B');
+    type('.ship-postcode', '75011');
+    type('.ship-city', 'Paris');
+    expect(checkout.disabled).toBeFalse();
+    cart.deliveryChoice.set('pickup');
+    await wait(450);
+    http.expectOne('api/orders/quote').flush(QUOTE);
+    cart.deliveryChoice.set('shipping');
+    await wait(450);
+    http.expectOne('api/orders/quote').flush({ ...SHIPPED, shippingCents: 0 });   // envoi offert
+    fixture.detectChanges();
+    expect(text(fixture, '.cart-shipping')).toContain('offert');
+
+    const pickup = el.querySelector<HTMLInputElement>('#delivery input[value="pickup"]')!;
+    pickup.checked = true;
+    pickup.dispatchEvent(new Event('change'));
+    expect(cart.delivery()).toBe('pickup');
+    await wait(450);
+    http.match(() => true);
+  });
+
+  it('propose de payer en ligne quand l’atelier l’a activé', async () => {
+    const { fixture, http, cart, el } = drawer({ ...CONFIG, sale: { ...CONFIG.sale, paymentEnabled: true, pickup: false } });
+    cart.add(ITEM);
+    fixture.detectChanges();
+    expect(all(fixture, '#delivery input').length).toBe(1);               // seul l'envoi est proposé
+    await wait(450);
+    http.match(() => true);
+    cart.items.set([]);
+    cart.placed.set({ ...QUOTE, id: 'abcdef12-0000', status: 'pending_payment', trackingToken: 'jeton' } as never);
+    fixture.detectChanges();
+    const go = spyOn(NAVIGATE, 'to');
+    el.querySelector<HTMLButtonElement>('.pay')!.click();
+    http.expectOne('api/orders/abcdef12-0000/pay').flush({ url: 'https://paiement.example/x' });
+    expect(go).toHaveBeenCalledWith('https://paiement.example/x');
+  });
+
+  it('dit que l’atelier contactera le client sans paiement en ligne', () => {
+    const early = setup(CartDrawerComponent);                     // catalogue pas encore reçu
+    early.cart.add(ITEM);
+    early.fixture.detectChanges();
+    expect(all(early.fixture, '#delivery').length).toBe(0);
+    const { fixture, cart } = drawer();
+    cart.placed.set({ ...QUOTE, id: 'abcdef12-0000', status: 'pending_payment', trackingToken: 'jeton' } as never);
+    fixture.detectChanges();
+    expect(text(fixture, '.cart-msg.ok')).toContain('l’atelier vous contacte');
+    expect(all(fixture, '.pay').length).toBe(0);
+  });
+});
+
+// ── Suivi : paiement et facture ────────────────────────────────────────────
+describe('page de suivi : paiement et facture', () => {
+  const BASE = {
+    number: 'ABCDEF12', status: 'pending_payment', label: 'En attente de paiement', createdAt: '2026-11-26T10:30:00Z',
+    lines: QUOTE.lines, totalCents: 1670, currency: 'EUR', trackingNumber: '', history: [],
+    deliveryMode: 'shipping', shippingCents: 690, vatCents: 278, invoice: false, canPay: true,
+  };
+
+  function show(paiement = '') {
+    const context = setup(SuiviComponent);
+    flushConfig(context.http);
+    context.fixture.componentRef.setInput('token', 'jeton');
+    context.fixture.componentRef.setInput('paiement', paiement);
+    context.fixture.detectChanges();
+    return { ...context, el: context.fixture.nativeElement as HTMLElement };
+  }
+
+  it('propose de payer, et explique un échec', () => {
+    const { fixture, http, el } = show();
+    http.expectOne('api/track/jeton').flush(BASE);
+    fixture.detectChanges();
+    expect(text(fixture, 'main')).toContain('Envoi : 6,90');
+    expect(text(fixture, '#tracking-total')).toContain('16,70');
+    expect(text(fixture, 'main')).toContain('dont TVA 2,78');
+    expect(all(fixture, '#invoice-link').length).toBe(0);
+    const go = spyOn(NAVIGATE, 'to');
+    el.querySelector<HTMLButtonElement>('#pay-now')!.click();
+    http.expectOne('api/track/jeton/pay').flush({ url: 'https://paiement.example/y' });
+    expect(go).toHaveBeenCalledWith('https://paiement.example/y');
+    fixture.componentInstance.paying.set(false);
+    fixture.componentInstance.pay();
+    http.expectOne('api/track/jeton/pay').flush({}, { status: 502, statusText: 'x' });
+    fixture.detectChanges();
+    expect(text(fixture, '#pay-error')).toContain('indisponible');
+  });
+
+  it('au retour du paiement, attend la confirmation, puis montre la facture', () => {
+    const waiting = show('ok');
+    waiting.http.expectOne('api/track/jeton').flush(BASE);
+    waiting.fixture.detectChanges();
+    expect(text(waiting.fixture, '#payment-pending')).toContain('confirmation arrive');
+
+    const paid = show('ok');
+    paid.http.expectOne('api/track/jeton').flush({ ...BASE, status: 'paid', label: 'Payée', canPay: false, invoice: true,
+      deliveryMode: 'pickup', shippingCents: 0, vatCents: 0 });
+    paid.fixture.detectChanges();
+    expect(all(paid.fixture, '#payment-pending').length).toBe(0);
+    expect(all(paid.fixture, '#pay-now').length).toBe(0);
+    expect(paid.el.querySelector('#invoice-link')!.getAttribute('href')).toBe('/facture/jeton');
+    expect(text(paid.fixture, 'main')).toContain('Retrait à l’atelier');
+    expect(text(paid.fixture, 'main')).not.toContain('dont TVA');
+
+    const free = show();
+    free.http.expectOne('api/track/jeton').flush({ ...BASE, shippingCents: 0 });
+    free.fixture.detectChanges();
+    expect(text(free.fixture, 'main')).toContain('Envoi : offert');
+  });
+
+  it('signale un paiement abandonné', () => {
+    const { fixture, http } = show('annule');
+    http.expectOne('api/track/jeton').flush(BASE);
+    fixture.detectChanges();
+    expect(text(fixture, '#payment-cancelled')).toContain('abandonné');
+  });
+});
+
+describe('facture', () => {
+  const INVOICE = {
+    number: 'F2026-000001', date: '2026-11-27T10:00:00Z', order: 'ABCDEF12',
+    seller: { name: 'Atelier Exemple', address: '1 place du Marché\n69000 Lyon', siret: '12345678900011', vatNumber: 'FR12345678901' },
+    customer: { name: 'Camille Martin', address: '12 rue des Lilas\n75011 Paris\nFR', siret: '', vatNumber: '' },
+    lines: [{ ...QUOTE.lines[0] }, { type: 'print', name: 'potence.stl', details: 'PLA', qty: 1, unitCents: 900, feeCents: 300, totalCents: 1200, verified: false }],
+    deliveryMode: 'shipping', shippingCents: 690,
+    vat: { mode: 'rate', rate: 20, htCents: 2392, vatCents: 478, ttcCents: 2870, mention: '' }, totalCents: 2870, currency: 'EUR',
+  };
+
+  function show() {
+    const context = setup(FactureComponent);
+    flushConfig(context.http);
+    context.fixture.componentRef.setInput('token', 'jeton');
+    context.fixture.detectChanges();
+    return { ...context, el: context.fixture.nativeElement as HTMLElement };
+  }
+
+  it('présente une facture imprimable avec HT, TVA et TTC', () => {
+    const { fixture, http, el } = show();
+    expect(text(fixture, 'main')).toContain('Chargement');
+    http.expectOne('api/invoice/jeton').flush(INVOICE);
+    fixture.detectChanges();
+    expect(text(fixture, '#invoice-number')).toBe('F2026-000001');
+    expect(text(fixture, '.facture-seller')).toContain('SIRET 12345678900011');
+    expect(text(fixture, '.facture-seller')).toContain('FR12345678901');
+    expect(text(fixture, '.facture-customer')).toContain('Camille Martin');
+    expect(all(fixture, '.facture-lines tbody tr').length).toBe(3);      // 2 lignes + l'envoi
+    expect(text(fixture, '.facture-lines')).toContain('de préparation');
+    expect(text(fixture, '#invoice-totals')).toContain('Total HT');
+    expect(text(fixture, '#invoice-totals')).toContain('TVA 20 %');
+    expect(all(fixture, '#vat-mention').length).toBe(0);
+    expect(fixture.componentInstance.date('2026-11-27T10:00:00Z')).toMatch(/27\/11\/2026/);
+    const print = spyOn(PRINTER, 'print');
+    el.querySelector<HTMLButtonElement>('#print-invoice')!.click();
+    expect(print).toHaveBeenCalled();
+  });
+
+  it('en franchise, porte la mention et pas de TVA ; signale un vendeur à compléter', () => {
+    const { fixture, http } = show();
+    http.expectOne('api/invoice/jeton').flush({ ...INVOICE, deliveryMode: 'pickup',
+      seller: { name: '', address: '', siret: '', vatNumber: '' },
+      vat: { mode: 'franchise', rate: 0, htCents: 2180, vatCents: 0, ttcCents: 2180, mention: 'TVA non applicable, art. 293 B du CGI' } });
+    fixture.detectChanges();
+    expect(text(fixture, '#vat-mention')).toBe('TVA non applicable, art. 293 B du CGI');
+    expect(text(fixture, '#invoice-totals')).not.toContain('HT');
+    expect(text(fixture, '#seller-missing')).toContain('à compléter');
+    expect(all(fixture, '.facture-lines tbody tr').length).toBe(2);
+  });
+
+  it('explique l’absence de facture', () => {
+    const { fixture, http } = show();
+    http.expectOne('api/invoice/jeton').flush({ error: 'x' }, { status: 404, statusText: 'x' });
+    fixture.detectChanges();
+    expect(text(fixture, '#invoice-missing')).toContain('émise quand la commande est payée');
+  });
+
+  it('est atteinte par l’adresse /facture/<jeton>', async () => {
+    localStorage.clear();
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({ providers: [...httpTesting(), provideRouter(routes, withComponentInputBinding())] });
+    const harness = await RouterTestingHarness.create();
+    flushConfig(TestBed.inject(HttpTestingController));
+    const page = await harness.navigateByUrl('/facture/jeton-x', FactureComponent);
+    expect(page.token()).toBe('jeton-x');
+    const print = spyOn(window, 'print');
+    PRINTER.print();
+    expect(print).toHaveBeenCalled();
+  });
+});
+
+// ── Pages légales ──────────────────────────────────────────────────────────
+describe('pages légales', () => {
+  function show(slug: string) {
+    const context = setup(LegalComponent);
+    flushConfig(context.http);
+    context.fixture.componentRef.setInput('slug', slug);
+    context.fixture.detectChanges();
+    return context;
+  }
+
+  it('montre le texte du gérant', () => {
+    const { fixture, http } = show('cgv');
+    expect(text(fixture, 'main')).toContain('Chargement');
+    http.expectOne('api/pages/cgv').flush({ slug: 'cgv', title: 'Conditions générales de vente', content: 'Article 1', complete: true, sections: [] });
+    fixture.detectChanges();
+    expect(text(fixture, 'h1')).toBe('Conditions générales de vente');
+    expect(text(fixture, '#legal-content')).toBe('Article 1');
+    expect(all(fixture, '#legal-todo').length).toBe(0);
+  });
+
+  it('sans texte, montre un gabarit clairement « à compléter »', () => {
+    const { fixture, http } = show('mentions-legales');
+    http.expectOne('api/pages/mentions-legales').flush({ slug: 'mentions-legales', title: 'Mentions légales', content: '', complete: false,
+      sections: ['Éditeur du site', 'Hébergeur'] });
+    fixture.detectChanges();
+    expect(text(fixture, '#legal-todo')).toContain('à compléter');
+    expect(all(fixture, '.legal-sections li').map((li) => li.textContent!.trim())).toEqual(['Éditeur du site — à compléter', 'Hébergeur — à compléter']);
+  });
+
+  it('signale une page indisponible', () => {
+    const { fixture, http } = show('cgv');
+    http.expectOne('api/pages/cgv').flush({}, { status: 500, statusText: 'x' });
+    fixture.detectChanges();
+    expect(text(fixture, '#legal-error')).toContain('indisponible');
+  });
+
+  it('chaque adresse légale ouvre sa page', async () => {
+    localStorage.clear();
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({ providers: [...httpTesting(), provideRouter(routes, withComponentInputBinding())] });
+    const harness = await RouterTestingHarness.create();
+    const http = TestBed.inject(HttpTestingController);
+    flushConfig(http);
+    for (const slug of ['mentions-legales', 'cgv', 'confidentialite']) {
+      const page = await harness.navigateByUrl('/' + slug, LegalComponent);
+      expect(page.slug()).toBe(slug);
+      http.expectOne(`api/pages/${slug}`).flush({ slug, title: slug, content: 'x', complete: true, sections: [] });
+    }
+  });
+});
+
+// ── Référencement ──────────────────────────────────────────────────────────
+describe('référencement', () => {
+  it('décrit l’atelier et les produits avec les réglages du gérant, sans rien inventer', () => {
+    expect(structuredData('/', 'https://a.fr', null)).toBeNull();
+    expect(structuredData('/', 'https://a.fr', CONFIG)).withContext('sans raison sociale, pas de LocalBusiness').toBeNull();
+    const site = { ...CONFIG.site, sellerName: 'Atelier Exemple', contactEmail: 'a@b.fr', contactPhone: '01', contactAddress: 'Lyon' };
+    expect(structuredData('/', 'https://a.fr', { ...CONFIG, site })).toEqual({ '@context': 'https://schema.org', '@type': 'LocalBusiness',
+      name: 'Atelier Exemple', url: 'https://a.fr/', email: 'a@b.fr', telephone: '01', address: 'Lyon' });
+    expect(structuredData('/', 'https://a.fr', { ...CONFIG, site: { ...CONFIG.site, sellerName: 'X' } }))
+      .toEqual({ '@context': 'https://schema.org', '@type': 'LocalBusiness', name: 'X', url: 'https://a.fr/' });
+    const list = structuredData('/boutique', 'https://a.fr', CONFIG) as { itemListElement: { item: { offers: { price: string } } }[] };
+    expect(list.itemListElement.length).toBe(3);
+    expect(list.itemListElement[0].item.offers.price).toBe('4.90');
+    expect(structuredData('/boutique', 'https://a.fr', { ...CONFIG, products: [] })).toBeNull();
+    expect(structuredData('/admin', 'https://a.fr', CONFIG)).toBeNull();
+  });
+
+  it('exclut de l’indexation le suivi, la facture et l’administration, et pose les balises de partage', async () => {
+    localStorage.clear();
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({ providers: [...httpTesting(), provideRouter(routes, withComponentInputBinding())] });
+    const harness = await RouterTestingHarness.create();
+    const http = TestBed.inject(HttpTestingController);
+    TestBed.inject(SeoService);
+    flushConfig(http);
+    const meta = (selector: string) => document.head.querySelector<HTMLMetaElement>(`meta[${selector}]`)?.content ?? null;
+    await harness.navigateByUrl('/boutique');
+    TestBed.flushEffects();
+    expect(meta('name="robots"')).toBeNull();
+    expect(meta('name="description"')).toContain('Objets imprimés');
+    expect(meta('property="og:url"')).toBe(location.origin + '/boutique');
+    expect(document.getElementById('donnees-structurees')!.getAttribute('type')).toBe('application/ld+json');
+    await harness.navigateByUrl('/suivi/jeton-de-test');
+    TestBed.flushEffects();
+    expect(meta('name="robots"')).toBe('noindex, nofollow');
+    expect(document.getElementById('donnees-structurees')).toBeNull();
+    await harness.navigateByUrl('/cgv');
+    TestBed.flushEffects();
+    expect(meta('name="robots"')).toBeNull();
+    http.match(() => true);
   });
 });

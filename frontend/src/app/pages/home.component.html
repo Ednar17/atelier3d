@@ -3,7 +3,7 @@
     <div class="hero-text">
       <p class="eyebrow">Impression 3D FDM à la demande</p>
       <h1>Du fichier à la pièce.<br><em>Prix immédiat.</em></h1>
-      <p class="lead">Déposez votre STL ou STEP, orientez la pièce sur le plateau, visualisez les supports et obtenez votre prix avant même d’avoir fini votre café.</p>
+      <p class="lead">Déposez votre STL, STEP, 3MF ou OBJ, orientez la pièce sur le plateau, visualisez les supports et obtenez votre prix avant même d’avoir fini votre café.</p>
       <div class="hero-cta">
         <label class="btn primary big" for="file-input">Déposer un fichier</label>
         <a class="btn ghost big" routerLink="/" fragment="devis">Ouvrir le configurateur</a>
@@ -43,7 +43,7 @@
             <div id="dropzone" class="dropzone">
               <div class="dropzone-inner">
                 <h2>Déposez votre fichier 3D</h2>
-                <p>STL, STEP ou STP — le prix s’affiche tout de suite.</p>
+                <p>STL, STEP, 3MF ou OBJ — le prix s’affiche tout de suite.</p>
                 <div class="row center">
                   <label class="btn primary" for="file-input">Choisir un fichier</label>
                   <button id="demo-btn" class="btn ghost" (click)="loadDemo()">Essayer avec un exemple</button>
@@ -61,7 +61,7 @@
             </div>
           }
         </div>
-        <input id="file-input" type="file" accept=".stl,.stp,.step" hidden (change)="onFileInput($event)">
+        <input id="file-input" type="file" accept=".stl,.stp,.step,.3mf,.obj" hidden (change)="onFileInput($event)">
       </div>
 
       <aside class="panel" id="panel">
@@ -72,8 +72,20 @@
               <div class="file-info"><strong id="file-name">{{ fileName() }}</strong><div id="dims" class="muted small mono">{{ dims() }}</div></div>
               <label class="btn small" for="file-input">Changer</label>
             </div>
+            <label class="field">Unité du fichier
+              <select id="unit" [disabled]="!loaded()" (change)="setUnit($event)">
+                <option value="mm" [selected]="unit() === 'mm'">Millimètres</option>
+                <option value="cm" [selected]="unit() === 'cm'">Centimètres</option>
+                <option value="in" [selected]="unit() === 'in'">Pouces</option>
+              </select>
+            </label>
+            @if (warnings().length) {
+              <ul id="mesh-warnings" class="warnings" role="status">
+                @for (w of warnings(); track w) { <li>{{ w }}</li> }
+              </ul>
+            }
             @if (loaded() && !fits()) {
-              <p id="fit-warning" class="error" role="alert">La pièce dépasse le volume imprimable ({{ bed().join(' × ') }} mm). Réduisez l’échelle ou changez l’orientation.</p>
+              <p id="fit-warning" class="error" role="alert">La pièce dépasse le volume imprimable ({{ bed().join(' × ') }} mm). Réduisez l’échelle, changez l’orientation ou vérifiez l’unité du fichier.</p>
             }
           </section>
 
@@ -109,6 +121,9 @@
             <section>
               <h3><b>3</b> Supports</h3>
               <label class="switch"><input id="supports-on" type="checkbox" [checked]="supportsOn()" (change)="setSupports($event)"> Générer les supports</label>
+              <details class="help" id="help-supports"><summary>À quoi servent les supports ?</summary>
+                <p>Une imprimante ne peut pas déposer de matière dans le vide. Les parties en surplomb (en rouge) reposent sur des supports provisoires, retirés après l’impression. Tourner la pièce en réduit souvent le besoin.</p>
+              </details>
               <label class="field">Angle de surplomb : <output id="overhang-val">{{ overhang() }}°</output>
                 <input id="overhang" type="range" min="20" max="80" step="5" [value]="overhang()" (input)="setOverhang($event)">
               </label>
@@ -132,14 +147,28 @@
                 </select>
               </label>
               <p id="material-note" class="muted small">{{ materialNote() }}</p>
+              @if (materialAdvice(); as m) {
+                <dl class="advice" id="material-advice">
+                  @if (m.uses) { <dt>Usages</dt><dd>{{ m.uses }}</dd> }
+                  @if (m.strength) { <dt>Résistance</dt><dd>{{ m.strength }}</dd> }
+                  @if (m.heat) { <dt>Chaleur</dt><dd>{{ m.heat }}</dd> }
+                  @if (m.look) { <dt>Aspect</dt><dd>{{ m.look }}</dd> }
+                </dl>
+              }
               <label class="field">Qualité
                 <select id="quality" (change)="select('quality', $event)">
                   @for (q of config()?.qualities ?? []; track q.id) { <option [value]="q.id" [selected]="q.id === quality()">{{ q.label }}</option> }
                 </select>
               </label>
+              <details class="help" id="help-quality"><summary>Qu’est-ce que la qualité ?</summary>
+                <p>L’épaisseur de chaque couche. Plus elle est fine, plus la surface est lisse, mais plus l’impression est longue (donc plus chère). « Standard » convient à la plupart des pièces.</p>
+              </details>
               <label class="field">Remplissage : <output id="infill-val">{{ infill() }} %</output>
                 <input id="infill" type="range" min="5" max="100" step="5" [value]="infill()" (input)="setInfill($event)">
               </label>
+              <details class="help" id="help-infill"><summary>Qu’est-ce que le remplissage ?</summary>
+                <p>La pièce n’est pas pleine : ses parois sont pleines et l’intérieur est un quadrillage. 15 à 25 % suffisent pour un objet courant ; montez à 50 % ou plus pour une pièce qui doit supporter un effort.</p>
+              </details>
               <label class="field">Couleur
                 <select id="color" (change)="setColor($event)">
                   @for (c of config()?.colors ?? []; track c.id) { <option [value]="c.id" [selected]="c.id === color()">{{ c.name }}</option> }
@@ -162,9 +191,10 @@
               <dt>Remise quantité</dt><dd id="est-discount">{{ estimate()?.discount ? '−' + (estimate()!.discount * 100).toFixed(0) + ' %' : '—' }}</dd>
               <dt>Prix unitaire</dt><dd id="est-unit">{{ estimate() ? euro(estimate()!.unitCents) : '—' }}</dd>
               <dt>Préparation</dt><dd id="est-setup">{{ estimate() ? euro(estimate()!.setupCents) : '—' }}</dd>
+              <dt>Délai estimé</dt><dd id="est-lead">{{ estimate() ? estimate()!.leadDays + ' jours ouvrés' : '—' }}</dd>
             </dl>
             @if (quoteError()) { <p class="error" role="alert">{{ quoteError() }}</p> }
-            <p class="muted small">Prix calculé par nos serveurs à partir des mesures de la pièce. Votre fichier, lui, ne quitte pas votre ordinateur.</p>
+            <p class="muted small">Prix calculé par nos serveurs à partir des mesures de la pièce ; délai donné à titre indicatif, après paiement. Votre fichier ne quitte votre ordinateur qu’au moment de la commande.</p>
           </section>
         </div>
 
@@ -179,7 +209,7 @@
   <section class="band">
     <h2>Quatre étapes, zéro aller-retour par e-mail</h2>
     <ol class="steps">
-      <li><b>01</b><h3>Déposez</h3><p>Un fichier STL, STEP ou STP. Il est lu directement dans votre navigateur.</p></li>
+      <li><b>01</b><h3>Déposez</h3><p>Un fichier STL, STEP, 3MF ou OBJ. Il est lu directement dans votre navigateur.</p></li>
       <li><b>02</b><h3>Orientez</h3><p>Tournez la pièce, posez une face sur le plateau ou laissez l’orientation automatique choisir.</p></li>
       <li><b>03</b><h3>Supportez</h3><p>Les surplombs s’affichent en rouge et les supports se génèrent sous vos yeux.</p></li>
       <li><b>04</b><h3>Commandez</h3><p>Matière, finesse, remplissage, quantité : le prix se met à jour à chaque réglage.</p></li>
@@ -194,6 +224,36 @@
       }
     </div>
   </section>
+
+  @if (config()?.gallery?.length) {
+    <section class="band" id="realisations">
+      <h2>Nos réalisations</h2>
+      <div class="gallery">
+        @for (p of config()!.gallery; track p.id) {
+          <figure>
+            <img [src]="p.url" [alt]="p.alt" loading="lazy" decoding="async" width="400" height="300">
+            @if (p.caption || p.material) {
+              <figcaption>{{ p.caption }}@if (p.caption && p.material) { · }{{ p.material }}</figcaption>
+            }
+          </figure>
+        }
+      </div>
+    </section>
+  }
+
+  @if (config()?.site?.about; as about) {
+    <section class="band" id="a-propos">
+      <h2>Qui sommes-nous ?</h2>
+      <p class="about">{{ about }}</p>
+      @if (config()!.site; as s) {
+        <address class="contact-block">
+          @if (s.contactAddress) { <span class="pre">{{ s.contactAddress }}</span> }
+          @if (s.contactEmail) { <a [href]="'mailto:' + s.contactEmail">{{ s.contactEmail }}</a> }
+          @if (s.contactPhone) { <a [href]="'tel:' + s.contactPhone.replaceAll(' ', '')">{{ s.contactPhone }}</a> }
+        </address>
+      }
+    </section>
+  }
 
   <section class="band">
     <h2>Nos procédés</h2>

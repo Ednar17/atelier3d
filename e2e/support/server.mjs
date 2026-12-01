@@ -52,6 +52,19 @@ export async function startServer(port, { quiet = true } = {}) {
     throw new Error('Front non compilé : lancez « npm run build » avant les tests de bout en bout.');
 
   const dir = mkdtempSync(path.join(os.tmpdir(), 'atelier3d-'));
+  // Service de tranchage réel (slicer/service.py) piloté par un faux PrusaSlicer : tout le chemin
+  // HTTP est exercé ; seul le moteur est simulé (le vrai ne tourne que dans son image Docker).
+  const slicerPort = port + 1000;
+  const slicer = spawn(pythonPath(), [path.join(ROOT, 'slicer', 'service.py')], {
+    cwd: ROOT,
+    stdio: quiet ? 'ignore' : 'inherit',
+    env: {
+      ...process.env,
+      PORT: String(slicerPort),
+      SLICER_BIN: `"${pythonPath()}" "${path.join(ROOT, 'slicer', 'tests', 'faux_trancheur.py')}"`,
+      FAUX_TRANCHEUR_SECONDES: '36000',          // 10 h : bien plus que l'estimation, l'écart doit être signalé
+    },
+  });
   // E2E_DATABASE_URL permet de rejouer les tests sur un vrai PostgreSQL (c'est le cas en CI).
   const dbUrl = process.env.E2E_DATABASE_URL ?? `sqlite:///${path.join(dir, 'test.db').replaceAll('\\', '/')}`;
   const child = spawn(
@@ -67,6 +80,12 @@ export async function startServer(port, { quiet = true } = {}) {
         RATE_LIMIT_PER_MINUTE: '100000',
         ORDER_LIMIT_PER_MINUTE: '1000',
         ADMIN_LOGIN_LIMIT_PER_MINUTE: '1000',
+        UPLOAD_LIMIT_PER_MINUTE: '1000',
+        // Paiement par le prestataire simulé du serveur : aucun appel extérieur pendant les tests.
+        PAYMENT_PROVIDER: 'simulation',
+        TRACK_LIMIT_PER_MINUTE: '100000',
+        UPLOAD_DIR: path.join(dir, 'fichiers'),
+        SLICER_URL: `http://127.0.0.1:${slicerPort}`,
         ADMIN_PASSWORD_HASH: adminPasswordHash(),
       },
     },
@@ -76,6 +95,7 @@ export async function startServer(port, { quiet = true } = {}) {
     await waitReady(url, () => child.exitCode === null);
   } catch (e) {
     child.kill();
+    slicer.kill();
     throw e;
   }
 
@@ -84,6 +104,7 @@ export async function startServer(port, { quiet = true } = {}) {
     dbUrl,
     countOrders: () => countOrders(dbUrl),
     async stop() {
+      slicer.kill();
       child.kill();
       await new Promise((r) => (child.exitCode !== null ? r() : child.once('exit', r)));
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

@@ -43,17 +43,29 @@ téléphone Android ; un déploiement sur un serveur réel ; la tenue en charge.
 
 ## 4. À faire avant d'ouvrir au public
 
-| # | Sujet | Pourquoi c'est nécessaire | Qui |
+Mis à jour le 1er décembre 2026. L'onglet **Mise en ligne** de l'administration vérifie les points
+marqués « (vérifié) » sur l'état réel du site.
+
+| # | Sujet | Où en est-on | Qui |
 |---|---|---|---|
-| 1 | **Remplacer les identifiants de départ** (onglet « Compte »). | Des identifiants courts ou connus de plusieurs personnes donnent accès aux tarifs et aux coordonnées des clients. | Client |
-| 2 | **HTTPS** : nom de domaine et proxy (Caddy, Traefik, nginx ou offre de l'hébergeur), puis `ALLOWED_HOSTS` et `TRUST_PROXY=1`. | Sans HTTPS, le mot de passe d'administration et les e-mails des clients circulent en clair. | Client, avec un développeur |
-| 3 | **Mentions légales, CGV, politique de confidentialité**, et lien vers elles près du champ e-mail. | Obligatoires pour vendre en ligne ; le site collecte une donnée personnelle. | Client |
-| 4 | **Paiement** : aujourd'hui une commande reste « en attente de paiement » et se règle hors ligne. | Voir `docs/ARCHITECTURE.md`, limites connues. | Client + développeur |
-| 5 | **Remplacer tarifs et produits d'exemple.** | Les valeurs fournies ne correspondent à aucun coût réel. | Client |
-| 6 | **Sauvegardes** de la base, planifiées. | La commande figure dans `installation/LISEZMOI.md`, mais rien ne la lance automatiquement. | Client |
-| 7 | **Accès à l'image** : le dépôt est privé, donc l'image publiée l'est aussi. | Le script d'installation ne peut pas la télécharger sans un compte autorisé. | Propriétaire du dépôt |
+| 1 | Remplacer les identifiants de départ (vérifié) | Onglet « Compte ». | Client |
+| 2 | HTTPS (vérifié) | Prêt : donner le nom de domaine au script d'installation (proxy Caddy, certificat automatique). Reste : choisir l'hébergeur et le domaine, faire pointer le DNS. | Client |
+| 3 | Mentions légales, CGV, confidentialité (vérifié) | Pages et liens en place, « à compléter » tant qu'elles sont vides ; textes à rédiger (onglet « Vitrine »). La confidentialité doit mentionner le fichier 3D, l'adresse de livraison et le prestataire de paiement. | Client (avec son conseil) |
+| 4 | Coordonnées du vendeur pour les factures (vérifié) | Onglet « Vente » : raison sociale, adresse, SIRET ; modèle de facture à faire valider par un comptable. | Client |
+| 5 | Tarifs et produits d'exemple remplacés (vérifié) | Onglets « Tarifs », « Produits », « Vente », « Machine ». | Client |
+| 6 | Sauvegardes (vérifié) | Automatiques chaque nuit, restauration documentée. Reste : copier régulièrement le dossier `sauvegardes` hors de la machine. | Client |
+| 7 | E-mails (vérifié) | Variables `SMTP_*` et `PUBLIC_URL` dans `.env`. Aucun envoi réel vérifié. | Client |
+| 8 | Paiement en ligne (vérifié) | Clés Stripe dans `.env`, webhook à déclarer, paiement de test. Aucun paiement réel vérifié. | Client + développeur |
+| 9 | Accès à l'image | Dépôt privé : rendre le paquet public ou connecter le client au registre. | Propriétaire du dépôt |
+| 10 | Service de tranchage (facultatif) | Image à construire (version et empreinte de PrusaSlicer), valeurs de référence à enregistrer. | Développeur |
+| 11 | Vitrine | Photos de vraies réalisations, présentation, coordonnées, délai de fabrication réaliste. | Client |
+| 12 | Vérification de bout en bout sur le serveur choisi | `npm run test:docker` (dont le test d'exploitation) et un essai réel en HTTPS : jamais lancés sur ce poste. | Développeur |
 
 ## 5. Limites connues, acceptables pour un démarrage
+
+- Page de suivi : quiconque possède le lien voit l'état, les lignes et le total d'une commande (jamais
+  l'e-mail, le nom ni la note interne). Le lien est aléatoire et personnel ; il est envoyé au client.
+- Un e-mail en échec n'est pas renvoyé automatiquement : l'échec est visible dans l'historique.
 
 - Le prix d'une pièce sur mesure repose sur des mesures faites par le navigateur du client : chaque
   commande concernée est marquée « Mesures à vérifier ». Contrôler le fichier avant de fabriquer.

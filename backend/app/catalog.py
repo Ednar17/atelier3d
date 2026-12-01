@@ -1,4 +1,4 @@
-"""Catalogue en mémoire : matières, qualités, couleurs et produits changent rarement, alors
+"""Catalogue en mémoire : matières, qualités, couleurs, produits, tarifs et machine changent rarement, alors
 qu'ils sont lus à chaque visite et à chaque devis. On les relit en base au plus une fois par
 période (CATALOG_TTL_SECONDS) au lieu d'une fois par requête.
 
@@ -14,8 +14,9 @@ from types import SimpleNamespace
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from .models import Color, Material, PricingRules, Product, Quality
-from .workshop import Pricing
+from .models import Color, GalleryPhoto, Material, PricingRules, PrinterSettings, Product, Quality, ShopSettings, SiteContent
+from .vitrine import CONTENT_KEYS
+from .workshop import Pricing, Printer
 
 
 def _rows(session: Session, model, *where) -> tuple[SimpleNamespace, ...]:
@@ -33,6 +34,10 @@ class Catalog:
     colors: tuple[SimpleNamespace, ...]
     products: tuple[SimpleNamespace, ...]  # produits actifs uniquement
     pricing: Pricing
+    printer: Printer
+    shop: SimpleNamespace          # livraison, TVA, vendeur (le compteur de factures n'est jamais lu ici)
+    content: dict                  # textes de l'atelier (clé → texte), vides par défaut
+    gallery: tuple[SimpleNamespace, ...]
 
     def __post_init__(self):
         index = {kind: {row.id: row for row in getattr(self, kind)} for kind in ("materials", "qualities", "colors", "products")}
@@ -44,7 +49,19 @@ class Catalog:
     @classmethod
     def load(cls, session: Session) -> "Catalog":
         rules = session.get(PricingRules, 1)
+        machine = session.get(PrinterSettings, 1)
+        shop = session.get(ShopSettings, 1)
+        texts = {row.key: row.value for row in session.scalars(select(SiteContent))}
         return cls(
+            content={key: texts.get(key, "") for key in CONTENT_KEYS},
+            gallery=_rows(session, GalleryPhoto),
+            shop=SimpleNamespace(**{c.key: getattr(shop, c.key) for c in ShopSettings.__mapper__.column_attrs}),
+            printer=Printer(
+                bed=(machine.bed_x, machine.bed_y, machine.bed_z), line_width=machine.line_width,
+                walls=machine.walls, avg_speed=machine.avg_speed, layer_overhead=machine.layer_overhead,
+                warmup=machine.warmup, support_density=machine.support_density, time_factor=machine.time_factor,
+                price_tolerance=machine.price_tolerance,
+            ),
             pricing=Pricing(
                 machine_hourly=rules.machine_hourly_cents / 100,
                 setup_fee=rules.setup_fee_cents / 100,

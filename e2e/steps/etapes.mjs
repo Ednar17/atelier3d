@@ -1,7 +1,7 @@
 // Étapes des scénarios Gherkin. Chaque phrase pilote le site comme le ferait un client.
 import { Given, Then, When } from '@cucumber/cucumber';
 import { expect } from '@playwright/test';
-import { CLIENT_EMAIL, brokenFile, parseEuro, stepFile, stlFile } from '../support/fixtures.mjs';
+import { CLIENT_EMAIL, brokenFile, holedStlFile, objFile, parseEuro, stepFile, stlFile } from '../support/fixtures.mjs';
 
 const CART_KEY = 'atelier3d.cart.v2';
 
@@ -78,8 +78,33 @@ When('je dépose le fichier STEP d\'un cube de 10 mm', async function () {
   await this.page.setInputFiles('#file-input', stepFile());
 });
 
+When('je dépose le fichier OBJ d\'un cube de {int} mm', async function (size) {
+  await this.page.setInputFiles('#file-input', objFile(size));
+});
+
+When('je dépose le fichier STL d\'un cube troué', async function () {
+  await this.page.setInputFiles('#file-input', holedStlFile());
+});
+
+When('je choisis l\'unité {string}', async function (label) {
+  await this.page.locator('#unit').selectOption({ label });
+});
+
+Then('un avertissement sur la pièce contient {string}', async function (text) {
+  await expect(this.page.locator('#mesh-warnings')).toContainText(text);
+});
+
+Then('aucun avertissement sur la pièce n\'est affiché', async function () {
+  await expect(this.page.locator('#mesh-warnings')).toHaveCount(0);
+});
+
 When('je dépose un cube STL nommé {string}', async function (name) {
-  await this.page.setInputFiles('#file-input', stlFile(20, name));
+  this.uploadedFile = stlFile(20, name);        // gardé pour comparer avec ce que reçoit l'atelier
+  await this.page.setInputFiles('#file-input', this.uploadedFile);
+});
+
+Then('le panier confirme l\'envoi du fichier {string} à l\'atelier', async function (name) {
+  await expect(drawer(this.page).locator('.uploads li[data-state="sent"]')).toContainText(name);
 });
 
 When('je dépose un fichier {string} illisible', async function (name) {
@@ -196,6 +221,11 @@ Then('un prix total est affiché', async function () {
 
 Then('aucun prix n\'est proposé', async function () {
   await expect(total(this.page)).toHaveText('—');
+});
+
+When('je note le prix total du devis', async function () {
+  await totalCents(this.page);
+  await remember(this);
 });
 
 Then('le prix total a baissé', async function () {

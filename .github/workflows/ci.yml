@@ -47,7 +47,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "${{ env.PYTHON_VERSION }}" }
       - run: pip install -q ruff==0.17.6
-      - run: ruff check backend --config backend/ruff.toml
+      - run: ruff check backend slicer ci --config backend/ruff.toml
 
   compilation-front:
     name: Qualité · compilation du front
@@ -115,6 +115,10 @@ jobs:
           --cov=backend/app --cov-branch --cov-fail-under=100
           --cov-report=term --cov-report=html:reports/couverture-backend
           --junitxml=reports/pytest.xml
+      - name: Service de tranchage (faux moteur, couverture 100 %)
+        run: >
+          python -m pytest slicer/tests --rootdir=. -o pythonpath=. -p no:cacheprovider -W ignore
+          --cov=slicer.service --cov-branch --cov-fail-under=100 --cov-report=term
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: couverture-backend, path: reports, retention-days: 30 }
@@ -196,6 +200,38 @@ jobs:
       - run: docker save atelier3d:ci | gzip > image.tar.gz
       - uses: actions/upload-artifact@v4
         with: { name: image, path: image.tar.gz, retention-days: 1 }
+
+  # Vrai moteur de tranchage : construit l'image du service (version épinglée, empreinte vérifiée) et
+  # rejoue les pièces de référence. Échoue si durée ou poids s'écartent de la tolérance : une montée de
+  # version du moteur est vue avant d'être livrée. Variables du dépôt : PRUSASLICER_URL, PRUSASLICER_SHA256.
+  # Facultatif tant que ces variables ne sont pas renseignées : le job réussit en le signalant, sans rien
+  # construire. Dès qu'elles le sont, il devient bloquant.
+  tranchage-reference:
+    name: Tranchage · pièces de référence (vrai moteur)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MOTEUR_FOURNI: ${{ vars.PRUSASLICER_URL != '' && vars.PRUSASLICER_SHA256 != '' }}
+    steps:
+      - name: Moteur non fourni
+        if: env.MOTEUR_FOURNI != 'true'
+        run: echo "::notice title=Tranchage non vérifié::PRUSASLICER_URL et PRUSASLICER_SHA256 ne sont pas renseignés (variables du dépôt, voir docs/DEVELOPPEMENT.md) ; pièces de référence non rejouées."
+      - uses: actions/checkout@v4
+        if: env.MOTEUR_FOURNI == 'true'
+      - name: Image du service de tranchage
+        if: env.MOTEUR_FOURNI == 'true'
+        run: |
+          docker build slicer -t atelier3d-tranchage:ci \
+            --build-arg PRUSASLICER_URL="${{ vars.PRUSASLICER_URL }}" \
+            --build-arg PRUSASLICER_SHA256="${{ vars.PRUSASLICER_SHA256 }}"
+          docker image inspect atelier3d-tranchage:ci --format 'Taille : {{.Size}} octets'
+      - name: Pièces de référence
+        if: env.MOTEUR_FOURNI == 'true'
+        run: |
+          docker run -d --name tranchage -p 127.0.0.1:8200:8200 --memory 2g --cpus 2 --read-only --tmpfs /tmp atelier3d-tranchage:ci
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:8200/healthz && break; sleep 1; done
+          python3 slicer/check_reference.py http://127.0.0.1:8200
+          docker stats --no-stream tranchage
 
   # ── e2e ─────────────────────────────────────────────────────────────────
   e2e:

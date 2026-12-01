@@ -37,12 +37,38 @@
     }
     <div class="chips admin-tabs" role="tablist">
       <button class="chip" data-tab="pricing" [class.active]="tab() === 'pricing'" (click)="open('pricing')">Tarifs</button>
+      <button class="chip" data-tab="printer" [class.active]="tab() === 'printer'" (click)="open('printer')">Machine</button>
+      <button class="chip" data-tab="shop" [class.active]="tab() === 'shop'" (click)="open('shop')">Vente</button>
+      <button class="chip" data-tab="vitrine" [class.active]="tab() === 'vitrine'" (click)="open('vitrine')">Vitrine</button>
       @for (k of kinds; track k.kind) {
         <button class="chip" [attr.data-tab]="k.kind" [class.active]="tab() === k.kind" (click)="open(k.kind)">{{ k.label }}</button>
       }
       <button class="chip" data-tab="orders" [class.active]="tab() === 'orders'" (click)="open('orders')">Commandes</button>
+      <button class="chip" data-tab="launch" [class.active]="tab() === 'launch'" (click)="open('launch')">Mise en ligne</button>
       <button class="chip" data-tab="account" [class.active]="tab() === 'account'" (click)="open('account')">Compte</button>
     </div>
+
+    @if (tab() === 'launch') {
+      <section class="admin-card" id="admin-launch">
+        <h2>Avant d’ouvrir au public</h2>
+        <p class="muted small">Chaque point est vérifié sur l’état réel du site à chaque ouverture de cet onglet : rien ne se coche à la main.</p>
+        @if (checks(); as list) {
+          <p id="launch-summary" class="notice" [class.warn]="!ready()">{{ ready() ? 'Tout est prêt.' : 'Points à régler avant l’ouverture : ' + remaining() }}</p>
+          <ul class="checklist" id="checklist">
+            @for (c of list; track c.id) {
+              <li [attr.data-id]="c.id" [class.ok]="c.ok">
+                <span class="check-mark" aria-hidden="true">{{ c.ok ? '✓' : '✗' }}</span>
+                <b>{{ c.label }}</b> <span class="sr-only">{{ c.ok ? '(fait)' : '(à faire)' }}</span>
+                <span class="muted small">— {{ c.detail }}</span>
+              </li>
+            }
+          </ul>
+          <button id="refresh-checklist" class="btn small" (click)="open('launch', true)">Vérifier à nouveau</button>
+        } @else {
+          <p class="muted">Vérification…</p>
+        }
+      </section>
+    }
 
     @if (tab() === 'account') {
       <section class="admin-card" id="admin-account">
@@ -100,6 +126,184 @@
       </section>
     }
 
+    @if (tab() === 'shop') {
+      <section class="admin-card" id="admin-shop">
+        <h2>Livraison</h2>
+        <div class="admin-grid">
+          <label class="field"><span><input id="s-pickup" type="checkbox" [checked]="s.shop.pickupEnabled" (change)="setShopFlag('pickupEnabled', $any($event.target).checked)" /> Retrait à l’atelier (gratuit)</span></label>
+          <label class="field"><span><input id="s-shipping" type="checkbox" [checked]="s.shop.shippingEnabled" (change)="setShopFlag('shippingEnabled', $any($event.target).checked)" /> Envoi</span></label>
+          <label class="field">Forfait d’envoi (€)
+            <input id="s-flat" type="number" min="0" step="0.01" [value]="centsToEuros(s.shop.shippingFlatCents)" (change)="setShopPrice('shippingFlatCents', $any($event.target).value)" />
+            <span class="muted small">Sans tranche, ou au-delà de la dernière tranche de poids.</span>
+          </label>
+          <label class="field">Envoi offert dès (€)
+            <input id="s-free" type="number" min="0" step="0.01" [value]="centsToEuros(s.shop.freeShippingOverCents)" (change)="setShopPrice('freeShippingOverCents', $any($event.target).value)" />
+            <span class="muted small">Montant des articles. 0 : jamais offert.</span>
+          </label>
+        </div>
+        <h3>Tranches selon le poids estimé de la commande</h3>
+        <table class="admin-table" id="shipping-tiers">
+          <thead><tr><th>Jusqu’à (g)</th><th>Prix (€)</th><th></th></tr></thead>
+          <tbody>
+            @for (t of s.shop.shippingTiers; track $index) {
+              <tr>
+                <td><input class="tier-grams" type="number" min="1" step="1" [value]="t[0]" (change)="setShippingTier($index, 0, $any($event.target).value)" /></td>
+                <td><input class="tier-price" type="number" min="0" step="0.01" [value]="centsToEuros(t[1])" (change)="setShippingTier($index, 1, $any($event.target).value)" /></td>
+                <td><button class="btn small ghost shipping-tier-remove" (click)="removeShippingTier($index)">Retirer</button></td>
+              </tr>
+            } @empty {
+              <tr><td colspan="3" class="muted">Aucune tranche : le forfait s’applique.</td></tr>
+            }
+          </tbody>
+        </table>
+        <button id="add-shipping-tier" class="btn small" (click)="addShippingTier()" [disabled]="s.shop.shippingTiers.length >= 10">Ajouter une tranche</button>
+
+        <h3>Délai de fabrication (affiché comme une estimation)</h3>
+        <div class="admin-grid">
+          <label class="field">Délai de base (jours ouvrés)
+            <input id="s-lead-days" type="number" min="0" max="60" step="1" [value]="s.shop.leadDays" (change)="setLead('leadDays', $any($event.target).value)" />
+          </label>
+          <label class="field">Un jour de plus par tranche de (heures d’impression)
+            <input id="s-lead-hours" type="number" min="0" max="24" step="1" [value]="s.shop.leadHoursPerDay" (change)="setLead('leadHoursPerDay', $any($event.target).value)" />
+            <span class="muted small">0 : délai de base seulement.</span>
+          </label>
+        </div>
+
+        <h3>TVA</h3>
+        <div class="admin-grid">
+          <label class="field">Régime
+            <select #vatMode id="s-vat-mode" (change)="setVat($any($event.target).value, vatRate.value)">
+              <option value="franchise" [selected]="s.shop.vatMode === 'franchise'">Franchise en base (pas de TVA)</option>
+              <option value="rate" [selected]="s.shop.vatMode === 'rate'">TVA au taux ci-contre</option>
+            </select>
+            <span class="muted small">Franchise : la mention « TVA non applicable, art. 293 B du CGI » figure sur les factures.</span>
+          </label>
+          <label class="field">Taux de TVA (%)
+            <input #vatRate id="s-vat-rate" type="number" min="0" max="30" step="0.1" [value]="s.shop.vatRate" (change)="setVat(vatMode.value, $any($event.target).value)" />
+            <span class="muted small">Les prix saisis dans l’administration sont TTC.</span>
+          </label>
+        </div>
+
+        <h3>Vendeur (figure sur les factures)</h3>
+        <div class="admin-grid">
+          <label class="field">Raison sociale
+            <input id="s-seller-name" type="text" maxlength="120" [value]="s.shop.sellerName" (change)="setShopText('sellerName', $any($event.target).value)" />
+          </label>
+          <label class="field">SIRET (14 chiffres)
+            <input id="s-seller-siret" type="text" inputmode="numeric" maxlength="20" [value]="s.shop.sellerSiret" (change)="setShopText('sellerSiret', $any($event.target).value)" />
+          </label>
+          <label class="field">N° de TVA intracommunautaire (facultatif)
+            <input id="s-seller-vat" type="text" maxlength="20" [value]="s.shop.sellerVatNumber" (change)="setShopText('sellerVatNumber', $any($event.target).value)" />
+          </label>
+          <label class="field">Adresse
+            <textarea id="s-seller-address" rows="3" maxlength="300" [value]="s.shop.sellerAddress" (change)="setShopText('sellerAddress', $any($event.target).value)"></textarea>
+          </label>
+        </div>
+        <p class="muted small" id="invoice-next">Prochaine facture : n° {{ s.shop.invoiceNext }} (attribué au passage d’une commande à « payée », sans trou).</p>
+
+        <h3>Paiement en ligne</h3>
+        @if (s.shop.paymentEnabled) {
+          <p class="notice" id="payment-state">Actif ({{ s.shop.paymentProvider }}) : le client paie sur la page sécurisée du prestataire ; la commande passe « payée » à sa confirmation signée.</p>
+        } @else {
+          <p class="notice warn" id="payment-state">Désactivé : aucune clé de prestataire dans le fichier .env. Les commandes se règlent hors ligne et vous les passez vous-même à « payée ».</p>
+        }
+        <div class="row wrap">
+          <button id="save-shop" class="btn primary" (click)="saveShop()" [disabled]="busy()">Enregistrer les règles de vente</button>
+        </div>
+      </section>
+    }
+
+    @if (tab() === 'vitrine') {
+      <section class="admin-card" id="admin-vitrine">
+        <h2>Réalisations</h2>
+        <p class="muted small">Vos photos de pièces réellement imprimées. Sans photo, la rubrique n’apparaît pas sur le site.</p>
+        <form class="admin-grid" id="photo-form" (submit)="addPhoto($event, photoFile, photoAlt, photoCaption, photoMaterial)">
+          <label class="field">Photo (JPEG, PNG ou WebP, 2 Mo au plus)
+            <input #photoFile id="photo-file" type="file" accept="image/jpeg,image/png,image/webp" />
+          </label>
+          <label class="field">Description de la photo (obligatoire)
+            <input #photoAlt id="photo-alt" type="text" maxlength="200" placeholder="Ex. : vase spirale orange posé sur une table" />
+          </label>
+          <label class="field">Légende
+            <input #photoCaption id="photo-caption" type="text" maxlength="200" />
+          </label>
+          <label class="field">Matière
+            <input #photoMaterial id="photo-material" type="text" maxlength="80" />
+          </label>
+          <button id="add-photo" class="btn primary" type="submit" [disabled]="busy()">Ajouter la réalisation</button>
+        </form>
+        <div class="admin-gallery">
+          @for (p of s.gallery; track p.id) {
+            <figure class="admin-photo" [attr.data-id]="p.id">
+              <img [src]="p.url" [alt]="p.alt" loading="lazy" width="160" height="120" />
+              <input class="p-alt" type="text" maxlength="200" aria-label="Description" [value]="p.alt" (change)="editPhoto(p, 'alt', $any($event.target).value)" />
+              <input class="p-caption" type="text" maxlength="200" aria-label="Légende" [value]="p.caption" (change)="editPhoto(p, 'caption', $any($event.target).value)" />
+              <input class="p-material" type="text" maxlength="80" aria-label="Matière" [value]="p.material" (change)="editPhoto(p, 'material', $any($event.target).value)" />
+              <input class="p-position" type="number" min="0" aria-label="Ordre" [value]="p.position" (change)="editPhoto(p, 'position', $any($event.target).value)" />
+              <div class="row">
+                <button class="btn small primary save-photo" (click)="savePhoto(p)" [disabled]="busy()">Enregistrer</button>
+                <button class="btn small ghost remove-photo" (click)="removePhoto(p)" [disabled]="busy()">Retirer</button>
+              </div>
+            </figure>
+          } @empty {
+            <p class="muted" id="gallery-empty">Aucune réalisation pour l’instant.</p>
+          }
+        </div>
+
+        <h2>L’atelier</h2>
+        <div class="admin-grid">
+          <label class="field wide">Qui sommes-nous (affiché sur l’accueil ; vide : rubrique masquée)
+            <textarea id="c-about" rows="4" maxlength="2000" [value]="s.content.about" (change)="setContent('about', $any($event.target).value)"></textarea>
+          </label>
+          <label class="field">E-mail de contact
+            <input id="c-email" type="email" maxlength="254" [value]="s.content.contactEmail" (change)="setContent('contactEmail', $any($event.target).value)" />
+          </label>
+          <label class="field">Téléphone
+            <input id="c-phone" type="tel" maxlength="40" [value]="s.content.contactPhone" (change)="setContent('contactPhone', $any($event.target).value)" />
+          </label>
+          <label class="field">Adresse
+            <textarea id="c-address" rows="2" maxlength="300" [value]="s.content.contactAddress" (change)="setContent('contactAddress', $any($event.target).value)"></textarea>
+          </label>
+        </div>
+        <h3>Pages légales</h3>
+        <p class="notice warn">Textes à rédiger par vous (ou votre conseil) : le site n’en fournit aucun. Tant qu’une page est vide, elle affiche « à compléter » avec la liste des rubriques attendues.</p>
+        <div class="admin-grid">
+          <label class="field wide">Mentions légales
+            <textarea id="c-legal" rows="6" maxlength="20000" [value]="s.content.legalMentions" (change)="setContent('legalMentions', $any($event.target).value)"></textarea>
+          </label>
+          <label class="field wide">Conditions générales de vente
+            <textarea id="c-cgv" rows="6" maxlength="20000" [value]="s.content.cgv" (change)="setContent('cgv', $any($event.target).value)"></textarea>
+          </label>
+          <label class="field wide">Politique de confidentialité
+            <textarea id="c-privacy" rows="6" maxlength="20000" [value]="s.content.privacy" (change)="setContent('privacy', $any($event.target).value)"></textarea>
+          </label>
+        </div>
+        <div class="row wrap">
+          <button id="save-content" class="btn primary" (click)="saveContent()" [disabled]="busy()">Enregistrer les textes</button>
+        </div>
+      </section>
+    }
+
+    @if (tab() === 'printer') {
+      <section class="admin-card" id="admin-printer">
+        <h2>Réglages de la machine</h2>
+        <p class="muted">Ils servent à estimer la matière et la durée de chaque impression, donc le prix. Le plateau limite aussi la taille des pièces acceptées.</p>
+        <div class="admin-grid">
+          @for (f of printerFields; track f.key) {
+            <label class="field">{{ f.label }}
+              <input [id]="f.id" type="number" [min]="f.min" [max]="f.max" [step]="f.step" [value]="s.printer[f.key]" (change)="setPrinter(f.key, $any($event.target).value)" />
+              <span class="muted small">{{ f.hint }}</span>
+            </label>
+          }
+        </div>
+        <p class="notice">Calage : chronométrez quelques impressions réelles et comparez-les à la durée estimée par le devis.
+          Si elles durent 20 % de plus, mettez 1,2 dans « Correction de la durée » ; 10 % de moins, 0,9.</p>
+        <div class="row wrap">
+          <button id="save-printer" class="btn primary" (click)="savePrinter()" [disabled]="busy()">Enregistrer les réglages de la machine</button>
+        </div>
+      </section>
+    }
+
     @if (current(); as def) {
       <section class="admin-card" [id]="'admin-' + def.kind">
         <h2>{{ def.label }}</h2>
@@ -143,7 +347,16 @@
       <section class="admin-card" id="admin-orders">
         <h2>Commandes</h2>
         @if (orders(); as o) {
-          <p class="muted small" id="orders-total">{{ o.total }} commande(s) au total — les 100 plus récentes sont affichées.</p>
+          @if (!o.mailEnabled) {
+            <p class="notice warn" id="mail-disabled">Les e-mails aux clients sont désactivés : aucun serveur SMTP n’est configuré (voir le fichier .env).</p>
+          }
+          <div class="chips" id="order-filter">
+            <button class="chip" data-status="" [class.active]="filter() === ''" (click)="filterBy('')">Toutes</button>
+            @for (s of o.statuses; track s.code) {
+              <button class="chip" [attr.data-status]="s.code" [class.active]="filter() === s.code" (click)="filterBy(s.code)">{{ s.label }}</button>
+            }
+          </div>
+          <p class="muted small" id="orders-total">{{ o.total }} commande(s) au total — les 100 plus récentes {{ filter() ? 'dans cet état ' : '' }}sont affichées.</p>
           @for (order of o.orders; track order.id) {
             <article class="admin-order" [attr.data-id]="order.id">
               <div class="row">
@@ -160,14 +373,67 @@
                   <span class="muted">Commande passée avant la saisie des coordonnées.</span>
                 }
               </p>
-              <p class="small"><span class="tag">{{ status(order.status) }}</span>
-                @if (order.needsReview) { <span class="tag warn">Mesures à vérifier</span> }
+              <p class="small delivery-info">
+                @if (order.deliveryMode === 'shipping') {
+                  <b>Envoi</b> ({{ euro(order.shippingCents) }}) à {{ order.shipName }}, <span class="pre ship-address">{{ order.shipAddress }}</span>, {{ order.shipPostcode }} {{ order.shipCity }} {{ order.shipCountry }}
+                } @else {
+                  <b>Retrait à l’atelier</b>
+                }
+                @if (order.invoiceNumber !== null) {
+                  — <a class="invoice-link" [href]="'facture/' + order.trackingToken" target="_blank" rel="noopener">Facture n° {{ order.invoiceNumber }}</a>
+                }
               </p>
+              <p class="small"><span class="tag order-status" [attr.data-status]="order.status">{{ status(order.status) }}</span>
+                @if (order.needsReview) { <span class="tag warn">Mesures à vérifier</span> }
+                @if (order.priceToConfirm) { <span class="tag warn price-to-confirm">Prix à confirmer avec le client</span> }
+                @if (order.trackingNumber) { <span class="tag">Suivi {{ order.trackingNumber }}</span> }
+              </p>
+              @if (order.next.length) {
+                <div class="row wrap order-actions">
+                  @if (order.next.includes('shipped')) {
+                    <input class="tracking-number" type="text" maxlength="100" placeholder="N° de suivi (facultatif)" aria-label="Numéro de suivi du transporteur" />
+                  }
+                  @for (next of order.next; track next) {
+                    <button class="btn small advance" [class.ghost]="next === 'cancelled'" [attr.data-status]="next" [disabled]="busy()"
+                            (click)="advance(order, next, $any($event.target).closest('.order-actions').querySelector('.tracking-number'))">{{ status(next) }}</button>
+                  }
+                </div>
+              }
               <ul class="small muted">
                 @for (line of order.lines; track $index) {
-                  <li>{{ line.qty }} × {{ line.name }} — {{ line.details }} — {{ euro(line.totalCents) }}</li>
+                  <li>{{ line.qty }} × {{ line.name }} — {{ line.details }} — {{ euro(line.totalCents) }}
+                    @if (line.type === 'print') {
+                      @if (line.sliceStatus === 'done') {
+                        — <span class="firm-price">Prix ferme {{ euro(line.firmTotalCents ?? 0) }} (estimé {{ euro(line.totalCents) }}),
+                          {{ duration(line.sliceSeconds ?? 0) }}, {{ line.sliceGrams }} g</span>
+                        @if (line.hasGcode) {
+                          — <a class="gcode" [href]="'api/admin/orders/' + order.id + '/gcode/' + line.id" download>G-code</a>
+                        }
+                      } @else if (line.sliceStatus) {
+                        — <span class="slice-state" [class.bad]="line.sliceStatus === 'failed'">{{ sliceState(line.sliceStatus) }}{{ line.sliceMessage && line.sliceStatus === 'failed' ? ' : ' + line.sliceMessage : '' }}</span>
+                      }
+                      @if (line.hasFile) {
+                        — <a class="download" [href]="'api/admin/orders/' + order.id + '/files/' + line.id" download>Télécharger le fichier</a>
+                      } @else {
+                        — <span class="tag warn file-missing">Fichier à demander au client</span>
+                      }
+                    }
+                  </li>
                 }
               </ul>
+              <details class="small order-history">
+                <summary>Historique et e-mails</summary>
+                <ul>
+                  @for (e of order.events; track $index) {
+                    <li [class.bad]="e.emailStatus === 'failed'">{{ status(e.status) }} — {{ date(e.at) }} — {{ mailState(e.emailStatus) }}</li>
+                  }
+                </ul>
+                <p>Page de suivi du client : <span class="mono tracking-url">{{ trackingLink(order) }}</span></p>
+              </details>
+              <label class="field small">Note interne (jamais montrée au client)
+                <textarea #note class="order-note" maxlength="1000" rows="2" [value]="order.note"></textarea>
+              </label>
+              <button class="btn small save-note" (click)="saveNote(order, note)" [disabled]="busy()">Enregistrer la note</button>
             </article>
           } @empty {
             <p class="muted">Aucune commande pour l’instant.</p>

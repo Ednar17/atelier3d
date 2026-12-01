@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import { Observable } from 'rxjs';
-import { AppConfig, Contact, OrderCreated, OrderItem, OrderQuote, PrintEstimate, PrintQuoteRequest } from '../core/models';
+import { AppConfig, Contact, Delivery, DeliveryMode, Invoice, OrderCreated, OrderItem, OrderQuote, PrintEstimate, Page, PrintQuoteRequest, Tracking } from '../core/models';
 
 const CATALOGUE_ENTRY = 'atelier3d.catalogue.v';
 
@@ -53,11 +53,42 @@ export class ApiService {
     return this.http.post<PrintEstimate>('api/quotes/print', body);
   }
 
-  quoteOrder(items: OrderItem[]): Observable<OrderQuote> {
-    return this.http.post<OrderQuote>('api/orders/quote', { items });
+  quoteOrder(items: OrderItem[], mode: DeliveryMode): Observable<OrderQuote> {
+    return this.http.post<OrderQuote>('api/orders/quote', { items, delivery: { mode } });
   }
 
-  createOrder(items: OrderItem[], contact: Contact): Observable<OrderCreated> {
-    return this.http.post<OrderCreated>('api/orders', { items, contact });
+  createOrder(items: OrderItem[], contact: Contact, delivery: Delivery): Observable<OrderCreated> {
+    return this.http.post<OrderCreated>('api/orders', { items, contact, delivery });
+  }
+
+  /** Page de paiement hébergée par le prestataire, au montant fixé par le serveur. */
+  pay(orderId: string, token: string): Observable<{ url: string }> {
+    return this.http.post<{ url: string }>(`api/orders/${encodeURIComponent(orderId)}/pay`, { token });
+  }
+
+  /** Paiement depuis la page de suivi (seul le jeton est connu). */
+  trackPay(token: string): Observable<{ url: string }> {
+    return this.http.post<{ url: string }>(`api/track/${encodeURIComponent(token)}/pay`, {});
+  }
+
+  page(slug: string): Observable<Page> {
+    return this.http.get<Page>(`api/pages/${encodeURIComponent(slug)}`);
+  }
+
+  invoice(token: string): Observable<Invoice> {
+    return this.http.get<Invoice>(`api/invoice/${encodeURIComponent(token)}`);
+  }
+
+  /** État d'une commande, par le jeton de sa page de suivi. */
+  track(token: string): Observable<Tracking> {
+    return this.http.get<Tracking>(`api/track/${encodeURIComponent(token)}`);
+  }
+
+  /** Envoie le fichier d'origine de la ligne « impression » n° index d'une commande qui vient d'être créée. */
+  uploadFile(orderId: string, index: number, token: string, file: File): Observable<void> {
+    return this.http.put<void>(`api/orders/${encodeURIComponent(orderId)}/files/${index}`, file, {
+      params: { name: file.name },
+      headers: { 'Content-Type': 'application/octet-stream', 'X-Upload-Token': token },
+    });
   }
 }

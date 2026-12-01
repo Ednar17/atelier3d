@@ -66,13 +66,23 @@ describe('ApiService', () => {
     quote.flush(ESTIMATE);
 
     const items = [{ type: 'product' as const, id: 'crochet', color: 'noir', qty: 2 }];
-    api.quoteOrder(items).subscribe();
-    expect(http.expectOne('api/orders/quote').request.body).toEqual({ items });
+    api.quoteOrder(items, 'shipping').subscribe();
+    expect(http.expectOne('api/orders/quote').request.body).toEqual({ items, delivery: { mode: 'shipping' } });
     const contact = { email: 'client@exemple.fr', name: 'Camille' };
-    api.createOrder(items, contact).subscribe();
+    api.createOrder(items, contact, { mode: 'pickup' }).subscribe();
     const order = http.expectOne('api/orders');
-    expect(order.request.body).toEqual({ items, contact });
+    expect(order.request.body).toEqual({ items, contact, delivery: { mode: 'pickup' } });
     expect(JSON.stringify(order.request.body)).not.toMatch(/cents|price/i);
+
+    api.pay('abc', 'jeton').subscribe();
+    const pay = http.expectOne('api/orders/abc/pay');
+    expect(pay.request.body).toEqual({ token: 'jeton' });                   // aucun montant : le serveur le connaît
+    api.trackPay('jeton').subscribe();
+    expect(http.expectOne('api/track/jeton/pay').request.method).toBe('POST');
+    api.page('cgv').subscribe();
+    expect(http.expectOne('api/pages/cgv').request.method).toBe('GET');
+    api.invoice('jeton').subscribe();
+    expect(http.expectOne('api/invoice/jeton').request.method).toBe('GET');
   });
 });
 
@@ -103,6 +113,20 @@ describe('AdminService', () => {
     http.expectOne('api/admin/state').flush(ADMIN_STATE);
     admin.orders().subscribe();
     expect(http.expectOne('api/admin/orders').request.method).toBe('GET');
+    admin.checklist().subscribe();
+    expect(http.expectOne('api/admin/checklist').request.method).toBe('GET');
+    admin.saveContent(ADMIN_STATE.content).subscribe();
+    expect(http.expectOne('api/admin/content').request.method).toBe('PUT');
+    admin.savePhoto({ id: 3, url: 'medias/x.png', alt: 'Vase', caption: '', material: '', position: 2 }).subscribe();
+    expect(http.expectOne('api/admin/gallery/3').request.body).toEqual({ alt: 'Vase', caption: '', material: '', position: 2 });
+    admin.removePhoto(3).subscribe();
+    expect(http.expectOne('api/admin/gallery/3').request.method).toBe('DELETE');
+    admin.saveShop(ADMIN_STATE.shop).subscribe();
+    const shop = http.expectOne('api/admin/shop');
+    expect(shop.request.method).toBe('PUT');
+    expect(shop.request.body.shippingTiers).toEqual([{ maxGrams: 1000, priceCents: 690 }, { maxGrams: 3000, priceCents: 990 }]);
+    expect(Object.keys(shop.request.body)).not.toContain('invoiceNext');      // compteur jamais envoyé
+    expect(Object.keys(shop.request.body)).not.toContain('paymentEnabled');
     admin.savePricing(ADMIN_STATE.pricing).subscribe();
     const pricing = http.expectOne('api/admin/pricing');
     expect(pricing.request.method).toBe('PUT');

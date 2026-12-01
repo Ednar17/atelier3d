@@ -4,16 +4,16 @@ Entrées : validation stricte (types exacts, bornes, champs inconnus refusés).
 Aucun schéma d'entrée ne contient de prix : le client ne peut pas en proposer.
 """
 import re
+from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator, model_validator
 from pydantic.alias_generators import to_camel
-
-from .workshop import PRINTER
 
 MAX_LINES = 50
 MAX_QTY = 500
 MAX_AREA = 5e6  # mm²
+MAX_BED = 1000  # mm : plus grand plateau réglable dans l'administration
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _EMAIL = re.compile(r"[^@\s<>\"',;]+@[^@\s<>\"',;]+\.[^@\s<>\"',;.]{2,}")
@@ -32,11 +32,12 @@ Ref = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[a-z0-9-]+$")
 
 
 class Geometry(_In):
-    """Mesures de la pièce calculées par le navigateur (donc à revérifier avant encaissement)."""
-    volume: float = Field(gt=0, le=PRINTER.volume, allow_inf_nan=False)
+    """Mesures de la pièce calculées par le navigateur (donc à revérifier avant encaissement).
+    Bornes larges ici ; le plateau réellement réglé est vérifié au chiffrage (orders.py)."""
+    volume: float = Field(gt=0, le=MAX_BED ** 3, allow_inf_nan=False)
     area: float = Field(gt=0, le=MAX_AREA, allow_inf_nan=False)
-    height: float = Field(gt=0, le=PRINTER.bed[2], allow_inf_nan=False)
-    support_volume: float = Field(ge=0, le=PRINTER.volume, allow_inf_nan=False)
+    height: float = Field(gt=0, le=MAX_BED, allow_inf_nan=False)
+    support_volume: float = Field(ge=0, le=MAX_BED ** 3, allow_inf_nan=False)
 
 
 class PrintOptions(_In):
@@ -60,12 +61,27 @@ class ProductItem(_In):
     qty: Qty
 
 
+class Transform(_In):
+    """Orientation (angles d'Euler en degrés, ordre X, Y puis Z) et échelle (unité comprise) choisies par
+    le client : le trancheur les applique au fichier d'origine pour imprimer ce qui a été chiffré."""
+    rotation: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0], min_length=3, max_length=3)
+    scale: float = Field(default=1.0, gt=0, le=100, allow_inf_nan=False)
+
+    @field_validator("rotation")
+    @classmethod
+    def bounded(cls, v):
+        if not all(-360 <= a <= 360 for a in v):
+            raise ValueError("angle hors bornes")
+        return v
+
+
 class PrintItem(_In):
     type: Literal["print"]
     name: str = Field(min_length=1, max_length=255)
     geometry: Geometry
     options: PrintOptions
     qty: Qty
+    transform: Transform = Field(default_factory=Transform)
 
     @field_validator("name")
     @classmethod
@@ -80,8 +96,45 @@ class PrintItem(_In):
 OrderItem = Annotated[ProductItem | PrintItem, Field(discriminator="type")]
 
 
+DeliveryMode = Literal["pickup", "shipping"]
+
+
+class DeliveryChoice(_In):
+    mode: DeliveryMode
+
+
+class Address(_In):
+    """Adresse de livraison : demandée pour un envoi seulement. Donnée personnelle."""
+    name: str = Field(min_length=1, max_length=120)
+    line1: str = Field(min_length=1, max_length=200)
+    line2: str = Field(default="", max_length=200)
+    postcode: str = Field(pattern=r"^[A-Za-z0-9 -]{2,16}$")
+    city: str = Field(min_length=1, max_length=80)
+    country: str = Field(default="FR", pattern=r"^[A-Z]{2}$")
+
+    @field_validator("name", "line1", "line2", "city", "postcode")
+    @classmethod
+    def clean(cls, v: str) -> str:
+        return _CONTROL.sub("", v).strip()
+
+
+class Delivery(DeliveryChoice):
+    address: Address | None = None
+
+    @model_validator(mode="after")
+    def address_when_shipping(self):
+        if self.mode == "shipping" and (self.address is None or not self.address.name or not self.address.line1
+                                        or not self.address.city):
+            raise ValueError("adresse de livraison requise pour un envoi")
+        if self.mode == "pickup":
+            self.address = None          # un retrait ne garde aucune adresse
+        return self
+
+
 class OrderRequest(_In):
     items: list[OrderItem] = Field(min_length=1, max_length=MAX_LINES)
+    # Pour le chiffrage : mode de livraison seulement (pas d'adresse). Absent : retrait à l'atelier.
+    delivery: DeliveryChoice | None = None
 
 
 class Contact(_In):
@@ -108,6 +161,7 @@ class Contact(_In):
 class OrderCreateRequest(OrderRequest):
     """Passer commande : le panier, plus de quoi recontacter le client (le devis, lui, reste anonyme)."""
     contact: Contact
+    delivery: Delivery = Field(default_factory=lambda: Delivery(mode="pickup"))
 
 
 # ── Sorties ────────────────────────────────────────────────────────────────
@@ -123,6 +177,7 @@ class PrintEstimate(_Out):
     discount: float
     unit_cents: int
     total_cents: int
+    lead_days: int = 0         # délai estimé, en jours ouvrés
 
 
 class OrderLineOut(_Out):
@@ -136,9 +191,24 @@ class OrderLineOut(_Out):
     verified: bool
 
 
+class VatOut(_Out):
+    mode: str
+    rate: float
+    ht_cents: int
+    vat_cents: int
+    ttc_cents: int
+    mention: str
+
+
 class OrderQuote(_Out):
     lines: list[OrderLineOut]
-    total_cents: int
+    items_cents: int           # articles, TTC
+    delivery_mode: str
+    shipping_cents: int        # frais d'envoi, TTC (0 pour un retrait)
+    weight_grams: int          # poids estimé de la commande
+    total_cents: int           # articles + envoi, TTC : le montant à payer
+    vat: VatOut
+    lead_days: int             # délai estimé, en jours ouvrés
     currency: Literal["EUR"] = "EUR"
     needs_review: bool
 
@@ -146,6 +216,63 @@ class OrderQuote(_Out):
 class OrderCreated(OrderQuote):
     id: str
     status: str
+    # Jeton d'envoi des fichiers 3D de la commande, remis une seule fois (None : rien à envoyer).
+    upload_token: str | None = None
+    # Jeton de la page de suivi (/suivi/<jeton>) : à garder, il permet de voir la commande.
+    tracking_token: str
+
+
+class TrackingEvent(_Out):
+    status: str
+    label: str
+    at: datetime
+
+
+class TrackingOut(_Out):
+    """Page de suivi publique : état, lignes et total. Jamais l'e-mail, le nom ni la note interne."""
+    number: str
+    status: str
+    label: str
+    created_at: datetime
+    lines: list[OrderLineOut]
+    total_cents: int
+    currency: str
+    tracking_number: str
+    history: list[TrackingEvent]
+    delivery_mode: str
+    shipping_cents: int
+    vat_cents: int
+    invoice: bool              # facture disponible (commande payée)
+    can_pay: bool              # paiement en ligne possible maintenant
+
+
+class PayIn(_In):
+    token: str = Field(pattern=r"^[A-Za-z0-9_-]{20,64}$")      # jeton de suivi : preuve que c'est le client
+
+
+class PayOut(_Out):
+    url: str
+
+
+class Party(_Out):
+    name: str
+    address: str
+    siret: str = ""
+    vat_number: str = ""
+
+
+class InvoiceOut(_Out):
+    number: str
+    date: datetime
+    order: str
+    seller: Party
+    customer: Party
+    lines: list[OrderLineOut]
+    delivery_mode: str
+    shipping_cents: int
+    vat: VatOut
+    total_cents: int
+    currency: str
 
 
 class TechnologyOut(_Out):
@@ -160,6 +287,10 @@ class MaterialOut(_Out):  # le prix au kilo reste interne
     name: str
     density: float
     note: str
+    uses: str
+    strength: str
+    heat: str
+    look: str
 
 
 class QualityOut(_Out):
@@ -183,7 +314,45 @@ class ProductOut(_Out):
     description: str
 
 
+class SaleOut(_Out):
+    lead_days: int
+    pickup: bool
+    shipping: bool
+    free_shipping_over_cents: int
+    vat_mode: str
+    vat_rate: float
+    payment_enabled: bool
+
+
+class PhotoOut(_Out):
+    id: int
+    url: str
+    alt: str
+    caption: str
+    material: str
+
+
+class SiteOut(_Out):
+    about: str
+    contact_email: str
+    contact_phone: str
+    contact_address: str
+    seller_name: str
+    pages: dict[str, bool]     # page légale → complétée par le gérant ?
+
+
+class PageOut(_Out):
+    slug: str
+    title: str
+    content: str
+    complete: bool
+    sections: list[str]        # rubriques du gabarit, si la page n'est pas encore rédigée
+
+
 class ConfigOut(_Out):
+    site: SiteOut
+    gallery: list[PhotoOut]
+    sale: SaleOut
     bed: tuple[float, float, float]
     min_unit_cents: int
     technologies: list[TechnologyOut]

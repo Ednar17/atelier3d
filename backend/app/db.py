@@ -4,18 +4,29 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from .models import Base, Color, Material, PricingRules, Product, Quality
+from .models import Base, Color, Material, Order, PricingRules, PrinterSettings, Product, Quality, ShopSettings
 from .pricing import cents
-from .workshop import PRICING
+from .shop import DEFAULTS as SHOP_DEFAULTS
+from .tracking import new_tracking_token
+from .workshop import PRICING, PRINTER
 
 # Données de départ (exemples à ajuster). Insérées uniquement si la base est vide.
 SEED = {
     Material: [
-        dict(id="pla", name="PLA", density=1.24, price_per_kg_cents=2500, note="Standard, rigide, idéal pour la plupart des pièces"),
-        dict(id="petg", name="PETG", density=1.27, price_per_kg_cents=2800, note="Plus résistant, tient l’humidité et la chaleur modérée"),
-        dict(id="abs", name="ABS", density=1.04, price_per_kg_cents=3000, note="Résiste à la chaleur, pièces techniques"),
-        dict(id="asa", name="ASA", density=1.07, price_per_kg_cents=3500, note="Usage extérieur, résiste aux UV"),
-        dict(id="tpu", name="TPU", density=1.21, price_per_kg_cents=4200, speed_factor=0.5, note="Souple, type caoutchouc"),
+        dict(id="pla", name="PLA", density=1.24, price_per_kg_cents=2500, note="Standard, rigide, idéal pour la plupart des pièces",
+             uses="Prototypes, objets décoratifs, maquettes", strength="Rigide, cassant en cas de choc",
+             heat="Se déforme vers 55 °C : à éviter en plein soleil ou en voiture", look="Mat à satiné, couleurs vives"),
+        dict(id="petg", name="PETG", density=1.27, price_per_kg_cents=2800, note="Plus résistant, tient l’humidité et la chaleur modérée",
+             uses="Pièces fonctionnelles, contenants, supports", strength="Solide et un peu souple, résiste aux chocs",
+             heat="Tient jusque vers 75 °C", look="Brillant"),
+        dict(id="abs", name="ABS", density=1.04, price_per_kg_cents=3000, note="Résiste à la chaleur, pièces techniques",
+             uses="Pièces techniques, boîtiers", strength="Robuste, se ponce et se colle", heat="Tient jusque vers 95 °C",
+             look="Mat"),
+        dict(id="asa", name="ASA", density=1.07, price_per_kg_cents=3500, note="Usage extérieur, résiste aux UV",
+             uses="Pièces d’extérieur", strength="Robuste", heat="Tient jusque vers 95 °C, ne jaunit pas au soleil", look="Mat"),
+        dict(id="tpu", name="TPU", density=1.21, price_per_kg_cents=4200, speed_factor=0.5, note="Souple, type caoutchouc",
+             uses="Joints, coques, pièces qui plient", strength="Souple, très résistant à l’usure", heat="Tient jusque vers 60 °C",
+             look="Mat, toucher caoutchouc"),
     ],
     Quality: [
         dict(id="standard", label="Standard — 0,20 mm", layer=0.20),
@@ -54,16 +65,59 @@ def make_engine(url: str) -> Engine:
 
 
 # Ajouts de schéma pour les bases créées par une version antérieure. `create_all` crée les tables
-# manquantes mais ne touche jamais une table existante : chaque ajout est donc rejoué ici, et
+# manquantes (ainsi `printer_settings`, remplie dans init_db) mais ne touche jamais une table existante : chaque ajout est donc rejoué ici, et
 # seulement s'il manque. Pour une évolution plus lourde (renommage, changement de type), passer
 # à un outil de migration dédié (Alembic).
 # Chaque ajout est une requête écrite en toutes lettres : aucun texte n'y est assemblé à l'exécution.
 ADDED_COLUMNS = (
     ("orders", "customer_email", text("ALTER TABLE orders ADD COLUMN customer_email VARCHAR(254) NOT NULL DEFAULT ''")),
     ("orders", "customer_name", text("ALTER TABLE orders ADD COLUMN customer_name VARCHAR(120) NOT NULL DEFAULT ''")),
+    ("orders", "upload_token", text("ALTER TABLE orders ADD COLUMN upload_token VARCHAR(64) NOT NULL DEFAULT ''")),
+    ("orders", "upload_expires", text("ALTER TABLE orders ADD COLUMN upload_expires INTEGER NOT NULL DEFAULT 0")),
+    ("order_lines", "file_key", text("ALTER TABLE order_lines ADD COLUMN file_key VARCHAR(64) NOT NULL DEFAULT ''")),
+    ("order_lines", "file_name", text("ALTER TABLE order_lines ADD COLUMN file_name VARCHAR(120) NOT NULL DEFAULT ''")),
+    ("orders", "tracking_token", text("ALTER TABLE orders ADD COLUMN tracking_token VARCHAR(64) NOT NULL DEFAULT ''")),
+    ("orders", "note", text("ALTER TABLE orders ADD COLUMN note VARCHAR(1000) NOT NULL DEFAULT ''")),
+    ("orders", "tracking_number", text("ALTER TABLE orders ADD COLUMN tracking_number VARCHAR(100) NOT NULL DEFAULT ''")),
+    ("products", "weight_grams", text("ALTER TABLE products ADD COLUMN weight_grams INTEGER NOT NULL DEFAULT 100")),
+    ("orders", "delivery_mode", text("ALTER TABLE orders ADD COLUMN delivery_mode VARCHAR(10) NOT NULL DEFAULT 'pickup'")),
+    ("orders", "shipping_cents", text("ALTER TABLE orders ADD COLUMN shipping_cents INTEGER NOT NULL DEFAULT 0")),
+    ("orders", "ship_name", text("ALTER TABLE orders ADD COLUMN ship_name VARCHAR(120) NOT NULL DEFAULT ''")),
+    ("orders", "ship_address", text("ALTER TABLE orders ADD COLUMN ship_address VARCHAR(420) NOT NULL DEFAULT ''")),
+    ("orders", "ship_postcode", text("ALTER TABLE orders ADD COLUMN ship_postcode VARCHAR(16) NOT NULL DEFAULT ''")),
+    ("orders", "ship_city", text("ALTER TABLE orders ADD COLUMN ship_city VARCHAR(80) NOT NULL DEFAULT ''")),
+    ("orders", "ship_country", text("ALTER TABLE orders ADD COLUMN ship_country VARCHAR(2) NOT NULL DEFAULT ''")),
+    ("orders", "vat_mode", text("ALTER TABLE orders ADD COLUMN vat_mode VARCHAR(10) NOT NULL DEFAULT 'franchise'")),
+    ("orders", "vat_rate", text("ALTER TABLE orders ADD COLUMN vat_rate FLOAT NOT NULL DEFAULT 0")),
+    ("orders", "vat_cents", text("ALTER TABLE orders ADD COLUMN vat_cents INTEGER NOT NULL DEFAULT 0")),
+    ("orders", "invoice_number", text("ALTER TABLE orders ADD COLUMN invoice_number INTEGER")),
+    ("orders", "invoice_date", text("ALTER TABLE orders ADD COLUMN invoice_date TIMESTAMP WITH TIME ZONE")),
+    ("orders", "invoice_seller", text("ALTER TABLE orders ADD COLUMN invoice_seller JSON")),
+    ("orders", "payment_ref", text("ALTER TABLE orders ADD COLUMN payment_ref VARCHAR(255) NOT NULL DEFAULT ''")),
+    ("materials", "uses", text("ALTER TABLE materials ADD COLUMN uses VARCHAR(200) NOT NULL DEFAULT ''")),
+    ("materials", "strength", text("ALTER TABLE materials ADD COLUMN strength VARCHAR(200) NOT NULL DEFAULT ''")),
+    ("materials", "heat", text("ALTER TABLE materials ADD COLUMN heat VARCHAR(200) NOT NULL DEFAULT ''")),
+    ("materials", "look", text("ALTER TABLE materials ADD COLUMN look VARCHAR(200) NOT NULL DEFAULT ''")),
+    ("shop_settings", "lead_days", text("ALTER TABLE shop_settings ADD COLUMN lead_days INTEGER NOT NULL DEFAULT 3")),
+    ("shop_settings", "lead_hours_per_day", text("ALTER TABLE shop_settings ADD COLUMN lead_hours_per_day INTEGER NOT NULL DEFAULT 8")),
+    ("orders", "lead_days", text("ALTER TABLE orders ADD COLUMN lead_days INTEGER NOT NULL DEFAULT 0")),
+    ("printer_settings", "price_tolerance", text("ALTER TABLE printer_settings ADD COLUMN price_tolerance FLOAT NOT NULL DEFAULT 15")),
+    ("orders", "price_to_confirm", text("ALTER TABLE orders ADD COLUMN price_to_confirm BOOLEAN NOT NULL DEFAULT FALSE")),
+    ("order_lines", "slice_status", text("ALTER TABLE order_lines ADD COLUMN slice_status VARCHAR(12) NOT NULL DEFAULT ''")),
+    ("order_lines", "slice_message", text("ALTER TABLE order_lines ADD COLUMN slice_message VARCHAR(300) NOT NULL DEFAULT ''")),
+    ("order_lines", "firm_unit_cents", text("ALTER TABLE order_lines ADD COLUMN firm_unit_cents INTEGER")),
+    ("order_lines", "firm_total_cents", text("ALTER TABLE order_lines ADD COLUMN firm_total_cents INTEGER")),
+    ("order_lines", "slice_seconds", text("ALTER TABLE order_lines ADD COLUMN slice_seconds FLOAT")),
+    ("order_lines", "slice_grams", text("ALTER TABLE order_lines ADD COLUMN slice_grams FLOAT")),
+    ("order_lines", "engine_version", text("ALTER TABLE order_lines ADD COLUMN engine_version VARCHAR(120) NOT NULL DEFAULT ''")),
+    ("order_lines", "gcode_key", text("ALTER TABLE order_lines ADD COLUMN gcode_key VARCHAR(64) NOT NULL DEFAULT ''")),
+    ("order_lines", "file_size", text("ALTER TABLE order_lines ADD COLUMN file_size INTEGER NOT NULL DEFAULT 0")),
 )
 ADDED_INDEXES = (
     text("CREATE INDEX IF NOT EXISTS ix_orders_created_at ON orders (created_at)"),
+    text("CREATE INDEX IF NOT EXISTS ix_orders_tracking_token ON orders (tracking_token)"),
+    # Un numéro de facture ne sert qu'une fois.
+    text("CREATE UNIQUE INDEX IF NOT EXISTS ux_orders_invoice_number ON orders (invoice_number)"),
 )
 
 
@@ -99,5 +153,18 @@ def init_db(engine: Engine) -> sessionmaker[Session]:
                 min_unit_cents=cents(PRICING.min_unit_price),
                 waste_factor=PRICING.waste_factor,
                 discounts=[list(tier) for tier in PRICING.discounts],
+            ))
+        # Commandes d'avant le suivi : chacune reçoit son jeton de page de suivi.
+        for order in session.scalars(select(Order).where(Order.tracking_token == "")):
+            order.tracking_token = new_tracking_token()
+        if session.get(ShopSettings, 1) is None:
+            session.add(ShopSettings(id=1, **SHOP_DEFAULTS))
+        if session.get(PrinterSettings, 1) is None:
+            x, y, z = PRINTER.bed
+            session.add(PrinterSettings(
+                id=1, bed_x=x, bed_y=y, bed_z=z, line_width=PRINTER.line_width, walls=PRINTER.walls,
+                avg_speed=PRINTER.avg_speed, layer_overhead=PRINTER.layer_overhead, warmup=PRINTER.warmup,
+                support_density=PRINTER.support_density, time_factor=PRINTER.time_factor,
+                price_tolerance=PRINTER.price_tolerance,
             ))
     return factory

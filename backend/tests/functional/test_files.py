@@ -1,0 +1,256 @@
+"""Envoi du fichier 3D d'origine à la commande, téléchargement et effacement par le gérant."""
+import asyncio
+import os
+from pathlib import Path
+
+import pytest
+from sqlalchemy.orm import Session
+
+from app.files import FileStore, TooLarge, clean_name, extension
+from app.models import Order
+from tests.conftest import CONTACT, make_client
+from tests.functional.test_admin import PASSWORD, admin_client
+
+STL = b"solid cube\nendsolid cube\n" * 10
+OCTETS = {"content-type": "application/octet-stream"}
+
+
+def order_with(client, *items):
+    r = client.post("/api/orders", json={"contact": CONTACT, "items": list(items)})
+    assert r.status_code == 201
+    return r.json()
+
+
+def send(client, order, index=1, name="cube.stl", body=STL, token=None, headers=None):
+    token = order["uploadToken"] if token is None else token
+    return client.put(f"/api/orders/{order['id']}/files/{index}", params={"name": name}, content=body,
+                      headers={**OCTETS, "x-upload-token": token, **(headers or {})})
+
+
+def stored(client):
+    return sorted(os.listdir(client.app.state.files.directory))
+
+
+def lines_of(client, order_id):
+    with Session(client.app.state.engine) as s:
+        return [(line.type, line.file_name, line.file_size, line.file_key)
+                for line in sorted(s.get(Order, order_id).lines, key=lambda line: line.id)]
+
+
+@pytest.fixture
+def admin():
+    client = admin_client()
+    assert client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD}).status_code == 204
+    return client
+
+
+# ── Envoi ──────────────────────────────────────────────────────────────────
+def test_une_commande_sans_impression_n_ouvre_aucun_envoi(client, product_item):
+    assert order_with(client, product_item)["uploadToken"] is None
+
+
+def test_le_fichier_est_stocke_sous_un_nom_tire_par_le_serveur(client, product_item, print_item):
+    order = order_with(client, product_item, print_item)
+    assert len(order["uploadToken"]) >= 40
+    assert send(client, order, name="../../etc/Pièce:finale.STL").status_code == 204
+    (key,) = stored(client)
+    assert key.endswith(".stl") and len(key) == 36 and "Pi" not in key          # rien du nom du client
+    assert (client.app.state.files.directory / key).read_bytes() == STL
+    assert lines_of(client, order["id"])[1] == ("print", "_.._etc_Pièce_finale.STL", len(STL), key)
+    with Session(client.app.state.engine) as s:
+        assert s.get(Order, order["id"]).upload_token == ""                    # tout est reçu : jeton fermé
+    assert send(client, order).status_code == 403                               # usage unique
+
+
+def test_le_jeton_n_est_garde_qu_en_empreinte(client, print_item):
+    order = order_with(client, print_item)
+    with Session(client.app.state.engine) as s:
+        assert order["uploadToken"] not in s.get(Order, order["id"]).upload_token
+
+
+def test_plusieurs_lignes_chacune_son_fichier(client, print_item):
+    other = {**print_item, "name": "support.obj", "qty": 2}
+    order = order_with(client, print_item, other)
+    assert send(client, order, index=1, name="support.obj", body=b"v 0 0 0\n").status_code == 204
+    assert send(client, order, index=1, name="support.obj").status_code == 409  # déjà reçu
+    assert send(client, order, index=0, name="cube.3mf").status_code == 204
+    assert len(stored(client)) == 2
+
+
+@pytest.mark.parametrize("token", ["", "faux", "x" * 129])
+def test_pas_d_envoi_sans_le_bon_jeton(client, print_item, token):
+    order = order_with(client, print_item)
+    assert send(client, order, index=0, token=token).status_code in (403, 422)
+    assert stored(client) == []
+
+
+def test_pas_d_envoi_sur_une_commande_inconnue_ou_apres_le_delai(client, print_item):
+    order = order_with(client, print_item)
+    unknown = {**order, "id": "00000000-0000-4000-8000-000000000000"}
+    assert send(client, unknown, index=0).json() == {"error": "Envoi non autorisé."}
+    with Session(client.app.state.engine) as s:
+        s.get(Order, order["id"]).upload_expires = 0
+        s.commit()
+    assert send(client, order, index=0).status_code == 403
+    assert stored(client) == []
+
+
+@pytest.mark.parametrize("name", ["cube.exe", "cube", "cube.stl.html", "cube.stl.zip"])
+def test_extensions_refusees(client, print_item, name):
+    order = order_with(client, print_item)
+    r = send(client, order, index=0, name=name)
+    assert r.status_code == 422 and r.json()["field"] == "name"
+    assert stored(client) == []
+
+
+def test_ligne_inexistante_ou_produit_de_la_boutique(client, product_item, print_item):
+    order = order_with(client, product_item, print_item)
+    assert send(client, order, index=0).status_code == 409                      # ligne de la boutique
+    assert send(client, order, index=2).status_code == 404
+    assert send(client, order, index=50).status_code == 422
+
+
+def test_seul_le_contenu_brut_est_accepte_depuis_le_site(client, print_item):
+    order = order_with(client, print_item)
+    assert send(client, order, index=0, headers={"content-type": "multipart/form-data"}).status_code == 415
+    assert send(client, order, index=0, headers={"origin": "https://pirate.example"}).status_code == 403
+    assert stored(client) == []
+
+
+def test_fichier_trop_volumineux_refuse_sans_rien_laisser(print_item):
+    client = make_client(upload_max_mb=1 / 1024)                                  # 1 Ko
+    order = order_with(client, print_item)
+    assert send(client, order, index=0, body=b"x" * 2048).status_code == 413     # mesuré à la réception
+    assert send(client, order, index=0, body=b"x" * 80_000).status_code == 413   # refusé dès l'annonce
+    assert stored(client) == []
+    assert send(client, order, index=0, body=b"x" * 1024).status_code == 204     # la limite elle-même passe
+
+
+def test_les_autres_routes_gardent_la_petite_limite(client, product_item):
+    r = client.post("/api/orders", content=b"x" * 70_000, headers={"content-type": "application/json"})
+    assert r.status_code == 413
+
+
+def test_les_envois_sont_limites_en_debit(print_item):
+    client = make_client(upload_limit_per_minute=2)
+    order = order_with(client, print_item)
+    codes = [send(client, order, index=0, name="x.exe").status_code for _ in range(3)]
+    assert codes == [422, 422, 429]
+
+
+def test_un_enregistrement_rate_ne_laisse_pas_de_fichier(client, print_item, monkeypatch):
+    order = order_with(client, print_item)
+
+    def failing_commit(self):
+        raise RuntimeError("base injoignable")
+
+    monkeypatch.setattr(Session, "commit", failing_commit)
+    assert send(client, order, index=0).status_code == 500
+    monkeypatch.undo()
+    assert stored(client) == [] and lines_of(client, order["id"])[0][3] == ""
+    assert send(client, order, index=0).status_code == 204                      # le client peut réessayer
+
+
+def test_aucune_route_publique_ne_sert_les_fichiers(client, print_item):
+    order = order_with(client, print_item)
+    send(client, order, index=0)
+    (key,) = stored(client)
+    for path in (f"/{key}", f"/data/fichiers/{key}", f"/api/files/{key}", f"/api/orders/{order['id']}/files/0"):
+        assert STL not in client.get(path).content
+
+
+# ── Administration ─────────────────────────────────────────────────────────
+def test_le_gerant_voit_et_telecharge_le_fichier(admin, product_item, print_item):
+    order = order_with(admin, product_item, print_item, {**print_item, "name": "sans-fichier.stl"})
+    send(admin, order, index=1, name="Équerre v2.STL")
+    lines = admin.get("/api/admin/orders").json()["orders"][0]["lines"]
+    assert [(line["hasFile"], line["fileName"]) for line in lines] == [
+        (False, ""), (True, "Équerre v2.STL"), (False, "")]                   # la 3e : fichier à demander
+    r = admin.get(f"/api/admin/orders/{order['id']}/files/{lines[1]['id']}")
+    assert r.status_code == 200 and r.content == STL
+    assert r.headers["content-type"] == "application/octet-stream"
+    assert r.headers["content-disposition"].startswith("attachment;")
+    assert "%C3%89querre%20v2.STL" in r.headers["content-disposition"]
+    assert r.headers["cache-control"] == "no-store" and r.headers["x-content-type-options"] == "nosniff"
+    for line_id in (lines[0]["id"], lines[2]["id"], 9999):
+        assert admin.get(f"/api/admin/orders/{order['id']}/files/{line_id}").status_code == 404
+    other = order_with(admin, print_item)
+    assert admin.get(f"/api/admin/orders/{other['id']}/files/{lines[1]['id']}").status_code == 404
+
+
+def test_le_telechargement_exige_une_session(admin, print_item):
+    order = order_with(admin, print_item)
+    send(admin, order, index=0)
+    line_id = admin.get("/api/admin/orders").json()["orders"][0]["lines"][0]["id"]
+    admin.post("/api/admin/logout")
+    r = admin.get(f"/api/admin/orders/{order['id']}/files/{line_id}")
+    assert r.status_code == 401 and STL not in r.content
+
+
+def test_fichier_disparu_du_disque(admin, print_item):
+    order = order_with(admin, print_item)
+    send(admin, order, index=0)
+    for key in stored(admin):
+        os.remove(admin.app.state.files.directory / key)
+    line_id = admin.get("/api/admin/orders").json()["orders"][0]["lines"][0]["id"]
+    assert admin.get(f"/api/admin/orders/{order['id']}/files/{line_id}").status_code == 404
+
+
+def test_supprimer_la_commande_efface_ses_fichiers(admin, print_item):
+    kept, deleted = order_with(admin, print_item), order_with(admin, print_item)
+    send(admin, kept, index=0)
+    send(admin, deleted, index=0)
+    assert len(stored(admin)) == 2
+    assert admin.delete(f"/api/admin/orders/{deleted['id']}").status_code == 204
+    assert len(stored(admin)) == 1
+    assert lines_of(admin, kept["id"])[0][3] == stored(admin)[0]
+
+
+def test_une_suppression_annulee_garde_les_fichiers(admin, print_item, monkeypatch):
+    order = order_with(admin, print_item)
+    send(admin, order, index=0)
+
+    def failing_commit(self):
+        raise RuntimeError("base injoignable")
+
+    monkeypatch.setattr(Session, "commit", failing_commit)
+    assert admin.delete(f"/api/admin/orders/{order['id']}").status_code == 500
+    assert len(stored(admin)) == 1
+
+
+# ── Stockage (unitaire) ────────────────────────────────────────────────────
+def test_extensions_et_noms():
+    assert [extension(n) for n in ("a.STL", "a.stp", "a.step", "a.3mf", "a.obj", "a.zip", "stl")] == \
+        ["stl", "stp", "step", "3mf", "obj", None, None]
+    assert clean_name('a/b\\c:d*e?"f<g>h|i\x00.stl') == "a_b_c_d_e__f_g_h_i_.stl"
+    assert clean_name(" ... ") == "piece" and len(clean_name("x" * 300 + ".stl")) == 120
+
+
+def test_le_stockage_n_ouvre_que_ses_propres_cles(tmp_path):
+    store = FileStore(tmp_path / "fichiers", 10)
+    (tmp_path / "secret.txt").write_text("x")
+    for key in ("../secret.txt", "secret.txt", "", "0" * 32 + ".exe", "0" * 32 + ".stl"):
+        assert store.path(key) is None
+        store.delete(key)                                                       # sans effet ni erreur
+    assert (tmp_path / "secret.txt").exists()
+
+
+def test_le_stockage_refuse_un_flux_trop_long(tmp_path):
+    store = FileStore(tmp_path, 10)
+
+    async def chunks():
+        yield b"12345"
+        yield b"678901"
+
+    with pytest.raises(TooLarge):
+        asyncio.run(store.save(chunks(), "stl"))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_un_effacement_impossible_est_journalise(tmp_path, caplog):
+    store = FileStore(tmp_path, 10)
+    key = "a" * 32 + ".stl"
+    (tmp_path / key).mkdir()                                                    # un dossier : effacement impossible
+    store.delete(key)
+    assert "impossible à effacer" in caplog.text
+    assert Path(tmp_path / key).exists()

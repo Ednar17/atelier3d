@@ -79,18 +79,46 @@ while [ "$demander" = oui ]; do
   demander=non
 done
 
-# 6. Écriture des réglages (fichier .env, à ne jamais partager)
-autres="$( [ -f .env ] && grep -v '^#' .env | grep -v '^POSTGRES_PASSWORD=\|^ADMIN_PASSWORD_HASH=\|^ADMIN_USERNAME=' || true )"
+# 6. Nom de domaine (facultatif) : s'il est donné, un proxy HTTPS (Caddy) obtient seul le certificat
+# et le site n'est plus joignable que par lui. Sans réponse, le site reste local, comme avant.
+# Installation automatisée : ATELIER3D_DOMAIN (vide = site local), aucune question.
+DOMAINE="$(valeur DOMAIN)"
+if [ -n "${ATELIER3D_DOMAIN+x}" ]; then
+  DOMAINE="$ATELIER3D_DOMAIN"
+elif [ -z "${ATELIER3D_ADMIN_PASSWORD:-}" ]; then
+  while true; do
+    printf "Nom de domaine pour ouvrir le site sur Internet en HTTPS (Entrée pour « %s », « aucun » pour un site local) : " "${DOMAINE:-aucun}"
+    read -r saisi
+    case "$saisi" in
+      "") break ;;
+      aucun) DOMAINE=""; break ;;
+      *.*) case "$saisi" in *[!A-Za-z0-9.-]*) echo "Nom de domaine invalide (ex. : atelier.mondomaine.fr)." ;; *) DOMAINE="$saisi"; break ;; esac ;;
+      *) echo "Nom de domaine invalide (ex. : atelier.mondomaine.fr)." ;;
+    esac
+  done
+fi
+mkdir -p sauvegardes                     # sauvegardes automatiques de chaque nuit (voir LISEZMOI.md)
+
+# 7. Écriture des réglages (fichier .env, à ne jamais partager)
+filtre='^POSTGRES_PASSWORD=\|^ADMIN_PASSWORD_HASH=\|^ADMIN_USERNAME=\|^DOMAIN=\|^COMPOSE_FILE=\|^COMPOSE_PATH_SEPARATOR='
+[ -z "$DOMAINE" ] || filtre="$filtre\\|^PUBLIC_URL="
+autres="$( [ -f .env ] && grep -v '^#' .env | grep -v "$filtre" || true )"
 umask 077
 {
   echo "# Réglages d'Atelier 3D, créés par installer.sh. Ne partagez jamais ce fichier."
   echo "ADMIN_PASSWORD_HASH=$ADMIN"
   echo "ADMIN_USERNAME=$IDENTIFIANT"
   echo "POSTGRES_PASSWORD=$BASE"
+  if [ -n "$DOMAINE" ]; then
+    echo "DOMAIN=$DOMAINE"
+    echo "PUBLIC_URL=https://$DOMAINE"
+    echo "COMPOSE_PATH_SEPARATOR=:"
+    echo "COMPOSE_FILE=docker-compose.yml:docker-compose.https.yml"
+  fi
   [ -z "$autres" ] || printf '%s\n' "$autres"
 } > .env
 
-# 7. Démarrage
+# 8. Démarrage
 echo "Démarrage du site..."
 docker compose up -d --wait || arret "Le site n'a pas démarré. Lancez « docker compose logs web » dans ce dossier pour voir pourquoi."
 
@@ -99,11 +127,14 @@ docker compose up -d --wait || arret "Le site n'a pas démarré. Lancez « docke
 [ "$remise_a_zero" = non ] || docker compose exec -T db psql -q -U atelier3d -d atelier3d -c "DELETE FROM admin_account" >/dev/null 2>&1 || true
 
 PORT="$(valeur PORT)"; PORT="${PORT:-8000}"
+ADRESSE="http://localhost:$PORT"
+[ -z "$DOMAINE" ] || ADRESSE="https://$DOMAINE"
 cat <<FIN
 
 Atelier 3D est installé et démarré.
-  Le site           : http://localhost:$PORT
-  L'administration  : http://localhost:$PORT/admin
+  Le site           : $ADRESSE
+  L'administration  : $ADRESSE/admin
+  Sauvegardes       : chaque nuit dans le dossier « sauvegardes » (7 quotidiennes, 4 hebdomadaires)
   Identifiant       : $IDENTIFIANT (modifiable ensuite dans l'onglet Compte)
 
 Il redémarre tout seul avec la machine (tant que Docker se lance au démarrage).

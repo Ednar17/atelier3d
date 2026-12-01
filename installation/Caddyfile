@@ -1,0 +1,12 @@
+# Proxy HTTPS d'Atelier 3D (profil activé par DOMAIN dans .env, voir LISEZMOI.md).
+# Caddy obtient et renouvelle seul le certificat, et redirige HTTP vers HTTPS.
+# HSTS est posé par le site lui-même (TRUST_PROXY=1 + requête arrivée en HTTPS) : seulement dans ce mode.
+{$DOMAIN} {
+	import tls-{$CADDY_TLS:auto}.caddy
+	encode zstd gzip
+	reverse_proxy web:8000
+	log {
+		output stdout
+		format console
+	}
+}

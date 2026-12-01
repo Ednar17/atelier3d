@@ -1,10 +1,18 @@
 """Chiffrage et enregistrement des commandes : le serveur fait seul autorité sur les montants."""
+import hashlib
+import hmac
+import secrets
+from dataclasses import asdict
+
 from sqlalchemy.orm import Session
 
 from .catalog import Catalog
 from .models import Order, OrderLine
 from .pricing import Estimate, estimate_fdm
-from .schemas import Geometry, OrderCreateRequest, OrderLineOut, OrderQuote, OrderRequest, PrintItem, PrintOptions, ProductItem
+from .tracking import new_tracking_token, record
+from .shop import shipping_fee, vat_breakdown
+from .vitrine import lead_days
+from .schemas import VatOut, Geometry, OrderCreateRequest, OrderLineOut, OrderQuote, OrderRequest, PrintItem, PrintOptions, ProductItem
 
 
 class OrderError(Exception):
@@ -24,7 +32,17 @@ def _pick(catalog: Catalog, kind: str, item_id: str, field: str):
     return found
 
 
+def _fits(catalog: Catalog, geometry: Geometry, at: str) -> None:
+    # Le plateau se règle dans l'administration : la pièce est comparée à la machine du moment.
+    printer = catalog.printer
+    for name, field, limit in (("height", "height", printer.bed[2]), ("volume", "volume", printer.volume),
+                               ("support_volume", "supportVolume", printer.volume)):
+        if getattr(geometry, name) > limit:
+            raise OrderError("La pièce ne tient pas sur le plateau de la machine.", f"{at}geometry.{field}")
+
+
 def estimate_print(catalog: Catalog, geometry: Geometry, options: PrintOptions, qty: int, at: str = "") -> Estimate:
+    _fits(catalog, geometry, at)
     material = _pick(catalog, "materials", options.material, f"{at}options.material")
     quality = _pick(catalog, "qualities", options.quality, f"{at}options.quality")
     _pick(catalog, "colors", options.color, f"{at}options.color")
@@ -32,19 +50,19 @@ def estimate_print(catalog: Catalog, geometry: Geometry, options: PrintOptions, 
         volume=geometry.volume, area=geometry.area, height=geometry.height,
         support_volume=geometry.support_volume, material=material, layer=quality.layer,
         infill=options.infill, qty=qty, with_supports=options.with_supports,
-        pricing=catalog.pricing,
+        printer=catalog.printer, pricing=catalog.pricing,
     )
 
 
-def _product_line(catalog: Catalog, item: ProductItem, at: str) -> OrderLineOut:
+def _product_line(catalog: Catalog, item: ProductItem, at: str) -> tuple[OrderLineOut, float, float]:
     product = _pick(catalog, "products", item.id, f"{at}id")  # le catalogue ne contient que les produits actifs
     color = _pick(catalog, "colors", item.color, f"{at}color")
     return OrderLineOut(type="product", name=product.name, details=color.name, qty=item.qty,
                         unit_cents=product.price_cents, fee_cents=0,
-                        total_cents=product.price_cents * item.qty, verified=True)
+                        total_cents=product.price_cents * item.qty, verified=True), product.weight_grams * item.qty, 0.0
 
 
-def _print_line(catalog: Catalog, item: PrintItem, at: str) -> OrderLineOut:
+def _print_line(catalog: Catalog, item: PrintItem, at: str) -> tuple[OrderLineOut, float, float]:
     est = estimate_print(catalog, item.geometry, item.options, item.qty, at)
     material = catalog.find("materials", item.options.material)
     quality = catalog.find("qualities", item.options.quality)
@@ -56,18 +74,31 @@ def _print_line(catalog: Catalog, item: PrintItem, at: str) -> OrderLineOut:
         # Les mesures viennent du navigateur : avant tout encaissement réel elles doivent
         # être recalculées côté serveur à partir du fichier envoyé (voir docs/ARCHITECTURE.md).
         verified=False,
-    )
+    ), est.grams * item.qty, est.seconds * item.qty
 
 
 def quote_order(catalog: Catalog, order: OrderRequest) -> OrderQuote:
-    lines = [
+    priced = [
         _product_line(catalog, item, f"items[{i}].") if isinstance(item, ProductItem)
         else _print_line(catalog, item, f"items[{i}].")
         for i, item in enumerate(order.items)
     ]
+    lines = [line for line, _, _ in priced]
+    weight = sum(grams for _, grams, _ in priced)
+    print_seconds = sum(seconds for _, _, seconds in priced)
+    items_cents = sum(line.total_cents for line in lines)
+    shop = catalog.shop
+    mode = order.delivery.mode if order.delivery else ("pickup" if shop.pickup_enabled else "shipping")
+    if not (shop.pickup_enabled if mode == "pickup" else shop.shipping_enabled):
+        raise OrderError("Ce mode de livraison n'est pas proposé.", "delivery.mode")
+    shipping = shipping_fee(mode, weight, items_cents, flat_cents=shop.shipping_flat_cents, tiers=shop.shipping_tiers,
+                            free_over_cents=shop.free_shipping_over_cents)
+    total = items_cents + shipping
     return OrderQuote(
-        lines=lines,
-        total_cents=sum(line.total_cents for line in lines),
+        lines=lines, items_cents=items_cents, delivery_mode=mode, shipping_cents=shipping,
+        weight_grams=round(weight), total_cents=total,
+        vat=VatOut(**asdict(vat_breakdown(total, shop.vat_mode, shop.vat_rate))),
+        lead_days=lead_days(shop.lead_days, shop.lead_hours_per_day, print_seconds),
         needs_review=any(not line.verified for line in lines),
     )
 
@@ -75,12 +106,51 @@ def quote_order(catalog: Catalog, order: OrderRequest) -> OrderQuote:
 def create_order(session: Session, catalog: Catalog, request: OrderCreateRequest) -> tuple[Order, OrderQuote]:
     """Prépare la commande au prix recalculé. L'appelant valide la transaction (commit)."""
     quote = quote_order(catalog, request)
+    address = request.delivery.address
     order = Order(total_cents=quote.total_cents, currency=quote.currency, needs_review=quote.needs_review,
-                  customer_email=request.contact.email, customer_name=request.contact.name)
+                  customer_email=request.contact.email, customer_name=request.contact.name,
+                  tracking_token=new_tracking_token(), delivery_mode=quote.delivery_mode,
+                  shipping_cents=quote.shipping_cents, vat_mode=quote.vat.mode, vat_rate=quote.vat.rate,
+                  vat_cents=quote.vat.vat_cents, lead_days=quote.lead_days)
+    if address is not None:
+        order.ship_name, order.ship_postcode, order.ship_city, order.ship_country = (
+            address.name, address.postcode, address.city, address.country)
+        order.ship_address = "\n".join(part for part in (address.line1, address.line2) if part)
     order.lines = [
         OrderLine(**line.model_dump(), spec=item.model_dump(mode="json", by_alias=True))
         for line, item in zip(quote.lines, request.items, strict=True)
     ]
+    record(order, order.status or "pending_payment")
     session.add(order)
     session.flush()
     return order, quote
+
+
+# ── Envoi des fichiers 3D après la commande ────────────────────────────────
+UPLOAD_WINDOW_SECONDS = 3600   # le navigateur envoie les fichiers juste après la commande
+
+
+def _digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def open_uploads(order: Order, now: float) -> str | None:
+    """Ouvre l'envoi des fichiers d'une commande qui a des lignes « impression ». Renvoie le jeton
+    à remettre au client (seule son empreinte est gardée), ou None s'il n'y a rien à envoyer."""
+    if not any(line.type == "print" for line in order.lines):
+        return None
+    token = secrets.token_urlsafe(32)
+    order.upload_token = _digest(token)
+    order.upload_expires = int(now) + UPLOAD_WINDOW_SECONDS
+    return token
+
+
+def upload_allowed(order: Order | None, token: str, now: float) -> bool:
+    return (order is not None and bool(order.upload_token) and now < order.upload_expires
+            and hmac.compare_digest(order.upload_token, _digest(token)))
+
+
+def close_uploads_if_complete(order: Order) -> None:
+    """Une fois chaque ligne « impression » pourvue de son fichier, le jeton ne sert plus à rien."""
+    if all(line.file_key for line in order.lines if line.type == "print"):
+        order.upload_token = ""

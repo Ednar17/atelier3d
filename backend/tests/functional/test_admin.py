@@ -12,6 +12,8 @@ HASH = hash_password(PASSWORD)
 
 PRICING = {"machineHourlyCents": 250, "setupFeeCents": 300, "supportRemovalFeeCents": 150,
            "minUnitCents": 500, "wasteFactor": 1.08, "discounts": [{"minQty": 5, "rate": 0.05}]}
+PRINTER = {"bedX": 256, "bedY": 256, "bedZ": 256, "lineWidth": 0.42, "walls": 3, "avgSpeed": 55,
+           "layerOverhead": 4, "warmup": 300, "supportDensity": 0.15, "timeFactor": 1.0, "priceTolerance": 15.0}
 MATERIAL = {"name": "Nylon", "density": 1.14, "pricePerKgCents": 6000, "speedFactor": 0.8, "note": "Technique"}
 PRODUCT = {"name": "Dessous de verre", "category": "Maison", "priceCents": 700, "icon": "box",
            "description": "Lot de 4.", "active": True}
@@ -70,6 +72,7 @@ def test_toutes_les_routes_exigent_une_session(anonymous):
     assert anonymous.get("/api/admin/orders").status_code == 401
     assert anonymous.get("/api/admin/session").status_code == 401
     assert anonymous.put("/api/admin/pricing", json=PRICING).status_code == 401
+    assert anonymous.put("/api/admin/printer", json=PRINTER).status_code == 401
     for segment in ("materials", "qualities", "colors", "products"):
         assert anonymous.put(f"/api/admin/{segment}/x", json={}).status_code == 401
         assert anonymous.delete(f"/api/admin/{segment}/x").status_code == 401
@@ -143,6 +146,7 @@ def test_etat_complet_avec_les_tarifs_internes(admin):
     assert {m["id"]: m["pricePerKgCents"] for m in state["materials"]}["pla"] == 2500
     assert len(state["products"]) == 8 and all("active" in p for p in state["products"])
     assert "phone" in state["icons"]
+    assert state["printer"] == PRINTER                                # réglages d'usine copiés en base
 
 
 def test_les_commandes_sont_lues_avec_leurs_lignes_en_une_requete(admin, product_item, print_item):
@@ -193,6 +197,76 @@ def test_tarifs_invalides_refuses_sans_rien_changer(admin, change):
     before = admin.get("/api/admin/state").json()["pricing"]
     assert admin.put("/api/admin/pricing", json={**PRICING, **change}).status_code == 422
     assert admin.get("/api/admin/state").json()["pricing"] == before
+
+
+# ── Machine ────────────────────────────────────────────────────────────────
+def quote_of(client, print_item):
+    return client.post("/api/quotes/print", json={k: print_item[k] for k in ("geometry", "options", "qty")})
+
+
+def test_le_calage_de_la_duree_change_le_temps_et_le_prix_immediatement(print_item):
+    client = admin_client(catalog_ttl_seconds=60)                    # cache actif, comme en production
+    client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD})
+    before = quote_of(client, print_item).json()
+    out = client.put("/api/admin/printer", json={**PRINTER, "timeFactor": 1.2})
+    assert out.status_code == 200 and out.json() == {**PRINTER, "timeFactor": 1.2}
+    after = quote_of(client, print_item).json()                      # le cache a été vidé par l'écriture
+    assert after["seconds"] == pytest.approx(before["seconds"] * 1.2)
+    assert after["machineCents"] > before["machineCents"] and after["totalCents"] > before["totalCents"]
+    assert after["grams"] == before["grams"]                         # la matière ne bouge pas
+    assert client.get("/api/admin/state").json()["printer"]["timeFactor"] == 1.2
+
+
+def test_les_reglages_de_la_machine_changent_matiere_et_temps(admin, print_item):
+    before = quote_of(admin, print_item).json()
+    admin.put("/api/admin/printer", json={**PRINTER, "walls": 5, "avgSpeed": 110, "supportDensity": 0.3})
+    after = quote_of(admin, print_item).json()
+    assert after["grams"] > before["grams"] and after["supportGrams"] == pytest.approx(before["supportGrams"] * 2)
+
+
+def test_le_plateau_suit_le_reglage_dans_la_configuration_et_les_devis(admin, print_item):
+    assert admin.get("/api/config").json()["bed"] == [256, 256, 256]
+    print_item["geometry"]["height"] = 60
+    assert quote_of(admin, print_item).status_code == 200
+    assert admin.put("/api/admin/printer", json={**PRINTER, "bedX": 300, "bedY": 200, "bedZ": 50}).status_code == 200
+    assert admin.get("/api/config").json()["bed"] == [300, 200, 50]
+    refused = quote_of(admin, print_item)                            # la pièce de 60 mm ne tient plus
+    assert refused.status_code == 422
+    assert refused.json() == {"error": "La pièce ne tient pas sur le plateau de la machine.", "field": "geometry.height"}
+    order = admin.post("/api/orders/quote", json={"items": [print_item]})
+    assert order.status_code == 422 and order.json()["field"] == "items[0].geometry.height"
+
+
+@pytest.mark.parametrize("geometry, field", [
+    ({"volume": 2_000_000, "height": 40}, "geometry.volume"),
+    ({"supportVolume": 2_000_000}, "geometry.supportVolume"),
+])
+def test_une_piece_plus_grosse_que_le_plateau_est_refusee(admin, print_item, geometry, field):
+    admin.put("/api/admin/printer", json={**PRINTER, "bedX": 100, "bedY": 100, "bedZ": 100})   # 1 000 000 mm³
+    print_item["geometry"].update(geometry)
+    refused = quote_of(admin, print_item)
+    assert refused.status_code == 422 and refused.json()["field"] == field
+
+
+def test_un_plateau_agrandi_accepte_une_piece_plus_haute(admin, print_item):
+    print_item["geometry"]["height"] = 500
+    assert quote_of(admin, print_item).status_code == 422
+    admin.put("/api/admin/printer", json={**PRINTER, "bedZ": 600})
+    assert quote_of(admin, print_item).status_code == 200
+
+
+@pytest.mark.parametrize("change", [
+    {"bedX": 49}, {"bedZ": 1001}, {"lineWidth": 0}, {"walls": 0}, {"walls": 2.5}, {"walls": "3"},
+    {"avgSpeed": 4}, {"layerOverhead": -1}, {"warmup": 7201}, {"supportDensity": 0}, {"supportDensity": 1.5},
+    {"timeFactor": 0.4}, {"timeFactor": 3.1}, {"timeFactor": None}, {"timeFactor": "1,2"}, {"inconnu": 1},
+])
+def test_reglages_machine_invalides_refuses_sans_rien_changer(admin, change):
+    assert admin.put("/api/admin/printer", json={**PRINTER, **change}).status_code == 422
+    assert admin.get("/api/admin/state").json()["printer"] == PRINTER
+
+
+def test_reglages_machine_refuses_depuis_un_autre_site(admin):
+    assert admin.put("/api/admin/printer", json=PRINTER, headers={"origin": "https://pirate.example"}).status_code == 403
 
 
 # ── Catalogue ──────────────────────────────────────────────────────────────
@@ -281,9 +355,11 @@ def test_une_panne_pendant_l_enregistrement_ne_laisse_rien(admin, monkeypatch):
     monkeypatch.setattr(Session, "commit", failing_commit)
     assert admin.put("/api/admin/products/p", json=PRODUCT).status_code == 500
     assert admin.put("/api/admin/pricing", json={**PRICING, "minUnitCents": 9999}).status_code == 500
+    assert admin.put("/api/admin/printer", json={**PRINTER, "timeFactor": 2}).status_code == 500
     monkeypatch.undo()
     state = admin.get("/api/admin/state").json()
     assert "p" not in {p["id"] for p in state["products"]} and state["pricing"]["minUnitCents"] == 500
+    assert state["printer"]["timeFactor"] == 1.0
 
 
 def test_session_expiree_apres_la_duree_configuree():

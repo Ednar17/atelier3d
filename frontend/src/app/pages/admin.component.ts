@@ -4,16 +4,30 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { Observable } from 'rxjs';
 import { KINDS, KindDef, centsToEuros, emptyItem, errorMessage, eurosToCents, slugify, toBody, toNumber } from '../core/admin-fields';
 import { euro } from '../core/format';
-import { AdminAccount, AdminItem, AdminOrder, AdminOrders, AdminPricing, AdminService, AdminState } from '../services/admin.service';
+import { AdminAccount, AdminContent, Check, AdminItem, AdminOrder, AdminOrders, AdminPhoto, AdminPricing, AdminPrinter, AdminService, AdminShop, AdminState } from '../services/admin.service';
 import { ApiService } from '../services/api.service';
 
-type Tab = 'pricing' | 'orders' | 'account' | KindDef['kind'];
+type Tab = 'pricing' | 'printer' | 'shop' | 'vitrine' | 'launch' | 'orders' | 'account' | KindDef['kind'];
 const MIN_PASSWORD = 12;
 const PRICING_FIELDS: { key: keyof AdminPricing; id: string; label: string; hint: string }[] = [
   { key: 'machineHourlyCents', id: 'p-machine', label: 'Heure machine (€)', hint: 'Facturée au temps d’impression estimé.' },
   { key: 'setupFeeCents', id: 'p-setup', label: 'Préparation (€)', hint: 'Une fois par référence commandée.' },
   { key: 'supportRemovalFeeCents', id: 'p-support', label: 'Retrait des supports (€)', hint: 'Par pièce imprimée avec supports.' },
   { key: 'minUnitCents', id: 'p-min', label: 'Prix minimum par pièce (€)', hint: 'Plancher appliqué avant remise.' },
+];
+/** Réglages de la machine : bornes identiques à celles que le serveur vérifie. */
+const PRINTER_FIELDS: { key: keyof AdminPrinter; id: string; label: string; hint: string; min: number; max: number; step: number }[] = [
+  { key: 'bedX', id: 'm-bed-x', label: 'Plateau : largeur (mm)', hint: 'Volume utile, axe X.', min: 50, max: 1000, step: 1 },
+  { key: 'bedY', id: 'm-bed-y', label: 'Plateau : profondeur (mm)', hint: 'Volume utile, axe Y.', min: 50, max: 1000, step: 1 },
+  { key: 'bedZ', id: 'm-bed-z', label: 'Hauteur maximale (mm)', hint: 'Volume utile, axe Z.', min: 50, max: 1000, step: 1 },
+  { key: 'lineWidth', id: 'm-line', label: 'Largeur d’extrusion (mm)', hint: 'En général un peu plus que la buse.', min: 0.1, max: 2, step: 0.01 },
+  { key: 'walls', id: 'm-walls', label: 'Nombre de périmètres', hint: 'Parois pleines autour de la pièce.', min: 1, max: 20, step: 1 },
+  { key: 'avgSpeed', id: 'm-speed', label: 'Vitesse moyenne réelle (mm/s)', hint: 'Accélérations comprises, pas la vitesse maximale.', min: 5, max: 1000, step: 1 },
+  { key: 'layerOverhead', id: 'm-layer', label: 'Temps perdu par couche (s)', hint: 'Changement de couche, déplacements.', min: 0, max: 120, step: 0.5 },
+  { key: 'warmup', id: 'm-warmup', label: 'Chauffe et calibration (s)', hint: 'Une fois par impression.', min: 0, max: 7200, step: 10 },
+  { key: 'supportDensity', id: 'm-support', label: 'Densité des supports', hint: 'Part pleine de l’enveloppe des supports (0,15 = 15 %).', min: 0.01, max: 1, step: 0.01 },
+  { key: 'priceTolerance', id: 'm-tolerance', label: 'Écart toléré (%)', hint: 'Au-delà, entre l’estimation et le prix du tranchage, la commande est marquée « prix à confirmer ».', min: 0, max: 100, step: 1 },
+  { key: 'timeFactor', id: 'm-time', label: 'Correction de la durée', hint: 'Si vos impressions durent 20 % de plus que l’estimation, mettez 1,2.', min: 0.5, max: 3, step: 0.05 },
 ];
 
 @Component({
@@ -29,6 +43,7 @@ export class AdminComponent {
   centsToEuros = centsToEuros;
   kinds = KINDS;
   pricingFields = PRICING_FIELDS;
+  printerFields = PRINTER_FIELDS;
 
   /** null : vérification en cours ; false : formulaire de connexion ; true : connecté. */
   authenticated = signal<boolean | null>(null);
@@ -40,6 +55,10 @@ export class AdminComponent {
   tab = signal<Tab>('pricing');
   state = signal<AdminState | null>(null);
   orders = signal<AdminOrders | null>(null);
+  /** Liste de contrôle avant l'ouverture au public (onglet Mise en ligne). */
+  checks = signal<Check[] | null>(null);
+  remaining = computed(() => this.checks()?.filter((c) => !c.ok).length ?? 0);
+  ready = computed(() => this.checks() !== null && this.remaining() === 0);
   /** Lignes en cours de création, une par type de catalogue. */
   drafts = signal<Record<string, AdminItem>>(Object.fromEntries(KINDS.map((k) => [k.kind, emptyItem(k)])));
   current = computed(() => KINDS.find((k) => k.kind === this.tab()) ?? null);
@@ -114,7 +133,8 @@ export class AdminComponent {
   open(tab: Tab, keepMessage = false): void {
     this.tab.set(tab);
     if (!keepMessage) this.message.set(null);
-    if (tab === 'orders') this.admin.orders().subscribe({ next: (o) => this.orders.set(o), error: (e) => this.fail(e) });
+    if (tab === 'orders') this.admin.orders(this.filter()).subscribe({ next: (o) => this.orders.set(o), error: (e) => this.fail(e) });
+    if (tab === 'launch') this.admin.checklist().subscribe({ next: (c) => this.checks.set(c), error: (e) => this.fail(e) });
   }
 
   // ── Tarifs ──
@@ -155,6 +175,102 @@ export class AdminComponent {
   savePricing(): void {
     this.run(this.admin.savePricing(this.state()!.pricing), 'Tarifs enregistrés. Ils s’appliquent dès maintenant aux devis.',
       (pricing) => this.state.update((s) => (s ? { ...s, pricing } : s)));
+  }
+
+  // ── Machine ──
+  /** Un champ vidé ou illisible garde sa valeur ; le serveur refuse ce qui sort des bornes. */
+  setPrinter(key: keyof AdminPrinter, text: string): void {
+    const value = toNumber(text);
+    if (value !== null) this.state.update((s) => (s ? { ...s, printer: { ...s.printer, [key]: value } } : s));
+  }
+
+  savePrinter(): void {
+    this.run(this.admin.savePrinter(this.state()!.printer), 'Réglages de la machine enregistrés. Ils s’appliquent dès maintenant aux devis.',
+      (printer) => this.state.update((s) => (s ? { ...s, printer } : s)));
+  }
+
+  // ── Vente : livraison, TVA, vendeur ──
+  private patchShop(change: Partial<AdminShop>): void {
+    this.state.update((s) => (s ? { ...s, shop: { ...s.shop, ...change } } : s));
+  }
+
+  setShopPrice(key: 'shippingFlatCents' | 'freeShippingOverCents', text: string): void {
+    const cents = eurosToCents(text);
+    if (cents !== null) this.patchShop({ [key]: cents });
+  }
+
+  setShopText(key: 'sellerName' | 'sellerAddress' | 'sellerSiret' | 'sellerVatNumber', text: string): void {
+    this.patchShop({ [key]: key === 'sellerSiret' || key === 'sellerVatNumber' ? text.replace(/\s/g, '').toUpperCase() : text });
+  }
+
+  setLead(key: 'leadDays' | 'leadHoursPerDay', text: string): void {
+    const value = toNumber(text);
+    if (value !== null) this.patchShop({ [key]: Math.round(value) });
+  }
+
+  setShopFlag(key: 'pickupEnabled' | 'shippingEnabled', checked: boolean): void {
+    this.patchShop({ [key]: checked });
+  }
+
+  setVat(mode: string, rateText: string): void {
+    const rate = toNumber(rateText);
+    this.patchShop({ vatMode: mode === 'rate' ? 'rate' : 'franchise', ...(rate !== null ? { vatRate: rate } : {}) });
+  }
+
+  setShippingTier(index: number, column: 0 | 1, text: string): void {
+    const value = column === 0 ? toNumber(text) : eurosToCents(text);
+    if (value === null) return;
+    const tiers = this.state()!.shop.shippingTiers.map((t, i) => (i === index ? (column === 0 ? [Math.round(value), t[1]] : [t[0], value]) : t)) as [number, number][];
+    this.patchShop({ shippingTiers: tiers });
+  }
+
+  addShippingTier(): void {
+    const tiers = this.state()!.shop.shippingTiers;
+    this.patchShop({ shippingTiers: [...tiers, [Math.max(0, ...tiers.map((t) => t[0])) + 1000, 990]] });
+  }
+
+  removeShippingTier(index: number): void {
+    this.patchShop({ shippingTiers: this.state()!.shop.shippingTiers.filter((_, i) => i !== index) });
+  }
+
+  saveShop(): void {
+    this.run(this.admin.saveShop(this.state()!.shop), 'Règles de vente enregistrées. Elles s’appliquent dès maintenant aux commandes.',
+      (shop) => this.patchShop(shop));
+  }
+
+  // ── Vitrine : textes de l'atelier, réalisations ──
+  setContent(key: keyof AdminContent, text: string): void {
+    this.state.update((s) => (s ? { ...s, content: { ...s.content, [key]: text } } : s));
+  }
+
+  saveContent(): void {
+    this.run(this.admin.saveContent(this.state()!.content), 'Textes enregistrés. Ils apparaissent dès maintenant sur le site.',
+      (content) => this.state.update((s) => (s ? { ...s, content } : s)));
+  }
+
+  /** Ajoute une réalisation. Le texte alternatif est obligatoire (lecteurs d'écran, référencement). */
+  addPhoto(event: Event, file: HTMLInputElement, alt: HTMLInputElement, caption: HTMLInputElement, material: HTMLInputElement): void {
+    event.preventDefault();
+    const picked = file.files?.[0];
+    if (!picked) return this.message.set({ text: 'Choisissez une photo (JPEG, PNG ou WebP, 2 Mo au plus).', error: true });
+    if (alt.value.trim().length < 3) return this.message.set({ text: 'Décrivez la photo en quelques mots (texte alternatif).', error: true });
+    this.run(this.admin.addPhoto(picked, alt.value.trim(), caption.value.trim(), material.value.trim()), 'Réalisation ajoutée.', () => {
+      file.value = ''; alt.value = ''; caption.value = ''; material.value = '';
+      this.reload();
+    });
+  }
+
+  editPhoto(photo: AdminPhoto, key: 'alt' | 'caption' | 'material' | 'position', value: string): void {
+    const changed = { ...photo, [key]: key === 'position' ? (toNumber(value) ?? photo.position) : value };
+    this.state.update((s) => (s ? { ...s, gallery: s.gallery.map((p) => (p.id === photo.id ? changed : p)) } : s));
+  }
+
+  savePhoto(photo: AdminPhoto): void {
+    this.run(this.admin.savePhoto(photo), 'Réalisation enregistrée.', () => this.reload());
+  }
+
+  removePhoto(photo: AdminPhoto): void {
+    this.run(this.admin.removePhoto(photo.id), 'Réalisation retirée du site.', () => this.reload());
   }
 
   // ── Catalogue ──
@@ -199,8 +315,51 @@ export class AdminComponent {
   }
 
   // ── Commandes ──
+  /** État affiché dans l'onglet Commandes ('' : tous). */
+  filter = signal('');
+
+  filterBy(status: string): void {
+    this.filter.set(status);
+    this.open('orders');
+  }
+
+  /** Fait avancer une commande ; le numéro de suivi n'est lu que pour une expédition. */
+  advance(order: AdminOrder, status: string, tracking: HTMLInputElement | null): void {
+    const trackingNumber = status === 'shipped' && tracking ? tracking.value.trim() : '';
+    this.run(this.admin.setStatus(order.id, status, trackingNumber),
+      `Commande ${order.id.slice(0, 8).toUpperCase()} : « ${this.status(status)} ».`, (updated) => this.replaceOrder(updated));
+  }
+
+  saveNote(order: AdminOrder, note: HTMLTextAreaElement): void {
+    this.run(this.admin.setNote(order.id, note.value), 'Note enregistrée.', (updated) => this.replaceOrder(updated));
+  }
+
+  private replaceOrder(updated: AdminOrder): void {
+    this.orders.update((o) => (o ? { ...o, orders: o.orders.map((x) => (x.id === updated.id ? { ...x, ...updated } : x)) } : o));
+  }
+
+  /** Lien de la page de suivi du client, à lui renvoyer s'il l'a perdu. */
+  trackingLink(order: AdminOrder): string {
+    return `${location.origin}/suivi/${order.trackingToken}`;
+  }
+
+  /** Où en est le tranchage d'une ligne d'impression. */
+  sliceState(code: string): string {
+    return ({ pending: 'Tranchage en cours…', failed: 'Tranchage impossible', unavailable: 'Service de tranchage indisponible : estimation conservée' } as Record<string, string>)[code] ?? '';
+  }
+
+  /** « 1 h 05 » à partir de secondes. */
+  duration(seconds: number): string {
+    const minutes = Math.round(seconds / 60);
+    return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')}`;
+  }
+
+  mailState(code: string): string {
+    return ({ sent: 'e-mail envoyé', failed: 'e-mail NON envoyé', disabled: 'e-mail désactivé' } as Record<string, string>)[code] ?? 'e-mail en cours';
+  }
+
   removeOrder(order: AdminOrder): void {
-    this.run(this.admin.removeOrder(order.id), `Commande ${order.id.slice(0, 8).toUpperCase()} supprimée, coordonnées du client comprises.`,
+    this.run(this.admin.removeOrder(order.id), `Commande ${order.id.slice(0, 8).toUpperCase()} supprimée, coordonnées et fichiers du client compris.`,
       () => this.open('orders', true));
   }
 
@@ -229,7 +388,8 @@ export class AdminComponent {
     return new Date(iso).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
   }
 
+  /** Libellé d'un état, tel que fourni par le serveur. */
   status(code: string): string {
-    return code === 'pending_payment' ? 'En attente de paiement' : code;
+    return this.orders()?.statuses.find((s) => s.code === code)?.label ?? code;
   }
 }

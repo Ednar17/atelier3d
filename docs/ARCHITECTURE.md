@@ -45,7 +45,7 @@ Traits pleins : **ce qui existe et est testé aujourd'hui**. Traits pointillés 
 | Partie | Rôle | Où |
 |---|---|---|
 | Front Angular | Affichage, visionneuse 3D, panier. Ne calcule **aucun prix**. | `frontend/src/app` |
-| Moteur géométrique | Volume, surface, surplombs, colonnes de support, orientation automatique. Fonctions pures. | `frontend/src/app/core/geometry.ts` |
+| Moteur géométrique | Volume, surface, surplombs, colonnes de support, orientation automatique, contrôle de fermeture du maillage. Fonctions pures. | `frontend/src/app/core/geometry.ts` |
 | Worker STEP | Lit les fichiers STEP hors du fil principal, avec sa propre politique de sécurité. | `frontend/public/occt/step-worker.js` |
 | API FastAPI | Catalogue, devis, chiffrage et enregistrement des commandes. | `backend/app/main.py` |
 | Moteur de prix | Matière, temps machine, supports, remises. Fonctions pures, centimes entiers. | `backend/app/pricing.py` |
@@ -56,7 +56,7 @@ Traits pleins : **ce qui existe et est testé aujourd'hui**. Traits pointillés 
 
 ### Flux d'un devis
 
-1. Le fichier est lu **dans le navigateur** (il ne quitte pas le poste du client).
+1. Le fichier est lu **dans le navigateur** (il ne quitte pas le poste du client tant qu'il ne commande pas).
 2. Le moteur géométrique mesure la pièce dans l'orientation choisie.
 3. Le front envoie ces mesures et les réglages à `POST /api/quotes/print`.
 4. Le serveur calcule le prix à partir de **ses** tarifs et le renvoie.
@@ -67,6 +67,11 @@ Traits pleins : **ce qui existe et est testé aujourd'hui**. Traits pointillés 
 2. `POST /api/orders` : le serveur valide, **recalcule tous les montants**, enregistre la
    commande (`pending_payment`) et ses lignes dans **une seule transaction**, la valide,
    puis seulement renvoie le numéro et le total. Toute erreur annule l'ensemble.
+3. S'il y a des pièces sur mesure, la réponse contient un jeton d'envoi (valable une heure).
+   Le navigateur envoie alors le fichier d'origine de chaque pièce
+   (`PUT /api/orders/{id}/files/{n}`) ; le serveur le range sous un nom aléatoire dans un dossier
+   privé (`UPLOAD_DIR`). Seul l'administrateur peut le télécharger. Un envoi raté n'annule pas la
+   commande : l'atelier demande alors le fichier au client.
 
 ## 3. Sécurité
 
@@ -180,3 +185,33 @@ s'emballe avec Capacitor sans réécriture.
 | Image livrée | Les deux précédents, contre Docker + PostgreSQL | Ce qui sera réellement déployé | `npm run test:docker` |
 
 La couverture de code est exigée à 100 % (lignes et branches) pour le backend comme pour le front.
+
+
+## Moteur de tranchage (prix ferme)
+
+Service séparé (`slicer/`), dans son propre conteneur, sur le réseau interne : le site ne connaît que
+ce contrat — entrée : fichier + réglages (matière, couche, remplissage, supports, orientation,
+échelle, machine) ; sortie : secondes, grammes de pièce, grammes de supports, version du moteur (et
+le G-code). Côté site : `backend/app/slicing.py` (interface `Slicer`, client `HttpSlicer`, file
+`SliceQueue`). Le fichier de configuration du moteur est généré des réglages de l'administration
+(machine, matières, qualités) : rien n'est saisi deux fois.
+
+**Choix du moteur : PrusaSlicer en mode console.** Seul des trois à publier un binaire Linux officiel
+prêt à l'emploi (AppImage, version épinglée, empreinte vérifiable) avec une interface en ligne de
+commande stable ; CuraEngine n'existe qu'en sources à compiler (chaîne Conan) et OrcaSlicer n'a pas
+de mode console documenté. Contrepartie : le binaire dépend de GTK et d'OpenGL, l'image est plus
+lourde qu'avec un moteur purement console.
+
+**Licence** : PrusaSlicer est sous une licence libre à réciprocité forte (voir son dépôt officiel). Il reste un programme distinct, appelé par sa ligne de
+commande depuis `slicer/service.py` (code du projet) ; aucun fichier du moteur n'est dans le dépôt
+ni lié au site. Le contrôle `ci/check_licences.py` porte sur les sources du dépôt et les dépendances
+livrées avec le site : il ne voit pas le moteur, et c'est normal ; l'image du service, elle, contient
+ce programme, à redistribuer avec ses conditions (lien vers les sources officielles) si elle est
+publiée.
+
+Parcours : aucun tranchage avant la commande ; à la réception du fichier, la ligne part dans une file
+en tâche de fond (parallélisme `SLICER_CONCURRENCY`, 1 par défaut) ; empreinte fichier + réglages +
+version du moteur → jamais deux fois le même tranchage (`slice_cache`) ; limites de durée, de mémoire et
+de processeur, dossier de travail effacé, processus tué au dépassement (dans le service). Prix ferme
+noté sur la ligne (`verified` vrai) ; écart au-delà du seuil réglable → « prix à confirmer », le
+montant ne change jamais seul. Service absent : comportement d'avant (estimation, mesures à vérifier).

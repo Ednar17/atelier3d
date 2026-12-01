@@ -22,14 +22,25 @@ async function withAdminSession(world, action) {
   }
 }
 
-// Chaque scénario part des mêmes tarifs et les retrouve à la fin, quoi qu'il se soit passé.
+// Chaque scénario part des mêmes tarifs et réglages machine et les retrouve à la fin, quoi qu'il se soit passé.
 Before({ tags: '@administration' }, async function () {
-  this.initialPricing = await withAdminSession(this, async () => (await (await api(this, 'get', 'state')).json()).pricing);
+  const state = await withAdminSession(this, async () => (await api(this, 'get', 'state')).json());
+  this.initialPricing = state.pricing;
+  this.initialPrinter = state.printer;
+  this.initialContent = state.content;
+  this.initialPhotos = state.gallery.map((p) => p.id);
+  const { invoiceNext: _n, paymentEnabled: _e, paymentProvider: _p, shippingTiers, ...shop } = state.shop;
+  this.initialShop = { ...shop, shippingTiers: shippingTiers.map(([maxGrams, priceCents]) => ({ maxGrams, priceCents })) };
 });
 
 After({ tags: '@administration' }, async function () {
   await withAdminSession(this, async () => {
     await api(this, 'put', 'pricing', this.initialPricing);
+    await api(this, 'put', 'printer', this.initialPrinter);
+    await api(this, 'put', 'shop', this.initialShop);
+    await api(this, 'put', 'content', this.initialContent);
+    const { gallery } = await (await api(this, 'get', 'state')).json();
+    for (const photo of gallery.filter((p) => !this.initialPhotos.includes(p.id))) await api(this, 'delete', `gallery/${photo.id}`);
     await api(this, 'delete', `products/${TEST_PRODUCT}`);
   });
 });
@@ -188,6 +199,16 @@ Then('le devis indique des frais de préparation de {string}', async function (p
   await expect(this.page.locator('#est-setup')).toHaveText(price.replace(' €', ' €'));
 });
 
+// ── Machine ────────────────────────────────────────────────────────────────
+When('je règle la correction de la durée de la machine à {string}', async function (factor) {
+  await this.page.goto(this.baseUrl + '/admin');
+  await openTab(this.page, 'printer');
+  const input = this.page.locator('#m-time');
+  await input.fill(factor.replace(',', '.'));
+  await input.blur();
+  await this.page.locator('#save-printer').click();
+});
+
 When('je règle la première tranche de remise à {int} pièce', async function (quantity) {
   const input = this.page.locator('#tiers .tier-qty').first();
   await input.fill(String(quantity));
@@ -214,6 +235,21 @@ Then('cette commande indique l\'adresse e-mail du client', async function () {
   const link = this.page.locator('#admin-orders .admin-order').first().locator('.customer-email');
   await expect(link).toHaveText(CLIENT_EMAIL);
   await expect(link).toHaveAttribute('href', `mailto:${CLIENT_EMAIL}`);
+});
+
+Then('je télécharge depuis la commande la plus récente le fichier envoyé par le client', async function () {
+  const link = this.page.locator('#admin-orders .admin-order').first().locator('a.download');
+  await expect(link).toHaveAttribute('download', '');
+  this.downloadUrl = `${this.baseUrl}/${await link.getAttribute('href')}`;
+  const response = await this.context.request.get(this.downloadUrl);    // avec la session du gérant
+  expect(response.status()).toBe(200);
+  expect(response.headers()['content-disposition']).toContain('attachment');
+  expect(Buffer.compare(await response.body(), this.uploadedFile.buffer)).toBe(0);
+});
+
+Then('le fichier de cette commande n\'est plus téléchargeable', async function () {
+  await expect(message(this.page)).toContainText('fichiers du client compris');
+  expect((await this.context.request.get(this.downloadUrl)).status()).toBe(404);
 });
 
 When('je supprime la commande la plus récente', async function () {

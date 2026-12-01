@@ -17,6 +17,10 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    # PostgreSQL écrit dans plusieurs dossiers système : pas de lecture seule pour la base.
+    mem_limit: 512m
+    security_opt: ["no-new-privileges:true"]
+    logging: &journaux { driver: json-file, options: { max-size: "10m", max-file: "3" } }
     # Pas de port publié : la base n'est joignable que par le site.
 
   web:
@@ -31,14 +35,71 @@ services:
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
       TRUST_PROXY: ${TRUST_PROXY:-0}
+      # Fichiers 3D envoyés avec les commandes (taille maximale en Mo, réglable dans .env).
+      UPLOAD_MAX_MB: ${UPLOAD_MAX_MB:-100}
+      # E-mails au client (facultatif) : voir .env.example.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURITY: ${SMTP_SECURITY:-starttls}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      # Paiement en ligne (facultatif) : sans ces deux clés, paiement hors ligne.
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      # Prix ferme par tranchage (facultatif) : http://tranchage:8200 avec le profil « tranchage ».
+      SLICER_URL: ${SLICER_URL:-}
     ports:
       # Accessible depuis ce seul ordinateur. Pour ouvrir le site au réseau ou à Internet,
       # placez-le derrière un proxy HTTPS : voir LISEZMOI.md.
       - "127.0.0.1:${PORT:-8000}:8000"
       - "[::1]:${PORT:-8000}:8000"
+    volumes:
+      # Fichiers 3D des clients : à sauvegarder avec la base (voir LISEZMOI.md / README).
+      - fichiers:/data/fichiers
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    mem_limit: 768m
+    # /readyz vérifie aussi la base : un site sans base est signalé « malade » et redémarré.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/readyz',timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging: *journaux
+
+  # Sauvegarde automatique chaque nuit : base + fichiers des clients et photos, avec rotation.
+  # Restauration : voir LISEZMOI.md (restaurer.sh).
+  sauvegarde:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["sh", "/scripts/sauvegarde.sh"]
+    environment:
+      PGHOST: db
+      PGUSER: atelier3d
+      PGDATABASE: atelier3d
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_HOUR: ${BACKUP_HOUR:-3}
+      KEEP_DAILY: ${BACKUP_KEEP_DAILY:-7}
+      KEEP_WEEKLY: ${BACKUP_KEEP_WEEKLY:-4}
+      TZ: ${TZ:-Europe/Paris}
+    volumes:
+      - ./sauvegarde.sh:/scripts/sauvegarde.sh:ro
+      - ./restaurer.sh:/scripts/restaurer.sh:ro
+      - fichiers:/donnees/fichiers          # en écriture pour pouvoir restaurer
+      - ${BACKUP_DIR:-./sauvegardes}:/sauvegardes
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    logging: *journaux
 
 volumes:
   donnees:
+  fichiers:

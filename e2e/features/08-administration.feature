@@ -1,8 +1,8 @@
 # language: fr
 @administration
-Fonctionnalité: Régler soi-même les prix et le catalogue
+Fonctionnalité: Régler soi-même les prix, la machine et le catalogue
   En tant que gérant de l'atelier
-  Je veux modifier mes tarifs et mes produits depuis un écran protégé
+  Je veux modifier mes tarifs, ma machine et mes produits depuis un écran protégé
   Afin de ne dépendre de personne pour tenir mon site à jour
 
   Scénario: L'administration reste fermée sans le bon mot de passe
@@ -60,6 +60,17 @@ Fonctionnalité: Régler soi-même les prix et le catalogue
     Et que j'ai chargé la pièce d'exemple
     Alors le devis indique des frais de préparation de "4,50 €"
 
+  Scénario: Caler la durée sur les impressions réelles change le prix d'un devis
+    Étant donné que je suis connecté à l'administration
+    Et que j'ouvre la page de devis
+    Et que j'ai chargé la pièce d'exemple
+    Et que je note le prix total du devis
+    Quand je règle la correction de la durée de la machine à "1,5"
+    Alors l'administration affiche le message "Réglages de la machine enregistrés. Ils s’appliquent dès maintenant aux devis."
+    Quand j'ouvre la page de devis
+    Et que j'ai chargé la pièce d'exemple
+    Alors le prix total a augmenté
+
   Scénario: Une remise incohérente est refusée et rien ne change
     Étant donné que je suis connecté à l'administration
     Quand je règle la première tranche de remise à 1 pièce
@@ -87,6 +98,19 @@ Fonctionnalité: Régler soi-même les prix et le catalogue
     Et que je supprime la commande la plus récente
     Alors l'administration affiche un message commençant par "Commande"
     Et une commande de moins existe en base de données
+
+  Scénario: Le fichier de la pièce part avec la commande, le gérant le télécharge puis l'efface
+    Étant donné que je suis sur la page de devis
+    Et que je dépose un cube STL nommé "piece-client.stl"
+    Et que j'ajoute la pièce au panier
+    Et que je valide la commande
+    Et que la commande est enregistrée avec un numéro
+    Alors le panier confirme l'envoi du fichier "piece-client.stl" à l'atelier
+    Quand je me connecte à l'administration
+    Et que j'ouvre l'onglet "Commandes" de l'administration
+    Alors je télécharge depuis la commande la plus récente le fichier envoyé par le client
+    Quand je supprime la commande la plus récente
+    Alors le fichier de cette commande n'est plus téléchargeable
 
   Scénario: Se déconnecter referme l'administration
     Étant donné que je suis connecté à l'administration

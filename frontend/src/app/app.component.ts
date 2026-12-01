@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { CartDrawerComponent } from './components/cart-drawer.component';
 import { CartService } from './services/cart.service';
+import { SeoService } from './services/seo.service';
 
 // Aucun composant ne déclare de styles : tout est dans src/styles.css. Angular n'injecte
 // ainsi aucune balise <style>, ce qui permet une politique CSP sans 'unsafe-inline'.
@@ -28,7 +29,13 @@ import { CartService } from './services/cart.service';
 
     <footer class="site-footer">
       <span class="brand">Atelier<span>3D</span></span>
-      <span class="muted small">Fabrication à la demande · Devis en ligne · <a class="muted" routerLink="/admin">Administration</a></span>
+      <nav class="muted small footer-links" aria-label="Informations">
+        <a class="muted" routerLink="/" fragment="a-propos">Qui sommes-nous</a>
+        <a class="muted" routerLink="/mentions-legales">Mentions légales</a>
+        <a class="muted" routerLink="/cgv">CGV</a>
+        <a class="muted" routerLink="/confidentialite">Confidentialité</a>
+        <a class="muted" routerLink="/admin">Administration</a>
+      </nav>
     </footer>
 
     <app-cart-drawer />
@@ -36,4 +43,5 @@ import { CartService } from './services/cart.service';
 })
 export class AppComponent {
   cart = inject(CartService);
+  private seo = inject(SeoService);       // description, Open Graph, noindex, données structurées
 }

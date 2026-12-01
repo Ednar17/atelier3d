@@ -1,7 +1,8 @@
 import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed, fakeAsync, tick } from '@angular/core/testing';
-import { CartItem, CartService, MAX_QTY, mergeItem, sanitizeItems } from './cart.service';
+import { CONFIG } from '../testing';
+import { CartItem, CartService, MAX_QTY, NAVIGATE, mergeItem, sanitizeItems } from './cart.service';
 
 const item = (over: Partial<CartItem> = {}, qty = 2): CartItem => ({
   key: 'product:crochet:noir', name: 'Crochet mural', details: 'Noir',
@@ -82,7 +83,7 @@ describe('CartService', () => {
     TestBed.flushEffects();
     tick(200);
     const req = http.expectOne('api/orders/quote');
-    expect(req.request.body).toEqual({ items: [{ type: 'product', id: 'crochet', color: 'noir', qty: 2 }] });
+    expect(req.request.body).toEqual({ items: [{ type: 'product', id: 'crochet', color: 'noir', qty: 2 }], delivery: { mode: 'pickup' } });
     expect(JSON.stringify(req.request.body)).not.toMatch(/price|cents/i);
     req.flush({ lines: [{ totalCents: 980 }], totalCents: 980, currency: 'EUR', needsReview: false });
     expect(cart.quote()?.totalCents).toBe(980);
@@ -169,4 +170,142 @@ describe('CartService', () => {
     expect(cart.placed()?.id).toBe('abc');
     expect(localStorage.getItem('atelier3d.cart.v2')).toBe('[]');
   }));
+
+  const print = (key: string): CartItem => ({
+    key, name: key + '.stl', details: 'PLA',
+    order: { type: 'print', qty: 1 } as unknown as CartItem['order'],
+  });
+
+  function order(cartService: CartService, token: string | null) {
+    cartService.email.set('client@exemple.fr');
+    cartService.checkout();
+    http.expectOne('api/orders').flush({ id: 'c0de', status: 'pending_payment', lines: [], totalCents: 1, currency: 'EUR', needsReview: true, uploadToken: token });
+  }
+
+  it('envoie après la commande le fichier de chaque impression, et signale un échec ou un fichier absent', fakeAsync(() => {
+    start();
+    const [a, d] = [new File(['solid a'], 'a.stl'), new File(['solid d'], 'd.stl')];
+    cart.add(print('a'), a);
+    cart.add(print('b'));                                        // page rechargée : fichier perdu
+    cart.add(item());
+    cart.add(print('d'), d);
+    cart.add(print('e'), new File(['e'], 'e.stl'));
+    cart.remove(4);
+    expect([...cart.files().keys()]).toEqual(['a', 'd']);       // une ligne retirée oublie son fichier
+    expect(cart.items().map((i) => cart.missingFile(i))).toEqual([false, true, false, false]);
+    TestBed.flushEffects();
+    tick(200);
+    http.expectOne('api/orders/quote').flush({ lines: [], totalCents: 1, currency: 'EUR', needsReview: true });
+    order(cart, 'jeton-secret');
+    expect(cart.files().size).toBe(0);
+    expect(cart.uploads()).toEqual([
+      { name: 'a.stl', state: 'sending' }, { name: 'b.stl', state: 'missing' }, { name: 'd.stl', state: 'sending' }]);
+
+    const first = http.expectOne((r) => r.url === 'api/orders/c0de/files/0');
+    expect(first.request.method).toBe('PUT');
+    expect(first.request.body).toBe(a);
+    expect(first.request.params.get('name')).toBe('a.stl');
+    expect(first.request.headers.get('X-Upload-Token')).toBe('jeton-secret');
+    expect(first.request.headers.get('Content-Type')).toBe('application/octet-stream');
+    http.expectNone((r) => r.url === 'api/orders/c0de/files/3');   // un fichier à la fois
+    first.flush(null);
+    http.expectOne((r) => r.url === 'api/orders/c0de/files/3').flush({ error: 'Fichier trop volumineux.' }, { status: 413, statusText: 'x' });
+    expect(cart.uploads().map((u) => u.state)).toEqual(['sent', 'missing', 'failed']);
+    expect(cart.placed()?.id).withContext('la commande reste affichée comme enregistrée').toBe('c0de');
+    expect(cart.error()).toBe('');
+
+    cart.add(item());
+    expect(cart.uploads()).toEqual([]);
+    tick(200);
+    http.match(() => true);
+  }));
+
+  it('n’envoie rien sans jeton de la part du serveur', fakeAsync(() => {
+    start();
+    cart.add(print('a'), new File(['a'], 'a.stl'));
+    TestBed.flushEffects();
+    tick(200);
+    http.expectOne('api/orders/quote').flush({ lines: [], totalCents: 1, currency: 'EUR', needsReview: true });
+    order(cart, null);
+    expect(cart.uploads()).toEqual([{ name: 'a.stl', state: 'missing' }]);
+    http.expectNone((r) => r.url.includes('/files/'));
+  }));
+
+  it('chiffre l’envoi, exige l’adresse et l’envoie avec la commande, sans la garder', fakeAsync(() => {
+    cart = TestBed.inject(CartService);
+    http = TestBed.inject(HttpTestingController);
+    http.expectOne('api/config').flush(CONFIG);
+    TestBed.flushEffects();
+    cart.add(item());
+    cart.deliveryChoice.set('shipping');
+    TestBed.flushEffects();
+    tick(200);
+    const quote = http.expectOne('api/orders/quote');
+    expect(quote.request.body.delivery).toEqual({ mode: 'shipping' });
+    quote.flush({ lines: [], totalCents: 1670, currency: 'EUR', needsReview: false });
+    cart.email.set('client@exemple.fr');
+    cart.checkout();
+    http.expectNone('api/orders');
+    expect(cart.error()).toContain('adresse de livraison');
+    for (const [field, value] of [['name', ' Camille '], ['line1', '12 rue des Lilas'], ['postcode', '75011'], ['city', 'Paris']] as const) {
+      expect(cart.addressValid()).toBeFalse();
+      cart.setAddress(field, value);
+    }
+    expect(cart.addressValid()).toBeTrue();
+    expect(localStorage.getItem('atelier3d.cart.v2')).not.toContain('Lilas');
+    cart.checkout();
+    const order = http.expectOne('api/orders');
+    expect(order.request.body.delivery).toEqual({ mode: 'shipping', address: { name: 'Camille', line1: '12 rue des Lilas', line2: '', postcode: '75011', city: 'Paris', country: 'FR' } });
+    order.flush({ id: 'c0de', status: 'pending_payment', trackingToken: 'jeton', lines: [], totalCents: 1670, currency: 'EUR', needsReview: false });
+    expect(cart.address().line1).toBe('');                    // oubliée une fois la commande passée
+    tick(200);
+    http.match(() => true);
+  }));
+
+  it('suit le mode proposé par l’atelier', () => {
+    cart = TestBed.inject(CartService);
+    http = TestBed.inject(HttpTestingController);
+    expect(cart.delivery()).toBe('pickup');                    // catalogue pas encore reçu
+    http.expectOne('api/config').flush({ ...CONFIG, sale: { ...CONFIG.sale, pickup: false } });
+    expect(cart.delivery()).toBe('shipping');
+    cart.deliveryChoice.set('shipping');
+    expect(cart.delivery()).toBe('shipping');
+  });
+
+  it('suit le mode proposé par l’atelier quand l’envoi n’est pas proposé', () => {
+    cart = TestBed.inject(CartService);
+    http = TestBed.inject(HttpTestingController);
+    http.expectOne('api/config').flush({ ...CONFIG, sale: { ...CONFIG.sale, shipping: false } });
+    cart.deliveryChoice.set('shipping');
+    expect(cart.delivery()).toBe('pickup');
+  });
+
+  it('ouvre la page de paiement dans l’onglet', () => {
+    const real = NAVIGATE.target;
+    const fake = { assign: jasmine.createSpy('assign') };
+    NAVIGATE.target = fake;
+    NAVIGATE.to('https://paiement.example/z');
+    NAVIGATE.target = real;
+    expect(fake.assign).toHaveBeenCalledWith('https://paiement.example/z');
+    expect(real).toBe(location);
+  });
+
+  it('part payer chez le prestataire, ou explique l’échec', () => {
+    start();
+    const go = spyOn(NAVIGATE, 'to');
+    cart.pay();                                                  // pas de commande : rien
+    http.expectNone((r) => r.url.endsWith('/pay'));
+    cart.placed.set({ id: 'c0de', status: 'pending_payment', trackingToken: 'jeton' } as never);
+    cart.pay();
+    cart.pay();                                                  // déjà en cours : ignoré
+    const pay = http.expectOne('api/orders/c0de/pay');
+    expect(pay.request.body).toEqual({ token: 'jeton' });
+    pay.flush({ url: 'https://checkout.example/session' });
+    expect(go).toHaveBeenCalledWith('https://checkout.example/session');
+    cart.paying.set(false);
+    cart.pay();
+    http.expectOne('api/orders/c0de/pay').flush({ error: 'Paiement momentanément indisponible.' }, { status: 502, statusText: 'x' });
+    expect(cart.paying()).toBeFalse();
+    expect(cart.error()).toBe('Paiement momentanément indisponible.');
+  });
 });

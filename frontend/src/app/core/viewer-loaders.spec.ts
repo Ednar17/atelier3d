@@ -1,9 +1,26 @@
 import * as THREE from 'three';
+import * as fflateModule from 'three/examples/jsm/libs/fflate.module.js';
 import { cubePositions, stlCube, wait } from '../testing';
 import { ACCEPTED, MAX_FILE_BYTES, demoModel, loadModelFile } from './loaders';
 import { Viewer } from './viewer';
 
 const file = (content: BlobPart, name: string): File => new File([content], name);
+
+// Les types fournis avec three.js ne décrivent pas cette bibliothèque de compression.
+const { strToU8, zipSync } = fflateModule as unknown as { strToU8(text: string): Uint8Array; zipSync(files: Record<string, Uint8Array>): Uint8Array };
+
+const objCube = (size: number): string => {
+  const [a, b] = [-size / 2, size / 2];
+  const v = [[a, a, 0], [b, a, 0], [b, b, 0], [a, b, 0], [a, a, size], [b, a, size], [b, b, size], [a, b, size]];
+  const f = [[1, 4, 3, 2], [5, 6, 7, 8], [1, 2, 6, 5], [2, 3, 7, 6], [3, 4, 8, 7], [4, 1, 5, 8]];
+  return [...v.map((p) => 'v ' + p.join(' ')), ...f.map((q) => 'f ' + q.join(' '))].join('\n');
+};
+
+/** Tétraèdre de 10 mm au format 3MF, placé à 100 mm de l'origine par la section « build ». */
+const threeMf = (): Uint8Array => zipSync({
+  '_rels/.rels': strToU8('<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'),
+  '3D/3dmodel.model': strToU8('<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="fr-FR" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources><object id="1" type="model"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/><vertex x="0" y="10" z="0"/><vertex x="0" y="0" z="10"/></vertices><triangles><triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="1" v3="3"/><triangle v1="1" v2="2" v3="3"/><triangle v1="0" v2="3" v3="2"/></triangles></mesh></object></resources><build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 100 0 0"/></build></model>'),
+});
 
 /** Remplace le web worker STEP : le test décide de ce qu'il répond. */
 class FakeWorker {
@@ -35,8 +52,29 @@ describe('lecture des fichiers client', () => {
     expect(Math.max(...positions)).toBe(20);
   });
 
+  it('lit un OBJ et découpe ses faces à quatre côtés en triangles', async () => {
+    const positions = await loadModelFile(file(objCube(20), 'cube.OBJ'));
+    expect(positions.length).toBe(12 * 9);
+    expect(Math.max(...positions)).toBe(20);
+  });
+
+  it('refuse un OBJ qui ne contient que des points ou des lignes', async () => {
+    await expectAsync(loadModelFile(file('v 0 0 0\nv 1 0 0\nv 0 1 0\nl 1 2 3', 'fil.obj'))).toBeRejectedWithError(/géométrie exploitable/);
+  });
+
+  it('lit un 3MF et applique la position de chaque pièce', async () => {
+    const positions = await loadModelFile(file(threeMf().slice().buffer as ArrayBuffer, 'piece.3mf'));
+    expect(positions.length).toBe(4 * 9);
+    expect(Math.min(...positions.filter((_, i) => i % 3 === 0))).toBe(100);
+    expect(Math.max(...positions)).toBe(110);
+  });
+
+  it('refuse un 3MF qui n’est pas une archive lisible', async () => {
+    await expectAsync(loadModelFile(file('pas une archive', 'casse.3mf'))).toBeRejectedWithError('Ce fichier est illisible ou endommagé.');
+  });
+
   it('refuse les formats inconnus sans lire le fichier', async () => {
-    expect(ACCEPTED).toEqual(['stl', 'stp', 'step']);
+    expect(ACCEPTED).toEqual(['stl', 'stp', 'step', '3mf', 'obj']);
     for (const name of ['virus.exe', 'photo.png', 'sans-extension', 'piege.stl.exe']) {
       await expectAsync(loadModelFile(file('x', name))).withContext(name).toBeRejectedWithError(/Format non pris en charge/);
     }
