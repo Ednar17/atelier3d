@@ -227,7 +227,8 @@ licence. Résumé de ce qui est livré :
   s'en sert. Orientation et échelle du client envoyées avec la pièce (`transform`).
 - **Tests** : moteur simulé (unitaires, fonctionnels) ; service HTTP réel + faux PrusaSlicer
   (`npm run test:slicer`, et le scénario Gherkin `11-tranchage.feature`) ; job CI
-  `tranchage-reference` avec le vrai moteur et les pièces de `example/` (`slicer/reference.json`).
+  `tranchage-reference` avec le vrai moteur et les pièces de `example/` (`slicer/reference.json`), sauté avec un avertissement tant que les variables
+  `PRUSASLICER_URL` et `PRUSASLICER_SHA256` du dépôt ne sont pas renseignées.
 - **Non vérifié, à faire** (le moteur Docker n'était pas démarré sur ce poste et aucun téléchargement
   n'a été fait) : construction de l'image du service et liste exacte des bibliothèques nécessaires ;
   tranchage réel ; correspondance de l'orientation (angles d'Euler X, Y, Z de three.js) avec

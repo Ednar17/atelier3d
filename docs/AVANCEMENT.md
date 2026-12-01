@@ -53,7 +53,7 @@ Les tests Docker (`npm run test:docker`) n'ont pas pu être lancés (moteur Dock
 | Demande | Statut |
 |---|---|
 | Contrat du service, file en tâche de fond, cache, prix ferme, signal d'écart, G-code | Fait (testé avec un faux trancheur) |
-| Pièces de référence et job CI `tranchage-reference` | Fait, mais valeurs de référence vides : le job échouera tant qu'elles ne sont pas enregistrées |
+| Pièces de référence et job CI `tranchage-reference` | Fait. Le job est sauté (avec un avertissement) tant que PrusaSlicer n'est pas fourni ; ensuite, il échouera tant que les valeurs de référence ne sont pas enregistrées |
 | Image Docker du vrai PrusaSlicer | **Non construite** : adresse et empreinte SHA-256 de PrusaSlicer à fournir |
 | Mesures réelles (taille d'image, mémoire, durée) et orientation conforme à PrusaSlicer | Non vérifié |
 
