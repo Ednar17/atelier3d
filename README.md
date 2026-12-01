@@ -104,7 +104,10 @@ Deux fichiers d'essai sont fournis dans le dossier `example` : `potence.stl` et 
 
 1. Sur la page d'accueil, cliquez sur **Déposer un fichier** et choisissez l'un d'eux.
 2. Tournez la pièce, ou cliquez sur **Orientation automatique**.
-3. Cochez **Générer les supports** : les zones en surplomb apparaissent en rouge.
+3. Les zones en surplomb apparaissent en rouge sur la pièce, ce qui dépasse du plateau en rouge vif.
+   **Comparer des orientations** propose la moins chère, la plus solide et la plus belle, chacune avec
+   son prix ; **Repérer les parois fines**, **Mesurer** et le curseur **Aperçu des couches** aident à
+   examiner la pièce.
 4. Choisissez matière, qualité, couleur, remplissage et quantité : le prix se met à jour.
 5. **Ajouter au panier**, puis **Valider la commande** : un numéro de commande s'affiche.
 6. Retrouvez la commande dans l'onglet **Commandes** de l'administration.

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { analyze, autoOrient, centerInPlace, openEdges, transform } from './geometry';
+import { analyze, autoOrient, centerInPlace, openEdges, orientationChoices, outsideBed, thickness, transform } from './geometry';
 
 // ── Maillages d'essai construits à la main ──
 function box(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): Float32Array {
@@ -192,5 +192,59 @@ describe('contrôle du maillage', () => {
 
   it('renonce au-delà de la taille maximale plutôt que de figer le navigateur', () => {
     expect(openEdges(box(0, 0, 0, 10, 10, 10), 1e-3, 11)).toBeNull();
+  });
+});
+
+describe('axe 9 : dépassement, parois fines, orientations comparées', () => {
+  const cube = (s: number) => box(-s / 2, -s / 2, 0, s / 2, s / 2, s);
+  it('repère les triangles qui sortent du volume de la machine', () => {
+    const { pos } = transform(tee(), IDENTITY, 1);                 // 60 × 24 × 50
+    expect(outsideBed(pos, [256, 256, 256]).every((v) => v === 0)).toBeTrue();
+    const wide = outsideBed(pos, [40, 256, 256]);
+    expect(wide.slice(0, 12).every((v) => v === 0)).withContext('le pied tient').toBeTrue();
+    expect(wide.slice(12).some((v) => v === 1)).withContext('le chapeau dépasse').toBeTrue();
+    expect(outsideBed(pos, [256, 256, 45]).some((v) => v === 1)).withContext('trop haute').toBeTrue();
+    expect(outsideBed(pos, [256, 20, 256]).some((v) => v === 1)).withContext('trop profonde').toBeTrue();
+  });
+
+  it('mesure l’épaisseur locale : une plaque de 0,5 mm est fine, un cube de 20 mm ne l’est pas', () => {
+    const plate = box(-20, -20, 0, 20, 20, 0.5);
+    const thin = thickness(plate);
+    expect(thin.sampled).toBeFalse();
+    expect(Math.min(...thin.values)).toBeCloseTo(0.5, 3);
+    const thick = thickness(cube(20));
+    expect(Math.min(...thick.values)).toBeCloseTo(20, 3);
+  });
+
+  it('version allégée : au-delà du budget, seul un échantillon des faces est mesuré', () => {
+    const t = thickness(cube(20), 10);
+    expect(t.sampled).toBeTrue();
+    expect(t.values.some((v) => v === Infinity)).toBeTrue();
+    expect(Number.isFinite(t.values[0])).toBeTrue();
+  });
+
+  it('ignore les triangles écrasés et les rayons qui ne rencontrent rien', () => {
+    const flat = new Float32Array([0, 0, 0, 1, 0, 0, 2, 0, 0, ...cube(10)]);
+    const t = thickness(flat);
+    expect(t.values[0]).toBe(Infinity);
+    const single = thickness(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    expect(single.values[0]).toBe(Infinity);
+  });
+
+  it('propose des orientations distinctes : la moins chère, la plus solide, la plus belle', () => {
+    // Un champignon : retourné sur son chapeau, aucun support (50 mm de haut) ; couché, il n'a plus
+    // que 40 mm de haut mais son pied est en l'air.
+    const base = centerInPlace(concat(box(-5, -5, 0, 5, 5, 40), box(-20, -20, 40, 20, 20, 50)));
+    const choices = orientationChoices(base);
+    expect(choices[0].kind).toBe('cheap');
+    const strong = choices.find((c) => c.kind === 'strong')!;
+    expect(Math.abs(strong.down[2])).toBeLessThan(1e-9);           // couché
+    const keys = choices.map((c) => c.down.join());
+    expect(new Set(keys).size).toBe(keys.length);                  // jamais deux fois la même
+    expect(choices.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('une pièce simple peut n’avoir qu’une seule orientation à proposer', () => {
+    expect(orientationChoices(centerInPlace(box(-5, -5, 0, 5, 5, 80))).length).toBe(1);
   });
 });

@@ -31,9 +31,10 @@ RUN curl -fsSL --proto '=https' "$PRUSASLICER_URL" -o /tmp/PrusaSlicer.AppImage 
 # ── Étape 2 : exécution, sans outil de construction ni de téléchargement ───
 FROM debian:bookworm-slim
 # Bibliothèques demandées par le binaire de PrusaSlicer même en mode console (il est lié à GTK et
-# OpenGL). Liste à confirmer à la première construction (voir docs/PASSATION.md, « non vérifié »).
+# OpenGL). La variante « older-distros » de l'AppImage 2.8.1 est liée à WebKitGTK 4.0
+# (libwebkit2gtk-4.0.so.37, constaté en CI le 1er décembre 2026) : paquet libwebkit2gtk-4.0-37.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      python3 libgtk-3-0 libgl1 libegl1 libglu1-mesa libdbus-1-3 libwebkit2gtk-4.1-0 \
+      python3 libgtk-3-0 libgl1 libegl1 libglu1-mesa libdbus-1-3 libwebkit2gtk-4.0-37 \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --no-create-home --uid 10002 tranchage
 COPY --from=moteur /opt/prusa-slicer /opt/prusa-slicer

@@ -229,13 +229,15 @@ licence. Résumé de ce qui est livré :
   (`npm run test:slicer`, et le scénario Gherkin `11-tranchage.feature`) ; job CI
   `tranchage-reference` avec le vrai moteur et les pièces de `example/` (`slicer/reference.json`), sauté avec un avertissement tant que les variables
   `PRUSASLICER_URL` et `PRUSASLICER_SHA256` du dépôt ne sont pas renseignées.
-- **Non vérifié, à faire** (le moteur Docker n'était pas démarré sur ce poste et aucun téléchargement
-  n'a été fait) : construction de l'image du service et liste exacte des bibliothèques nécessaires ;
-  tranchage réel ; correspondance de l'orientation (angles d'Euler X, Y, Z de three.js) avec
-  `--rotate-x/-y/--rotate` de PrusaSlicer ; lecture des grammes de supports (types `;TYPE:Support…`) sur
-  un vrai G-code ; valeurs de `slicer/reference.json` (à enregistrer : le job CI échoue tant qu'elles
-  manquent) ; **mesures demandées** (taille de l'image, mémoire et durée sur les deux pièces) : non
-  faites ; `npm run test:docker` non lancé ; démarrage du service à la demande : non fait (le service
+- **Vrai moteur, vérifié en CI le 1er décembre 2026** : PrusaSlicer 2.8.1, AppImage « older-distros »
+  (variables du dépôt `PRUSASLICER_URL` / `PRUSASLICER_SHA256`, empreinte vérifiée par `sha256sum -c`).
+  Elle se construit sur `debian:bookworm-slim` ; elle exige **WebKitGTK 4.0** (`libwebkit2gtk-4.0-37`,
+  pas la 4.1). Image : 330 Mo. Tranchage : potence 0,5 s, équerre 0,3 s ; valeurs enregistrées dans
+  `slicer/reference.json`, le job `tranchage-reference` est bloquant. Aucun profil d'imprimante de
+  PrusaSlicer n'est utilisé : la configuration est écrite par `config_ini` et la 2.8.1 l'a acceptée.
+- **Non vérifié, à faire** : correspondance de l'orientation (angles d'Euler X, Y, Z de three.js) avec
+  `--rotate-x/-y/--rotate` de PrusaSlicer ; mémoire au plus fort d'un tranchage (seule la mémoire au
+  repos, 11 Mo, est visible en CI) ; `npm run test:docker` non lancé ; démarrage du service à la demande : non fait (le service
   au repos est un simple processus Python).
 
 ## 4 octies. Vitrine et confiance (1er décembre 2026, même branche)
@@ -306,6 +308,33 @@ Aucun déploiement, achat ni compte : l'hébergeur et le domaine sont des choix 
   d'exploitation, le proxy, la sauvegarde et la restauration réelles ; **un vrai certificat et un vrai
   serveur ne peuvent pas l'être ici** ; les scripts d'installation en mode interactif (syntaxe contrôlée
   seulement) ; la CI sur cette branche.
+
+## 4 decies. La pièce en 3D (1er décembre 2026, même branche, axe 9)
+
+Tout se passe dans le navigateur (`core/geometry.ts`, `core/viewer.ts`, page de devis) ; les prix
+viennent toujours du serveur.
+
+- **Marques par face** (`MARK` dans `viewer.ts`) : surplomb (orange-rouge), hors du volume (rouge),
+  paroi fine (violet). Les surplombs sont peints même supports désactivés (avant : masqués).
+- **Volume de la machine** : `Viewer.setBed` redessine le plateau quand le catalogue (réglages
+  « Machine ») arrive ou change ; `outsideBed` repère les faces qui dépassent, `setBedAlert` rougit le cadre.
+- **Comparer des orientations** : `orientationChoices` cherche parmi les 26 directions de
+  `autoOrient` la moins chère (= orientation automatique), la plus solide (la moins haute : une pièce
+  FDM casse entre deux couches) et la plus belle (le moins de surface en surplomb) ; doublons retirés.
+  Chacune est chiffrée par `api/quotes/print` (géométrie seulement) ; hors plateau : pas de demande.
+- **Parois fines** : `thickness` lance un rayon vers l'intérieur depuis chaque face (Möller–Trumbore,
+  coût faces × faces). **Version allégée** : au-delà de 12 millions de tests, une face sur k est
+  mesurée (`sampled`, signalé à l'écran). Calcul à la demande, une fois par fichier, mis à l'échelle
+  ensuite. Pas de Web Worker : un très gros fichier peut figer la page une à deux secondes.
+- **Aperçu des couches** : plan de coupe horizontal (`setClip`, `localClippingEnabled`) sur la pièce
+  et les supports. Le vrai tracé PrusaSlicer (G-code) n'est pas affiché : à faire avec l'axe 6.
+- **Matière** : brillance déduite de l'identifiant de la matière (`FINISH` dans la page : petg, resine,
+  tpu, abs/asa, silk), PLA et autres satinés. Un champ « aspect » dans l'administration serait plus juste.
+- **Mesure** : mode exclusif avec « Poser une face » ; deux clics, distance affichée, troisième clic
+  pour recommencer ; effacée quand la pièce bouge.
+- **Tests** : Karma (géométrie, visionneuse, page), Gherkin `14-piece-3d.feature` (6 scénarios).
+- **Poids** : lot initial 98,45 → 98,81 ko transférés.
+- **Non vérifié** : vrais téléphones, très gros fichiers, rendu de la brillance à l'œil.
 
 ### Scénario mis de côté (1er décembre 2026)
 

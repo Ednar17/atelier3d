@@ -9,8 +9,8 @@ avant l'ouverture est dans [REVUE.md](REVUE.md), section 4.
 Légende : **Fait** = livré et testé automatiquement ; **Non vérifié** = livré, mais pas essayé en
 conditions réelles sur ce poste.
 
-État des tests au dernier passage : 408 tests serveur, 21 tests du service de tranchage, 153 tests de
-l'interface, 55 tests système, 72 scénarios (ordinateur et mobile) — tous réussis, couverture 100 %.
+État des tests au dernier passage : 409 tests serveur, 21 tests du service de tranchage, 170 tests de
+l'interface, 78 scénarios (ordinateur et mobile) — tous réussis, couverture 100 %.
 Un scénario est sauté en CI sur iPhone seulement, en attendant d'être revu : « Une commande envoyée
 garde l'adresse pour le gérant » (voir PASSATION.md, « Scénario mis de côté »).
 Les tests Docker (`npm run test:docker`) n'ont pas pu être lancés (moteur Docker arrêté sur le poste).
@@ -55,9 +55,10 @@ Les tests Docker (`npm run test:docker`) n'ont pas pu être lancés (moteur Dock
 | Demande | Statut |
 |---|---|
 | Contrat du service, file en tâche de fond, cache, prix ferme, signal d'écart, G-code | Fait (testé avec un faux trancheur) |
-| Pièces de référence et job CI `tranchage-reference` | Fait. Le job est sauté (avec un avertissement) tant que PrusaSlicer n'est pas fourni ; ensuite, il échouera tant que les valeurs de référence ne sont pas enregistrées |
-| Image Docker du vrai PrusaSlicer | **Non construite** : adresse et empreinte SHA-256 de PrusaSlicer à fournir |
-| Mesures réelles (taille d'image, mémoire, durée) et orientation conforme à PrusaSlicer | Non vérifié |
+| Pièces de référence et job CI `tranchage-reference` | Fait : valeurs relevées avec le vrai moteur ; le job est bloquant |
+| Image Docker du vrai PrusaSlicer | Fait : PrusaSlicer 2.8.1 (AppImage « older-distros », empreinte vérifiée) sur Debian bookworm, construite et testée en CI |
+| Mesures réelles | Image 330 Mo ; tranchage de la potence en 0,5 s (4335 s d'impression, 14,1 g + 4,7 g de supports), de l'équerre en 0,3 s (2604 s, 17,1 g) |
+| Orientation conforme à PrusaSlicer, mémoire au tranchage | Non vérifié |
 
 ## Axe 7 — Vitrine
 
@@ -79,6 +80,21 @@ Les tests Docker (`npm run test:docker`) n'ont pas pu être lancés (moteur Dock
 | Onglet « Mise en ligne » calculé sur l'état réel du site | Fait |
 | Migrations (Alembic) | Pas nécessaire à ce jour (seulement des ajouts) |
 | Job CI de déploiement | Prêt, sans cible |
+
+## Axe 9 — La pièce en 3D (page de devis)
+
+| Demande | Statut |
+|---|---|
+| Surplombs peints en rouge selon l'angle réglé, mis à jour à chaque rotation | Fait (existait ; désormais visibles même supports désactivés) |
+| Volume réel de la machine dessiné, ce qui dépasse en rouge | Fait : le cadre suit les réglages « Machine », les faces qui dépassent et le cadre passent au rouge |
+| Poser une face sur le plateau d'un clic | Fait (existait déjà : bouton « Poser une face ») |
+| Comparer 2 ou 3 orientations avec prix et durée | Fait : la moins chère, la plus solide, la plus belle ; prix et durée calculés par le serveur |
+| Parois fines localisées | Fait, en version allégée : épaisseur mesurée face par face à la demande ; sur une pièce très détaillée, une partie des faces seulement (signalé) |
+| Aperçu des couches | Fait : curseur de coupe horizontale. Le vrai tracé issu de PrusaSlicer n'est pas fait |
+| Rendu dans la matière, mesure entre deux points | Fait : couleur et brillance selon la famille de filament ; outil « Mesurer » |
+
+Non vérifié : le rendu sur de vrais téléphones et sur de très gros fichiers (durée du contrôle des
+parois au-delà de quelques milliers de faces).
 
 ## Ce que le client doit fournir ou décider
 
