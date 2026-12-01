@@ -11,6 +11,8 @@ conditions réelles sur ce poste.
 
 État des tests au dernier passage : 408 tests serveur, 21 tests du service de tranchage, 153 tests de
 l'interface, 55 tests système, 72 scénarios (ordinateur et mobile) — tous réussis, couverture 100 %.
+Un scénario est sauté en CI sur iPhone seulement, en attendant d'être revu : « Une commande envoyée
+garde l'adresse pour le gérant » (voir PASSATION.md, « Scénario mis de côté »).
 Les tests Docker (`npm run test:docker`) n'ont pas pu être lancés (moteur Docker arrêté sur le poste).
 
 ## Axe 2 — Prix et réglages de la machine

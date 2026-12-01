@@ -307,6 +307,15 @@ Aucun déploiement, achat ni compte : l'hébergeur et le domaine sont des choix 
   serveur ne peuvent pas l'être ici** ; les scripts d'installation en mode interactif (syntaxe contrôlée
   seulement) ; la CI sur cette branche.
 
+### Scénario mis de côté (1er décembre 2026)
+
+- `10-vente.feature`, « Une commande envoyée garde l'adresse pour le gérant », étiqueté
+  `@instable-iphone` : **sauté en CI sur iPhone seulement** (`e2e/tools/acceptation.mjs`), à la demande
+  du propriétaire, en attendant d'être revu. Symptôme : sous WebKit Linux, le clic sur « Valider la
+  commande » attend 30 s sans aboutir (run 46730276817). Il passe sur ordinateur, mobile et Pixel, et
+  reste joué en local (`npm run test:acceptance:iphone`). Piste : le bouton reste désactivé (devis du
+  panier recalculé après la saisie de l'adresse, ou adresse non prise en compte par WebKit).
+
 ## 5. Pièges rencontrés
 
 - **Node** : Angular 22 exige Node ≥ 22.22. Sur le poste d'origine, Node 18 reste la version par
