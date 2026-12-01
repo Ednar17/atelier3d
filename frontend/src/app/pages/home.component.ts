@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { decimal, duration, euro } from '../core/format';
 import { Analysis, Vec3, analyze, autoOrient, centerInPlace, openEdges, transform } from '../core/geometry';
 import { demoModel, loadModelFile } from '../core/loaders';
-import { PrintEstimate, PrintOptions, PrintQuoteRequest } from '../core/models';
+import { PrintEstimate, PrintOptions, Transform, PrintQuoteRequest } from '../core/models';
 import { Viewer } from '../core/viewer';
 import { ApiService } from '../services/api.service';
 import { CartService } from '../services/cart.service';
@@ -165,6 +165,13 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     this.viewer?.dispose();
   }
 
+  /** Orientation et échelle choisies, pour que le trancheur imprime exactement la pièce chiffrée. */
+  private transform(): Transform {
+    const e = new THREE.Euler().setFromQuaternion(this.quat, 'XYZ');
+    const deg = (r: number) => Math.round((r * 180) / Math.PI * 1000) / 1000 + 0;   // + 0 : jamais « -0 »
+    return { rotation: [deg(e.x), deg(e.y), deg(e.z)], scale: (this.scale() / 100) * UNITS[this.unit()] };
+  }
+
   private options(): PrintOptions {
     return {
       material: this.material(), quality: this.quality(), color: this.color(),
@@ -318,6 +325,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
         geometry: { volume: a.volume, area: a.area, height: this.size()[2], supportVolume: a.supportVolume },
         options,
         qty: this.qty(),
+        transform: this.transform(),
       },
     }, this.sourceFile ?? undefined);
   }

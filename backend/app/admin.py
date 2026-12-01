@@ -20,6 +20,7 @@ from .account import AccountError, Credentials, change_credentials, check_login,
 from .admin_auth import COOKIE, MIN_PASSWORD_LENGTH, issue_token, token_is_valid
 from .catalog import CatalogCache
 from .files import FileStore
+from .slicing import orphan_gcode
 from .models import Color, Material, Order, OrderLine, PricingRules, PrinterSettings, Product, Quality, ShopSettings
 from .schemas import MAX_BED, MAX_QTY, OrderLineOut, Ref, _In, _Out
 from .security import RateLimiter, same_origin
@@ -107,6 +108,7 @@ class PrinterIn(_In):
     warmup: float = _bounded(0, 7200)               # s
     support_density: float = _bounded(0.01, 1)
     time_factor: float = _bounded(0.5, 3)           # calage sur les impressions réelles
+    price_tolerance: float = _bounded(0, 100)       # % d'écart estimé / ferme avant « prix à confirmer »
 
 
 class MaterialIn(_Clean):
@@ -167,6 +169,7 @@ class PrinterOut(_Out):
     warmup: float
     support_density: float
     time_factor: float
+    price_tolerance: float
 
 
 class AdminMaterial(_Out):
@@ -276,6 +279,14 @@ class AdminOrderLine(OrderLineOut):
     file_name: str
     file_size: int
     has_file: bool      # faux pour une ligne « impression » : fichier à demander au client
+    slice_status: str
+    slice_message: str
+    firm_unit_cents: int | None
+    firm_total_cents: int | None
+    slice_seconds: float | None
+    slice_grams: float | None
+    engine_version: str
+    has_gcode: bool
 
 
 class AdminEvent(_Out):
@@ -311,6 +322,7 @@ class AdminOrder(_Out):
     vat_cents: int
     invoice_number: int | None
     payment_ref: str
+    price_to_confirm: bool
     total_cents: int
     currency: str
     needs_review: bool
@@ -329,6 +341,7 @@ class AdminOrders(_Out):
     total: int
     orders: list[AdminOrder]
     mail_enabled: bool
+    slicer_enabled: bool
     statuses: list[StatusLabel]
 
 
@@ -352,7 +365,8 @@ RESOURCES = (
 
 def build_admin_router(settings: Settings, get_session: Callable, catalog_cache: CatalogCache,
                        write_guards: Sequence, files: FileStore, schedule_mail: Callable,
-                       mail_enabled: Callable[[], bool], payment_provider: Callable[[], str]) -> APIRouter:
+                       mail_enabled: Callable[[], bool], payment_provider: Callable[[], str],
+                       slicer_enabled: Callable[[], bool]) -> APIRouter:
     login_limit = RateLimiter(settings.admin_login_limit_per_minute, trust_proxy=settings.trust_proxy)
 
     def credentials(session: Session = Depends(get_session)) -> Credentials:
@@ -448,6 +462,7 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
         recent = session.scalars(query.order_by(Order.created_at.desc()).limit(100)).unique().all()
         return AdminOrders(total=session.scalar(select(func.count()).select_from(Order)),
                            orders=[admin_order(order) for order in recent], mail_enabled=mail_enabled(),
+                           slicer_enabled=slicer_enabled(),
                            statuses=[StatusLabel(code=c, label=label) for c, label in STATUSES.items()])
 
     @router.put("/orders/{order_id}/status", response_model=AdminOrder, dependencies=writes)
@@ -482,7 +497,10 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
         if order is None:
             raise HTTPException(404, "Introuvable")
         keys = [line.file_key for line in order.lines if line.file_key]
+        gcodes = [line.gcode_key for line in order.lines if line.gcode_key]
         session.delete(order)
+        session.flush()
+        keys += orphan_gcode(session, gcodes)
         session.commit()
         for key in keys:           # après la validation : une suppression annulée garde ses fichiers
             files.delete(key)
@@ -497,6 +515,18 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
         if path is None:
             raise HTTPException(404, "Introuvable")
         return FileResponse(path, media_type="application/octet-stream", filename=line.file_name,
+                            content_disposition_type="attachment")
+
+    @router.get("/orders/{order_id}/gcode/{line_id}", dependencies=guarded)
+    def download_gcode(order_id: Annotated[str, Field(pattern=r"^[0-9a-f-]{36}$")],
+                       line_id: Annotated[int, Field(ge=1)], session: Session = Depends(get_session)):
+        """G-code produit par le tranchage : c'est celui que le gérant imprime."""
+        line = session.get(OrderLine, line_id)
+        path = files.path(line.gcode_key) if line is not None and line.order_id == order_id else None
+        if path is None:
+            raise HTTPException(404, "Introuvable")
+        stem = line.file_name.rsplit(".", 1)[0] or "piece"
+        return FileResponse(path, media_type="application/octet-stream", filename=f"{stem}.gcode",
                             content_disposition_type="attachment")
 
     # ── Tarifs ──

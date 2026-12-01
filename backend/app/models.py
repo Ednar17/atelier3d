@@ -82,6 +82,7 @@ class PrinterSettings(Base):
     warmup: Mapped[float] = mapped_column(Float)             # chauffe + calibration en secondes
     support_density: Mapped[float] = mapped_column(Float)    # part pleine de l'enveloppe des supports
     time_factor: Mapped[float] = mapped_column(Float)        # calage de la durée sur la machine réelle
+    price_tolerance: Mapped[float] = mapped_column(Float, default=15.0, server_default="15")  # % avant « prix à confirmer »
     __table_args__ = (CheckConstraint(
         "id = 1 AND bed_x > 0 AND bed_y > 0 AND bed_z > 0 AND line_width > 0 AND walls >= 1 AND "
         "avg_speed > 0 AND layer_overhead >= 0 AND warmup >= 0 AND support_density > 0 AND time_factor > 0"),)
@@ -136,6 +137,8 @@ class Order(Base):
     invoice_seller: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # Référence de la session de paiement chez le prestataire.
     payment_ref: Mapped[str] = mapped_column(String(255), default="", server_default="")
+    # Le prix ferme du tranchage s'écarte trop de l'estimation : le gérant doit confirmer avec le client.
+    price_to_confirm: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     # Indexé : l'administration liste les commandes de la plus récente à la plus ancienne.
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True)
     lines: Mapped[list["OrderLine"]] = relationship(back_populates="order", cascade="all, delete-orphan")
@@ -163,11 +166,24 @@ class OrderLine(Base):
     file_key: Mapped[str] = mapped_column(String(64), default="", server_default="")
     file_name: Mapped[str] = mapped_column(String(120), default="", server_default="")
     file_size: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # Tranchage : "" (rien), pending, done, failed (refusé par le moteur), unavailable (service absent).
+    slice_status: Mapped[str] = mapped_column(String(12), default="", server_default="")
+    slice_message: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    firm_unit_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    firm_total_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    slice_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    slice_grams: Mapped[float | None] = mapped_column(Float, nullable=True)
+    engine_version: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    gcode_key: Mapped[str] = mapped_column(String(64), default="", server_default="")
     order: Mapped[Order] = relationship(back_populates="lines")
 
     @property
     def has_file(self) -> bool:
         return bool(self.file_key)
+
+    @property
+    def has_gcode(self) -> bool:
+        return bool(self.gcode_key)
     __table_args__ = (CheckConstraint("qty > 0 AND unit_cents >= 0 AND fee_cents >= 0 AND total_cents >= 0"),)
 
 
@@ -201,3 +217,16 @@ class ShopSettings(Base):
     invoice_next: Mapped[int] = mapped_column(Integer)            # prochain numéro de facture
     __table_args__ = (CheckConstraint(
         "id = 1 AND shipping_flat_cents >= 0 AND free_shipping_over_cents >= 0 AND vat_rate >= 0 AND invoice_next >= 1"),)
+
+
+class SliceCache(Base):
+    """Résultats de tranchage déjà calculés, par empreinte (fichier + réglages + version du moteur) :
+    une même pièce n'est jamais tranchée deux fois."""
+    __tablename__ = "slice_cache"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    seconds: Mapped[float] = mapped_column(Float)
+    part_grams: Mapped[float] = mapped_column(Float)
+    support_grams: Mapped[float] = mapped_column(Float)
+    engine: Mapped[str] = mapped_column(String(120))
+    gcode_key: Mapped[str] = mapped_column(String(64), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))

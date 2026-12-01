@@ -505,6 +505,40 @@ describe('écran d’administration', () => {
     expect(c.state()!.shop.vatMode).toBe('franchise');
   });
 
+  it('montre le prix ferme du tranchage, le G-code et l’écart à confirmer', () => {
+    const { fixture, http, c, el } = open();
+    el.querySelector<HTMLButtonElement>('[data-tab="orders"]')!.click();
+    const print = { type: 'print', name: 'potence.stl', details: 'PLA', qty: 1, unitCents: 900, feeCents: 300, totalCents: 1200,
+      verified: true, fileName: 'potence.stl', fileSize: 10, hasFile: true, sliceMessage: '', firmUnitCents: null,
+      firmTotalCents: null, sliceSeconds: null, sliceGrams: null, engineVersion: '', hasGcode: false };
+    const lines = [
+      { ...print, id: 1, sliceStatus: 'done', firmUnitCents: 1500, firmTotalCents: 1800, sliceSeconds: 3900, sliceGrams: 42.5,
+        engineVersion: 'PrusaSlicer-2.8.1', hasGcode: true },
+      { ...print, id: 2, sliceStatus: 'failed', sliceMessage: 'hors du plateau' },
+      { ...print, id: 3, sliceStatus: 'pending' },
+      { ...print, id: 4, sliceStatus: 'unavailable' },
+      { ...print, id: 5, sliceStatus: '' },
+      { ...print, id: 6, sliceStatus: 'done', firmTotalCents: 1200, sliceSeconds: 60, sliceGrams: 1, hasGcode: false },
+    ];
+    const order = { id: 'abcdef12-34', status: 'paid', totalCents: 7200, currency: 'EUR', needsReview: false, customerEmail: 'a@b.fr',
+      customerName: '', createdAt: '2026-11-26T10:30:00Z', lines, ...FOLLOW, deliveryMode: 'pickup', shippingCents: 0, shipName: '',
+      shipAddress: '', shipPostcode: '', shipCity: '', shipCountry: '', vatCents: 0, invoiceNumber: null, paymentRef: '', priceToConfirm: true };
+    http.expectOne('api/admin/orders').flush({ ...META, slicerEnabled: true, total: 1, orders: [order] });
+    fixture.detectChanges();
+    const items = all(fixture, '.admin-order ul li');
+    expect(items[0].querySelector('.firm-price')!.textContent).toContain('Prix ferme 18,00');
+    expect(items[0].querySelector('.firm-price')!.textContent).toContain('1 h 05');
+    expect(items[0].querySelector<HTMLAnchorElement>('a.gcode')!.getAttribute('href')).toBe('api/admin/orders/abcdef12-34/gcode/1');
+    expect(items[1].querySelector('.slice-state')!.textContent).toContain('Tranchage impossible : hors du plateau');
+    expect(items[1].querySelector('.slice-state')!.classList).toContain('bad');
+    expect(items[2].textContent).toContain('Tranchage en cours');
+    expect(items[3].textContent).toContain('estimation conservée');
+    expect(items[4].querySelector('.slice-state')).toBeNull();
+    expect(items[5].querySelector('a.gcode')).toBeNull();
+    expect(text(fixture, '.price-to-confirm')).toContain('Prix à confirmer');
+    expect(c.sliceState('inconnu')).toBe('');
+  });
+
   it('montre la livraison et la facture de chaque commande', () => {
     const { fixture, http, el } = open();
     el.querySelector<HTMLButtonElement>('[data-tab="orders"]')!.click();
@@ -989,6 +1023,8 @@ describe('page de devis', () => {
     await quote();
     c.addToCart();
     expect(cart.files().get(cart.items()[2].key)).toBe(file);
+    const order = cart.items()[2].order as { transform: { rotation: number[]; scale: number } };
+    expect(order.transform).toEqual({ rotation: [0, 0, 0], scale: 1 });
     c.loadDemo();
     await wait(250);
     await quote();

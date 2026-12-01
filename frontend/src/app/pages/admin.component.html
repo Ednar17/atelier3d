@@ -279,6 +279,7 @@
               </p>
               <p class="small"><span class="tag order-status" [attr.data-status]="order.status">{{ status(order.status) }}</span>
                 @if (order.needsReview) { <span class="tag warn">Mesures à vérifier</span> }
+                @if (order.priceToConfirm) { <span class="tag warn price-to-confirm">Prix à confirmer avec le client</span> }
                 @if (order.trackingNumber) { <span class="tag">Suivi {{ order.trackingNumber }}</span> }
               </p>
               @if (order.next.length) {
@@ -296,6 +297,15 @@
                 @for (line of order.lines; track $index) {
                   <li>{{ line.qty }} × {{ line.name }} — {{ line.details }} — {{ euro(line.totalCents) }}
                     @if (line.type === 'print') {
+                      @if (line.sliceStatus === 'done') {
+                        — <span class="firm-price">Prix ferme {{ euro(line.firmTotalCents ?? 0) }} (estimé {{ euro(line.totalCents) }}),
+                          {{ duration(line.sliceSeconds ?? 0) }}, {{ line.sliceGrams }} g</span>
+                        @if (line.hasGcode) {
+                          — <a class="gcode" [href]="'api/admin/orders/' + order.id + '/gcode/' + line.id" download>G-code</a>
+                        }
+                      } @else if (line.sliceStatus) {
+                        — <span class="slice-state" [class.bad]="line.sliceStatus === 'failed'">{{ sliceState(line.sliceStatus) }}{{ line.sliceMessage && line.sliceStatus === 'failed' ? ' : ' + line.sliceMessage : '' }}</span>
+                      }
                       @if (line.hasFile) {
                         — <a class="download" [href]="'api/admin/orders/' + order.id + '/files/' + line.id" download>Télécharger le fichier</a>
                       } @else {

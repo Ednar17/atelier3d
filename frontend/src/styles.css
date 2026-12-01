@@ -323,3 +323,4 @@ div.file-missing strong { color: #ffb02e; }
   .facture { padding: 0; max-width: none; }
   .facture .muted { color: #444; }
 }
+.slice-state.bad, .price-to-confirm { color: var(--danger); }

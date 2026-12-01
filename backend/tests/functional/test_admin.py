@@ -13,7 +13,7 @@ HASH = hash_password(PASSWORD)
 PRICING = {"machineHourlyCents": 250, "setupFeeCents": 300, "supportRemovalFeeCents": 150,
            "minUnitCents": 500, "wasteFactor": 1.08, "discounts": [{"minQty": 5, "rate": 0.05}]}
 PRINTER = {"bedX": 256, "bedY": 256, "bedZ": 256, "lineWidth": 0.42, "walls": 3, "avgSpeed": 55,
-           "layerOverhead": 4, "warmup": 300, "supportDensity": 0.15, "timeFactor": 1.0}
+           "layerOverhead": 4, "warmup": 300, "supportDensity": 0.15, "timeFactor": 1.0, "priceTolerance": 15.0}
 MATERIAL = {"name": "Nylon", "density": 1.14, "pricePerKgCents": 6000, "speedFactor": 0.8, "note": "Technique"}
 PRODUCT = {"name": "Dessous de verre", "category": "Maison", "priceCents": 700, "icon": "box",
            "description": "Lot de 4.", "active": True}

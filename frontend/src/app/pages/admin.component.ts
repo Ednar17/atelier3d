@@ -26,6 +26,7 @@ const PRINTER_FIELDS: { key: keyof AdminPrinter; id: string; label: string; hint
   { key: 'layerOverhead', id: 'm-layer', label: 'Temps perdu par couche (s)', hint: 'Changement de couche, déplacements.', min: 0, max: 120, step: 0.5 },
   { key: 'warmup', id: 'm-warmup', label: 'Chauffe et calibration (s)', hint: 'Une fois par impression.', min: 0, max: 7200, step: 10 },
   { key: 'supportDensity', id: 'm-support', label: 'Densité des supports', hint: 'Part pleine de l’enveloppe des supports (0,15 = 15 %).', min: 0.01, max: 1, step: 0.01 },
+  { key: 'priceTolerance', id: 'm-tolerance', label: 'Écart toléré (%)', hint: 'Au-delà, entre l’estimation et le prix du tranchage, la commande est marquée « prix à confirmer ».', min: 0, max: 100, step: 1 },
   { key: 'timeFactor', id: 'm-time', label: 'Correction de la durée', hint: 'Si vos impressions durent 20 % de plus que l’estimation, mettez 1,2.', min: 0.5, max: 3, step: 0.05 },
 ];
 
@@ -295,6 +296,17 @@ export class AdminComponent {
   /** Lien de la page de suivi du client, à lui renvoyer s'il l'a perdu. */
   trackingLink(order: AdminOrder): string {
     return `${location.origin}/suivi/${order.trackingToken}`;
+  }
+
+  /** Où en est le tranchage d'une ligne d'impression. */
+  sliceState(code: string): string {
+    return ({ pending: 'Tranchage en cours…', failed: 'Tranchage impossible', unavailable: 'Service de tranchage indisponible : estimation conservée' } as Record<string, string>)[code] ?? '';
+  }
+
+  /** « 1 h 05 » à partir de secondes. */
+  duration(seconds: number): string {
+    const minutes = Math.round(seconds / 60);
+    return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')}`;
   }
 
   mailState(code: string): string {

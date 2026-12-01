@@ -51,7 +51,7 @@ export const ADMIN_STATE: AdminState = {
   },
   printer: {
     bedX: 256, bedY: 256, bedZ: 256, lineWidth: 0.42, walls: 3, avgSpeed: 55,
-    layerOverhead: 4, warmup: 300, supportDensity: 0.15, timeFactor: 1,
+    layerOverhead: 4, warmup: 300, supportDensity: 0.15, timeFactor: 1, priceTolerance: 15,
   },
   materials: [{ id: 'pla', position: 0, name: 'PLA', density: 1.24, pricePerKgCents: 2500, speedFactor: 1, note: 'Standard' }],
   qualities: [{ id: 'standard', position: 0, label: 'Standard — 0,20 mm', layer: 0.2 }],

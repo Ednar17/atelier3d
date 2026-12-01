@@ -17,6 +17,8 @@ class Printer:
     support_density: float = 0.15
     # Calage sur les impressions réelles : 1,2 si elles durent 20 % de plus que l'estimation.
     time_factor: float = 1.0
+    # Écart toléré (%) entre le prix estimé et le prix ferme du tranchage avant « prix à confirmer ».
+    price_tolerance: float = 15.0
 
     @property
     def volume(self) -> float:

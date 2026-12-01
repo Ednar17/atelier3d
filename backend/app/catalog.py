@@ -54,6 +54,7 @@ class Catalog:
                 bed=(machine.bed_x, machine.bed_y, machine.bed_z), line_width=machine.line_width,
                 walls=machine.walls, avg_speed=machine.avg_speed, layer_overhead=machine.layer_overhead,
                 warmup=machine.warmup, support_density=machine.support_density, time_factor=machine.time_factor,
+                price_tolerance=machine.price_tolerance,
             ),
             pricing=Pricing(
                 machine_hourly=rules.machine_hourly_cents / 100,

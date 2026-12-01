@@ -63,9 +63,22 @@ def estimate_fdm(
     layers = math.ceil(height / layer)
     seconds = (printed / flow + layers * printer.layer_overhead + printer.warmup) * printer.time_factor
 
+    return _priced(grams, supports / 1000 * material.density, seconds, layers, material, qty, pricing)
+
+
+def firm_fdm(*, part_grams: float, support_grams: float, seconds: float, material: MaterialLike, qty: int,
+             printer: Printer = PRINTER, pricing: Pricing = PRICING) -> Estimate:
+    """Prix ferme à partir d'un vrai tranchage : mêmes règles que l'estimation, mais avec le poids et la
+    durée mesurés par le trancheur (la correction de durée de la machine s'applique aussi)."""
+    grams = (part_grams + support_grams) * pricing.waste_factor
+    return _priced(grams, support_grams, seconds * printer.time_factor, 0, material, qty, pricing)
+
+
+def _priced(grams: float, support_grams: float, seconds: float, layers: int, material: MaterialLike, qty: int,
+            pricing: Pricing) -> Estimate:
     material_cost = grams / 1000 * material.price_per_kg_cents / 100
     machine_cost = seconds / 3600 * pricing.machine_hourly
-    support_cost = pricing.support_removal_fee if supports > 0 else 0.0
+    support_cost = pricing.support_removal_fee if support_grams > 0 else 0.0
     base = max(pricing.min_unit_price, material_cost + machine_cost + support_cost)
 
     discount = discount_for(qty, pricing)
@@ -73,7 +86,7 @@ def estimate_fdm(
     setup_cents = cents(pricing.setup_fee)
     return Estimate(
         grams=grams,
-        support_grams=supports / 1000 * material.density,
+        support_grams=support_grams,
         seconds=seconds,
         layers=layers,
         material_cents=cents(material_cost),

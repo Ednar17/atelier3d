@@ -18,7 +18,7 @@ from pathlib import Path
 log = logging.getLogger("atelier3d.files")
 
 EXTENSIONS = ("stl", "stp", "step", "3mf", "obj")
-_KEY = re.compile(r"^[0-9a-f]{32}\.(stl|stp|step|3mf|obj)$")
+_KEY = re.compile(r"^[0-9a-f]{32}\.(stl|stp|step|3mf|obj|gcode)$")
 _UNSAFE = re.compile(r'[\x00-\x1f\x7f/\\:*?"<>|]')
 
 
@@ -66,6 +66,12 @@ class FileStore:
             target.unlink(missing_ok=True)
             raise
         return key, size
+
+    def save_bytes(self, data: bytes, ext: str) -> str:
+        """Range un contenu produit par le serveur (G-code) sous un nom aléatoire. Renvoie la clé."""
+        key = f"{uuid.uuid4().hex}.{ext}"
+        (self.directory / key).write_bytes(data)
+        return key
 
     def delete(self, key: str) -> None:
         """Efface un fichier (commande supprimée, enregistrement raté). Une erreur est journalisée, pas propagée."""

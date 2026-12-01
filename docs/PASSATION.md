@@ -30,6 +30,7 @@ l'impression FDM, plus tard la découpe laser et la résine. Exigences ajoutées
 | Fichiers des clients | `backend/app/files.py` | Fichiers 3D reçus à la commande : nom tiré par le serveur, dossier privé |
 | Suivi et e-mails | `backend/app/tracking.py`, `mailer.py` | États, transitions, historique, page de suivi, e-mails SMTP |
 | Vente | `backend/app/shop.py`, `payments.py`, table `shop_settings` | Livraison, TVA, facture, paiement en ligne |
+| Tranchage | `slicer/` (service, image), `backend/app/slicing.py` | Prix ferme par PrusaSlicer, file en tâche de fond, cache |
 | Défenses HTTP | `backend/app/security.py` | CSP, en-têtes, taille des requêtes, limite de débit, origine |
 | Schéma | `backend/app/models.py`, `db.py` | Tables et données de départ |
 | Moteur géométrique | `frontend/src/app/core/geometry.ts` | Volume, surplombs, supports, orientation automatique (fonctions pures) |
@@ -208,6 +209,33 @@ les valeurs de départ sont des **exemples** (`shop.DEFAULTS`).
   simulés) ; l'impression d'une facture sur papier ; la conformité juridique des factures (à faire
   valider par le comptable du client) ; la CI sur cette branche.
 
+## 4 septies. Prix ferme par tranchage (1er décembre 2026, même branche)
+
+Voir `docs/ARCHITECTURE.md` (« Moteur de tranchage ») pour le contrat, le choix de PrusaSlicer et la
+licence AGPL. Résumé de ce qui est livré :
+
+- **Service** `slicer/service.py` (bibliothèque standard seule) : `GET /version`, `POST /slice` ;
+  config PrusaSlicer générée des réglages ; limites de durée / mémoire / processeur, dossier temporaire
+  effacé, parallélisme borné. Image `slicer/Dockerfile` en deux étapes, AppImage téléchargée et vérifiée
+  par SHA-256 (adresse et empreinte à fournir : aucune n'est inventée), utilisateur non privilégié.
+  Compose : service `tranchage` sous le profil `tranchage`, sans port publié, `read_only`, 2 Go, 2 CPU.
+- **Site** (`slicing.py`) : file en tâche de fond après l'envoi du fichier, reprise au démarrage des
+  lignes en attente, cache `slice_cache`, prix ferme (`pricing.firm_fdm`, mêmes règles que l'estimation,
+  correction de durée comprise), `verified` vrai, « prix à confirmer » au-delà du seuil (onglet
+  Machine, 15 % par défaut), G-code téléchargeable par le gérant, effacé avec la dernière commande qui
+  s'en sert. Orientation et échelle du client envoyées avec la pièce (`transform`).
+- **Tests** : moteur simulé (unitaires, fonctionnels) ; service HTTP réel + faux PrusaSlicer
+  (`npm run test:slicer`, et le scénario Gherkin `11-tranchage.feature`) ; job CI
+  `tranchage-reference` avec le vrai moteur et les pièces de `example/` (`slicer/reference.json`).
+- **Non vérifié, à faire** (le moteur Docker n'était pas démarré sur ce poste et aucun téléchargement
+  n'a été fait) : construction de l'image du service et liste exacte des bibliothèques nécessaires ;
+  tranchage réel ; correspondance de l'orientation (angles d'Euler X, Y, Z de three.js) avec
+  `--rotate-x/-y/--rotate` de PrusaSlicer ; lecture des grammes de supports (types `;TYPE:Support…`) sur
+  un vrai G-code ; valeurs de `slicer/reference.json` (à enregistrer : le job CI échoue tant qu'elles
+  manquent) ; **mesures demandées** (taille de l'image, mémoire et durée sur les deux pièces) : non
+  faites ; `npm run test:docker` non lancé ; démarrage du service à la demande : non fait (le service
+  au repos est un simple processus Python).
+
 ## 5. Pièges rencontrés
 
 - **Node** : Angular 22 exige Node ≥ 22.22. Sur le poste d'origine, Node 18 reste la version par
@@ -242,7 +270,8 @@ les valeurs de départ sont des **exemples** (`shop.DEFAULTS`).
 ## 6. Ce qui reste à faire, par ordre de priorité
 
 1. ~~Paiement~~ : fait (section 4 sexies), reste à brancher les vraies clés et le webhook chez Stripe.
-2. **Re-mesure des fichiers côté serveur** avant encaissement : envoi du fichier vers un stockage
+2. **Re-mesure des fichiers côté serveur** : faite par le tranchage (4 septies) une fois le moteur
+   construit. (Texte d'origine :) avant encaissement : envoi du fichier vers un stockage
    objet privé, worker d'analyse, comparaison avec les mesures déclarées, passage de
    `verified` à vrai.
 3. **Sauvegarde du dossier des fichiers clients** (volume `fichiers`) : rien ne la planifie.

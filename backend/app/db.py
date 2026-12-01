@@ -85,6 +85,16 @@ ADDED_COLUMNS = (
     ("orders", "invoice_date", text("ALTER TABLE orders ADD COLUMN invoice_date TIMESTAMP WITH TIME ZONE")),
     ("orders", "invoice_seller", text("ALTER TABLE orders ADD COLUMN invoice_seller JSON")),
     ("orders", "payment_ref", text("ALTER TABLE orders ADD COLUMN payment_ref VARCHAR(255) NOT NULL DEFAULT ''")),
+    ("printer_settings", "price_tolerance", text("ALTER TABLE printer_settings ADD COLUMN price_tolerance FLOAT NOT NULL DEFAULT 15")),
+    ("orders", "price_to_confirm", text("ALTER TABLE orders ADD COLUMN price_to_confirm BOOLEAN NOT NULL DEFAULT FALSE")),
+    ("order_lines", "slice_status", text("ALTER TABLE order_lines ADD COLUMN slice_status VARCHAR(12) NOT NULL DEFAULT ''")),
+    ("order_lines", "slice_message", text("ALTER TABLE order_lines ADD COLUMN slice_message VARCHAR(300) NOT NULL DEFAULT ''")),
+    ("order_lines", "firm_unit_cents", text("ALTER TABLE order_lines ADD COLUMN firm_unit_cents INTEGER")),
+    ("order_lines", "firm_total_cents", text("ALTER TABLE order_lines ADD COLUMN firm_total_cents INTEGER")),
+    ("order_lines", "slice_seconds", text("ALTER TABLE order_lines ADD COLUMN slice_seconds FLOAT")),
+    ("order_lines", "slice_grams", text("ALTER TABLE order_lines ADD COLUMN slice_grams FLOAT")),
+    ("order_lines", "engine_version", text("ALTER TABLE order_lines ADD COLUMN engine_version VARCHAR(120) NOT NULL DEFAULT ''")),
+    ("order_lines", "gcode_key", text("ALTER TABLE order_lines ADD COLUMN gcode_key VARCHAR(64) NOT NULL DEFAULT ''")),
     ("order_lines", "file_size", text("ALTER TABLE order_lines ADD COLUMN file_size INTEGER NOT NULL DEFAULT 0")),
 )
 ADDED_INDEXES = (
@@ -139,5 +149,6 @@ def init_db(engine: Engine) -> sessionmaker[Session]:
                 id=1, bed_x=x, bed_y=y, bed_z=z, line_width=PRINTER.line_width, walls=PRINTER.walls,
                 avg_speed=PRINTER.avg_speed, layer_overhead=PRINTER.layer_overhead, warmup=PRINTER.warmup,
                 support_density=PRINTER.support_density, time_factor=PRINTER.time_factor,
+                price_tolerance=PRINTER.price_tolerance,
             ))
     return factory

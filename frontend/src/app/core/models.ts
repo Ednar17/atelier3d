@@ -34,7 +34,9 @@ export interface PrintEstimate {
 // Ce qui part au serveur à la commande : des références et des quantités, jamais de prix.
 export type OrderItem =
   | { type: 'product'; id: string; color: string; qty: number }
-  | { type: 'print'; name: string; geometry: GeometryMetrics; options: PrintOptions; qty: number };
+  | { type: 'print'; name: string; geometry: GeometryMetrics; options: PrintOptions; qty: number; transform?: Transform };
+/** Orientation (degrés, ordre X, Y, Z) et échelle (unité comprise) du fichier d'origine, pour le tranchage. */
+export interface Transform { rotation: [number, number, number]; scale: number }
 
 /** Comment recontacter le client. */
 export interface Contact { email: string; name: string }

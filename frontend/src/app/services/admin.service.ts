@@ -11,7 +11,7 @@ export interface AdminPricing {
 /** Réglages de la machine (plateau en mm, vitesses, calage de la durée sur les impressions réelles). */
 export interface AdminPrinter {
   bedX: number; bedY: number; bedZ: number; lineWidth: number; walls: number; avgSpeed: number;
-  layerOverhead: number; warmup: number; supportDensity: number; timeFactor: number;
+  layerOverhead: number; warmup: number; supportDensity: number; timeFactor: number; priceTolerance: number;
 }
 /** Une ligne de catalogue vue par l'administrateur (les champs dépendent du type). */
 export type AdminItem = { id: string; position: number } & Record<string, string | number | boolean>;
@@ -31,7 +31,12 @@ export interface AdminState {
   icons: string[];
 }
 /** Ligne de commande vue par l'administrateur : hasFile faux pour une impression = fichier à demander au client. */
-export interface AdminOrderLine extends OrderLine { id: number; fileName: string; fileSize: number; hasFile: boolean }
+export interface AdminOrderLine extends OrderLine {
+  id: number; fileName: string; fileSize: number; hasFile: boolean;
+  /** Tranchage : '' (aucun), pending, done, failed, unavailable. */
+  sliceStatus: string; sliceMessage: string; firmUnitCents: number | null; firmTotalCents: number | null;
+  sliceSeconds: number | null; sliceGrams: number | null; engineVersion: string; hasGcode: boolean;
+}
 /** emailStatus : sent, failed, disabled (SMTP non configuré) ou vide (envoi en cours). */
 export interface AdminEvent { status: string; at: string; emailStatus: string }
 export interface AdminOrder {
@@ -40,9 +45,10 @@ export interface AdminOrder {
   note: string; trackingNumber: string; trackingToken: string; events: AdminEvent[]; next: string[];
   deliveryMode: string; shippingCents: number; shipName: string; shipAddress: string; shipPostcode: string;
   shipCity: string; shipCountry: string; vatCents: number; invoiceNumber: number | null; paymentRef: string;
+  priceToConfirm: boolean;
 }
 export interface AdminOrders {
-  total: number; orders: AdminOrder[]; mailEnabled: boolean; statuses: { code: string; label: string }[];
+  total: number; orders: AdminOrder[]; mailEnabled: boolean; slicerEnabled: boolean; statuses: { code: string; label: string }[];
 }
 /** Compte connecté. provisional : identifiants de départ encore en place, à remplacer. */
 export interface AdminAccount { authenticated: boolean; username: string; provisional: boolean }

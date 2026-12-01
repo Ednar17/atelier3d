@@ -137,3 +137,18 @@ les crée dans GitHub, sans doublon.
 - Activer la résine ou la découpe laser : `enabled=True` dans `workshop.py`, une fois le
   moteur de prix correspondant écrit.
 - Fichiers d'exemple : `node e2e/tools/make-example.mjs`.
+
+
+## Mettre à jour le moteur de tranchage
+
+1. Sur https://github.com/prusa3d/PrusaSlicer/releases, choisir la version et l'AppImage Linux x64.
+2. Télécharger le fichier, calculer son empreinte (`sha256sum`) et la comparer à celle publiée.
+3. Renseigner `PRUSASLICER_URL` et `PRUSASLICER_SHA256` (variables du dépôt GitHub pour la CI, `.env`
+   pour une construction locale), puis `docker compose --profile tranchage build tranchage`.
+4. Lancer le service et `python slicer/check_reference.py http://127.0.0.1:8200` : les écarts avec
+   `slicer/reference.json` disent ce que la nouvelle version change aux durées et aux poids.
+5. Si le changement est voulu : `--record`, relire `slicer/reference.json`, versionner. Sinon, garder
+   l'ancienne version. La version du moteur fait partie de l'empreinte du cache : les pièces seront
+   retranchées avec la nouvelle.
+
+Tests sans le vrai moteur : `npm run test:slicer` (faux PrusaSlicer, `slicer/tests/faux_trancheur.py`).

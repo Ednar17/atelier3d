@@ -53,6 +53,7 @@ téléphone Android ; un déploiement sur un serveur réel ; la tenue en charge.
 | 5 | **Remplacer tarifs et produits d'exemple.** | Les valeurs fournies ne correspondent à aucun coût réel. | Client |
 | 6 | **Sauvegardes** de la base **et du dossier des fichiers clients** (volume `fichiers`), planifiées. | Les commandes figurent dans `installation/LISEZMOI.md`, mais rien ne les lance automatiquement. | Client |
 | 6 bis | **Serveur d'e-mails** : renseigner `SMTP_HOST`, `SMTP_FROM` (et identifiants) et `PUBLIC_URL` dans `.env`. | Sans eux, aucun e-mail ne part (confirmation, changements d'état) ; l'administration le signale. | Client |
+| 6 ter | **Service de tranchage** (facultatif) : construire l'image (`PRUSASLICER_URL`, `PRUSASLICER_SHA256`), enregistrer les valeurs de référence, lancer avec `--profile tranchage` et `SLICER_URL`. | Sans lui, le prix reste une estimation (« mesures à vérifier »). Le moteur est sous AGPL : programme séparé, ne pas l'intégrer au site. | Développeur |
 | 7 | **Accès à l'image** : le dépôt est privé, donc l'image publiée l'est aussi. | Le script d'installation ne peut pas la télécharger sans un compte autorisé. | Propriétaire du dépôt |
 
 ## 5. Limites connues, acceptables pour un démarrage

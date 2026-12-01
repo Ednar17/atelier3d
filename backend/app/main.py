@@ -35,6 +35,7 @@ from .schemas import (MAX_LINES, ConfigOut, InvoiceOut, OrderCreated, OrderCreat
 from .security import BodyLimitMiddleware, RateLimiter, SecurityHeadersMiddleware, json_only, same_origin
 from .settings import Settings, load_settings
 from .shop import invoice_label
+from .slicing import HttpSlicer, SliceQueue
 from .tracking import STATUSES, TransitionError, advance, notify
 from .workshop import TECHNOLOGIES
 
@@ -73,6 +74,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.mailer = Mailer(settings)
     # Prestataire de paiement (None : paiement en ligne désactivé, règlement hors ligne).
     app.state.payments = make_provider(settings.payment_provider, settings.stripe_secret_key, settings.stripe_webhook_secret)
+    # Tranchage en tâche de fond (service séparé). Sans SLICER_URL : estimation seule, comme avant.
+    slicer = HttpSlicer(settings.slicer_url, settings.slicer_timeout) if settings.slicer_url else None
+    app.state.slicing = SliceQueue(session_factory, catalog_cache, files, slicer, settings.slicer_concurrency)
+    app.state.slicing.resume()
     if isinstance(app.state.payments, SimulatedProvider):
         log.warning("PAIEMENT SIMULÉ ACTIF : réservé aux tests, ne jamais l'utiliser en production.")
 
@@ -294,18 +299,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(413, "Fichier trop volumineux.") from None
             try:
                 line.file_key, line.file_name, line.file_size = key, clean_name(name), size
+                if app.state.slicing.enabled:
+                    line.slice_status = "pending"
                 close_uploads_if_complete(order)
+                line_id = line.id
                 session.commit()
             except BaseException:
                 session.rollback()
                 files.delete(key)      # pas de fichier orphelin si l'enregistrement échoue
                 raise
         log.info("fichier reçu pour la commande %s (%d octets)", order_id[:8], size)
+        app.state.slicing.submit(line_id)          # tranché en tâche de fond : la réponse n'attend pas
 
     # Avant la route « attrape-tout » ci-dessous, sinon /api/admin/* répondrait toujours 404.
     api.include_router(build_admin_router(
         settings, get_session, catalog_cache, write_guards, files, schedule_mail, lambda: app.state.mailer.enabled,
-        lambda: app.state.payments.name if app.state.payments else ""))
+        lambda: app.state.payments.name if app.state.payments else "", lambda: app.state.slicing.enabled))
 
     @api.api_route("/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)
     def api_not_found(rest: str):

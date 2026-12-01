@@ -43,6 +43,8 @@ services:
       # Paiement en ligne (facultatif) : sans ces deux clés, paiement hors ligne.
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      # Prix ferme par tranchage (facultatif) : http://tranchage:8200 avec le profil « tranchage ».
+      SLICER_URL: ${SLICER_URL:-}
       # Empreinte du mot de passe de l'administration (voir README). Vide : /admin désactivé.
       ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:-}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
@@ -54,6 +56,25 @@ services:
       # Fichiers 3D des clients : à sauvegarder avec la base (voir LISEZMOI.md / README).
       - fichiers:/data/fichiers
     read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # Service de tranchage (facultatif) : docker compose --profile tranchage up
+  # puis SLICER_URL=http://tranchage:8200 dans .env. Joignable du seul site (aucun port publié).
+  tranchage:
+    profiles: ["tranchage"]
+    build:
+      context: ./slicer
+      args:
+        PRUSASLICER_URL: ${PRUSASLICER_URL:-}
+        PRUSASLICER_SHA256: ${PRUSASLICER_SHA256:-}
+    image: ${ATELIER3D_TRANCHAGE_IMAGE:-atelier3d-tranchage:local}
+    environment:
+      SLICER_CONCURRENCY: ${SLICER_CONCURRENCY:-1}
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 2g
+    cpus: 2
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
 

@@ -44,6 +44,8 @@ services:
       # Paiement en ligne (facultatif) : sans ces deux clés, paiement hors ligne.
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      # Prix ferme par tranchage (facultatif) : http://tranchage:8200 avec le profil « tranchage ».
+      SLICER_URL: ${SLICER_URL:-}
     ports:
       # Accessible depuis ce seul ordinateur. Pour ouvrir le site au réseau ou à Internet,
       # placez-le derrière un proxy HTTPS : voir LISEZMOI.md.

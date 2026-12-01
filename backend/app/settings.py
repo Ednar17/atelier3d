@@ -43,6 +43,10 @@ class Settings:
     payment_provider: str = "stripe"
     stripe_secret_key: str = ""
     stripe_webhook_secret: str = ""
+    # Service de tranchage (conteneur séparé, réseau interne). Vide : pas de prix ferme, estimation seule.
+    slicer_url: str = ""
+    slicer_concurrency: int = 1
+    slicer_timeout: float = 600
 
 
 def load_settings() -> Settings:
@@ -76,4 +80,7 @@ def load_settings() -> Settings:
         payment_provider=env.get("PAYMENT_PROVIDER", "").strip().lower() or defaults.payment_provider,
         stripe_secret_key=env.get("STRIPE_SECRET_KEY", "").strip(),
         stripe_webhook_secret=env.get("STRIPE_WEBHOOK_SECRET", "").strip(),
+        slicer_url=env.get("SLICER_URL", "").strip(),
+        slicer_concurrency=max(1, int(env.get("SLICER_CONCURRENCY", defaults.slicer_concurrency))),
+        slicer_timeout=float(env.get("SLICER_TIMEOUT", defaults.slicer_timeout)),
     )

@@ -61,12 +61,27 @@ class ProductItem(_In):
     qty: Qty
 
 
+class Transform(_In):
+    """Orientation (angles d'Euler en degrés, ordre X, Y puis Z) et échelle (unité comprise) choisies par
+    le client : le trancheur les applique au fichier d'origine pour imprimer ce qui a été chiffré."""
+    rotation: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0], min_length=3, max_length=3)
+    scale: float = Field(default=1.0, gt=0, le=100, allow_inf_nan=False)
+
+    @field_validator("rotation")
+    @classmethod
+    def bounded(cls, v):
+        if not all(-360 <= a <= 360 for a in v):
+            raise ValueError("angle hors bornes")
+        return v
+
+
 class PrintItem(_In):
     type: Literal["print"]
     name: str = Field(min_length=1, max_length=255)
     geometry: Geometry
     options: PrintOptions
     qty: Qty
+    transform: Transform = Field(default_factory=Transform)
 
     @field_validator("name")
     @classmethod
