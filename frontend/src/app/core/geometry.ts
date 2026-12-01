@@ -218,3 +218,125 @@ export function openEdges(pos: Float32Array, eps = 1e-3, maxTriangles = 1_000_00
   for (const count of uses.values()) if (count !== 2) open++;
   return open;
 }
+
+/**
+ * Triangles qui sortent du volume d'impression (pièce centrée en XY, posée en Z = 0, comme
+ * après `transform`). 1 par triangle dont un sommet dépasse : c'est ce qui est peint en rouge.
+ */
+export function outsideBed(pos: Float32Array, bed: Vec3): Uint8Array {
+  const n = pos.length / 9;
+  const out = new Uint8Array(n);
+  const hx = bed[0] / 2 + 1e-3, hy = bed[1] / 2 + 1e-3, hz = bed[2] + 1e-3;
+  for (let t = 0; t < n; t++)
+    for (let v = 0; v < 3; v++) {
+      const o = t * 9 + v * 3;
+      if (Math.abs(pos[o]) > hx || Math.abs(pos[o + 1]) > hy || pos[o + 2] > hz) { out[t] = 1; break; }
+    }
+  return out;
+}
+
+export interface Thickness {
+  /** Épaisseur mesurée sous chaque triangle (unité du maillage) ; Infinity = non mesuré ou rien en face. */
+  values: Float32Array;
+  /** Vrai si seule une partie des triangles a été mesurée (pièce trop détaillée pour tout mesurer). */
+  sampled: boolean;
+}
+
+/**
+ * Épaisseur locale : depuis le centre de chaque triangle, un rayon part vers l'intérieur (contre la
+ * normale) et l'on retient la distance à la première autre face rencontrée. Coût : triangles mesurés
+ * × triangles du maillage ; au-delà de `budget` tests, on ne mesure qu'un triangle sur k (version
+ * allégée, signalée par `sampled`) pour ne jamais figer la page.
+ */
+export function thickness(pos: Float32Array, budget = 12_000_000): Thickness {
+  const n = pos.length / 9;
+  const values = new Float32Array(n).fill(Infinity);
+  const step = Math.max(1, Math.ceil((n * n) / budget));
+  for (let t = 0; t < n; t += step) {
+    const o = t * 9;
+    const ux = pos[o + 3] - pos[o], uy = pos[o + 4] - pos[o + 1], uz = pos[o + 5] - pos[o + 2];
+    const wx = pos[o + 6] - pos[o], wy = pos[o + 7] - pos[o + 1], wz = pos[o + 8] - pos[o + 2];
+    let dx = -(uy * wz - uz * wy), dy = -(uz * wx - ux * wz), dz = -(ux * wy - uy * wx);
+    const len = Math.hypot(dx, dy, dz);
+    if (!len) continue;
+    dx /= len; dy /= len; dz /= len;
+    const ox = (pos[o] + pos[o + 3] + pos[o + 6]) / 3;
+    const oy = (pos[o + 1] + pos[o + 4] + pos[o + 7]) / 3;
+    const oz = (pos[o + 2] + pos[o + 5] + pos[o + 8]) / 3;
+    let best = Infinity;
+    for (let s = 0; s < n; s++) {
+      if (s === t) continue;
+      // Möller–Trumbore : intersection du rayon avec le triangle s.
+      const p = s * 9;
+      const ax = pos[p], ay = pos[p + 1], az = pos[p + 2];
+      const e1x = pos[p + 3] - ax, e1y = pos[p + 4] - ay, e1z = pos[p + 5] - az;
+      const e2x = pos[p + 6] - ax, e2y = pos[p + 7] - ay, e2z = pos[p + 8] - az;
+      const px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x;
+      const det = e1x * px + e1y * py + e1z * pz;
+      if (Math.abs(det) < 1e-12) continue;
+      const inv = 1 / det;
+      const sx = ox - ax, sy = oy - ay, sz = oz - az;
+      const u = (sx * px + sy * py + sz * pz) * inv;
+      if (u < 0 || u > 1) continue;
+      const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x;
+      const v = (dx * qx + dy * qy + dz * qz) * inv;
+      if (v < 0 || u + v > 1) continue;
+      const d = (e2x * qx + e2y * qy + e2z * qz) * inv;
+      if (d > 1e-6 && d < best) best = d;
+    }
+    values[t] = best;
+  }
+  return { values, sampled: step > 1 };
+}
+
+export type OrientationKind = 'cheap' | 'strong' | 'clean';
+export interface OrientationChoice { kind: OrientationKind; down: Vec3 }
+
+/**
+ * Trois orientations à comparer, cherchées parmi les 26 directions de `autoOrient` :
+ * - « cheap » : le moins de supports (celle de l'orientation automatique) ;
+ * - « strong » : la pièce la moins haute, donc le plus de matière dans le plan des couches
+ *   (une pièce FDM casse entre deux couches) ;
+ * - « clean » : le moins de surface en surplomb, donc le moins de traces de supports.
+ * Les doublons sont retirés : il peut n'en rester qu'une ou deux.
+ */
+export function orientationChoices(base: Float32Array, overhangDeg = 45): OrientationChoice[] {
+  const n = base.length / 9;
+  const sinT = Math.sin((overhangDeg * Math.PI) / 180);
+  const dirs: Vec3[] = [];
+  for (let a = -1; a <= 1; a++)
+    for (let b = -1; b <= 1; b++)
+      for (let c = -1; c <= 1; c++) {
+        const l = Math.hypot(a, b, c);
+        if (l) dirs.push([a / l, b / l, c / l]);
+      }
+  dirs.sort((p, q) => Math.abs(p[0]) + Math.abs(p[1]) + Math.abs(p[2]) - (Math.abs(q[0]) + Math.abs(q[1]) + Math.abs(q[2])));
+  const stats = dirs.map((d) => {
+    let lo = Infinity, hi = -Infinity, overhangArea = 0;
+    for (let i = 0; i < base.length; i += 3) {
+      const p = base[i] * d[0] + base[i + 1] * d[1] + base[i + 2] * d[2];
+      if (p < lo) lo = p;
+      if (p > hi) hi = p;
+    }
+    for (let t = 0; t < n; t++) {
+      const o = t * 9;
+      const ux = base[o + 3] - base[o], uy = base[o + 4] - base[o + 1], uz = base[o + 5] - base[o + 2];
+      const wx = base[o + 6] - base[o], wy = base[o + 7] - base[o + 1], wz = base[o + 8] - base[o + 2];
+      const nX = uy * wz - uz * wy, nY = uz * wx - ux * wz, nZ = ux * wy - uy * wx;
+      const len = Math.hypot(nX, nY, nZ);
+      if (!len || (nX * d[0] + nY * d[1] + nZ * d[2]) / len <= sinT) continue;
+      // Face tournée vers le bas : en surplomb, sauf si elle repose sur le plateau.
+      const h = hi - ((base[o] + base[o + 3] + base[o + 6]) * d[0] + (base[o + 1] + base[o + 4] + base[o + 7]) * d[1] + (base[o + 2] + base[o + 5] + base[o + 8]) * d[2]) / 3;
+      if (h > MIN_H) overhangArea += len / 2;
+    }
+    return { d, height: hi - lo, overhangArea };
+  });
+  const pick = (score: (s: (typeof stats)[number]) => number): Vec3 =>
+    stats.reduce((best, s) => (score(s) < score(best) - 1e-6 ? s : best)).d;
+  const choices: OrientationChoice[] = [
+    { kind: 'cheap', down: autoOrient(base, overhangDeg) },
+    { kind: 'strong', down: pick((s) => s.height * 1e6 + s.overhangArea) },
+    { kind: 'clean', down: pick((s) => s.overhangArea * 1e3 + s.height) },
+  ];
+  return choices.filter((c, i) => choices.findIndex((o) => o.down.every((v, k) => Math.abs(v - c.down[k]) < 1e-9)) === i);
+}
