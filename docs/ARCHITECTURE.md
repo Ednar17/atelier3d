@@ -202,11 +202,11 @@ commande stable ; CuraEngine n'existe qu'en sources à compiler (chaîne Conan) 
 de mode console documenté. Contrepartie : le binaire dépend de GTK et d'OpenGL, l'image est plus
 lourde qu'avec un moteur purement console.
 
-**Licence** : PrusaSlicer est sous AGPL-3.0. Il reste un programme distinct, appelé par sa ligne de
+**Licence** : PrusaSlicer est sous une licence libre à réciprocité forte (voir son dépôt officiel). Il reste un programme distinct, appelé par sa ligne de
 commande depuis `slicer/service.py` (code du projet) ; aucun fichier du moteur n'est dans le dépôt
 ni lié au site. Le contrôle `ci/check_licences.py` porte sur les sources du dépôt et les dépendances
 livrées avec le site : il ne voit pas le moteur, et c'est normal ; l'image du service, elle, contient
-un programme AGPL, à redistribuer avec ses conditions (lien vers les sources officielles) si elle est
+ce programme, à redistribuer avec ses conditions (lien vers les sources officielles) si elle est
 publiée.
 
 Parcours : aucun tranchage avant la commande ; à la réception du fichier, la ligne part dans une file

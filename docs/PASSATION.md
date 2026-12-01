@@ -212,8 +212,8 @@ les valeurs de départ sont des **exemples** (`shop.DEFAULTS`).
 
 ## 4 septies. Prix ferme par tranchage (1er décembre 2026, même branche)
 
-Voir `docs/ARCHITECTURE.md` (« Moteur de tranchage ») pour le contrat, le choix de PrusaSlicer et la
-licence AGPL. Résumé de ce qui est livré :
+Voir `docs/ARCHITECTURE.md` (« Moteur de tranchage ») pour le contrat, le choix de PrusaSlicer et sa
+licence. Résumé de ce qui est livré :
 
 - **Service** `slicer/service.py` (bibliothèque standard seule) : `GET /version`, `POST /slice` ;
   config PrusaSlicer générée des réglages ; limites de durée / mémoire / processeur, dossier temporaire

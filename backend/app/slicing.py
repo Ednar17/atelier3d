@@ -171,6 +171,12 @@ class SliceQueue:
                 engine = self.slicer.version()
                 key = fingerprint(model, ext, settings, engine)
                 cached = session.get(SliceCache, key)
+                # Entrée dont le G-code a disparu (base restaurée sans les fichiers, dossier remplacé) :
+                # on retranche plutôt que de lier la commande à un fichier introuvable.
+                if cached is not None and self.files.path(cached.gcode_key) is None:
+                    session.delete(cached)
+                    session.flush()
+                    cached = None
                 if cached is None:
                     result, gcode = self.slicer.slice(model, ext, settings)
                     cached = SliceCache(key=key, seconds=result.seconds, part_grams=result.part_grams,

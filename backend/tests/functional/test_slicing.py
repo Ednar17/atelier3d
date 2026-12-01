@@ -134,6 +134,21 @@ def test_une_piece_deja_tranchee_ne_l_est_pas_deux_fois(admin, print_item):
     assert len(slicer.calls) == 3                                           # nouvelle version du moteur
 
 
+def test_g_code_du_cache_disparu_la_piece_est_retranchee(admin, print_item):
+    # Base restaurée sans les fichiers, ou dossier des fichiers remplacé : l'entrée du cache existe encore
+    # mais son G-code non. La commande ne doit jamais pointer vers un fichier introuvable.
+    slicer = with_slicer(admin, FakeSlicer())
+    first = order_and_send(admin, print_item)
+    files = admin.app.state.files
+    files.delete(line_of(admin, first["id"])["gcode"])
+    second = order_and_send(admin, print_item)
+    assert len(slicer.calls) == 2
+    gcode = line_of(admin, second["id"])["gcode"]
+    assert files.path(gcode) is not None
+    with Session(admin.app.state.engine) as s:
+        assert [entry.gcode_key for entry in s.scalars(select(SliceCache))] == [gcode]
+
+
 def test_service_en_panne_puis_repris_au_demarrage(admin, print_item):
     slicer = with_slicer(admin, FakeSlicer(error=SlicerUnavailable("connexion refusée")))
     placed = order_and_send(admin, print_item)
