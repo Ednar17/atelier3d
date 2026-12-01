@@ -378,6 +378,11 @@ viennent toujours du serveur.
 
 ## 6. Ce qui reste à faire, par ordre de priorité
 
+0. **Calage sur la vraie imprimante, avant l'ouverture** : dérouler `docs/FICHE-TEST-ATELIER.md`
+   (réglages « Machine » relus par l'imprimeur, quatre pièces imprimées avec le G-code du site, durée
+   et poids réels comparés, « Correction de la durée » ajustée). Vérifie aussi le dernier point non
+   vérifié du tranchage : l'orientation choisie sur le site est-elle celle que PrusaSlicer imprime ?
+0 bis. **Scénario mis de côté sur iPhone** (section « Scénario mis de côté ») : à revoir.
 1. ~~Paiement~~ : fait (section 4 sexies), reste à brancher les vraies clés et le webhook chez Stripe.
 2. **Re-mesure des fichiers côté serveur** : faite par le tranchage (4 septies) une fois le moteur
    construit. (Texte d'origine :) avant encaissement : envoi du fichier vers un stockage
