@@ -31,6 +31,7 @@ l'impression FDM, plus tard la découpe laser et la résine. Exigences ajoutées
 | Suivi et e-mails | `backend/app/tracking.py`, `mailer.py` | États, transitions, historique, page de suivi, e-mails SMTP |
 | Vente | `backend/app/shop.py`, `payments.py`, table `shop_settings` | Livraison, TVA, facture, paiement en ligne |
 | Tranchage | `slicer/` (service, image), `backend/app/slicing.py` | Prix ferme par PrusaSlicer, file en tâche de fond, cache |
+| Vitrine | `backend/app/vitrine.py`, tables `site_content`, `gallery_photos` | Réalisations, délais, textes de l'atelier, pages légales, référencement |
 | Défenses HTTP | `backend/app/security.py` | CSP, en-têtes, taille des requêtes, limite de débit, origine |
 | Schéma | `backend/app/models.py`, `db.py` | Tables et données de départ |
 | Moteur géométrique | `frontend/src/app/core/geometry.ts` | Volume, surplombs, supports, orientation automatique (fonctions pures) |
@@ -235,6 +236,37 @@ licence AGPL. Résumé de ce qui est livré :
   manquent) ; **mesures demandées** (taille de l'image, mémoire et durée sur les deux pièces) : non
   faites ; `npm run test:docker` non lancé ; démarrage du service à la demande : non fait (le service
   au repos est un simple processus Python).
+
+## 4 octies. Vitrine et confiance (1er décembre 2026, même branche)
+
+Rien n'est inventé sur l'atelier : tout vient de l'administration (onglet **Vitrine**, et délais dans
+l'onglet **Vente**, fiches dans **Matières**).
+
+- **Réalisations** : photos envoyées par le gérant seul (`POST /api/admin/gallery`, corps = image), type
+  reconnu au contenu (JPEG, PNG, WebP ; SVG refusé), 2 Mo au plus : **refusées** au-delà, pas
+  redimensionnées (le faire demanderait une bibliothèque d'images, non ajoutée). Texte alternatif
+  obligatoire. Servies sous `/medias/<clé>` avec cache d'un an (`immutable`), chargement différé.
+  Galerie vide : rubrique masquée. Aucune photo d'exemple.
+- **Délais** : délai de base en jours ouvrés + un jour par tranche d'heures d'impression estimées
+  (`vitrine.lead_days`), affiché sur le devis, le panier (« estimation ») et dans l'e-mail de confirmation.
+- **Conseils** : fiche par matière (usages, résistance, chaleur, aspect), modifiable ; valeurs de départ
+  = propriétés générales des matières, pour une base neuve seulement. Aides « Qu'est-ce que… » (balises
+  `details`, utilisables au clavier) pour qualité, remplissage, supports.
+- **Atelier** : « Qui sommes-nous » et coordonnées sur l'accueil (masqués si vides). Pages
+  `/mentions-legales`, `/cgv`, `/confidentialite` : texte du gérant, sinon gabarit des rubriques marqué
+  « à compléter » (jamais de texte juridique). Liens en pied de page et près du champ e-mail.
+- **Référencement** : titre et description par page (données des routes), Open Graph (statique dans
+  `index.html`, puis mis à jour par `SeoService`), données structurées LocalBusiness (si raison sociale)
+  et ItemList/Product (boutique) en bloc `application/ld+json` ajouté par le script (jamais exécuté :
+  la CSP n'a pas changé), `robots.txt` et `sitemap.xml` générés par le serveur ; suivi, facture et
+  administration en `noindex` et exclus de `robots.txt`.
+- **Poids de l'accueil** (compilation de production, avant → après l'axe) : chargement initial
+  354,57 → 362,54 ko bruts (96,41 → 98,45 ko transférés, +2 %) ; module de la page de devis
+  588,18 → 592,50 ko bruts (129,22 → 130,51 ko transférés).
+- **Non vérifié** : contrastes mesurés avec un outil (les couleurs n'ont pas changé, sauf l'orange
+  existant pour les alertes) ; rendu des balises Open Graph par un vrai réseau social ; indexation réelle ;
+  la CI sur cette branche. **À fournir par le client** : photos de ses réalisations, textes légaux
+  (mentions, CGV, confidentialité), présentation et coordonnées.
 
 ## 5. Pièges rencontrés
 

@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
+from pydantic.alias_generators import to_camel
 from pydantic import Field, StrictBool, StrictInt, StrictStr, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
@@ -21,11 +22,13 @@ from .admin_auth import COOKIE, MIN_PASSWORD_LENGTH, issue_token, token_is_valid
 from .catalog import CatalogCache
 from .files import FileStore
 from .slicing import orphan_gcode
-from .models import Color, Material, Order, OrderLine, PricingRules, PrinterSettings, Product, Quality, ShopSettings
+from .models import (Color, GalleryPhoto, Material, Order, OrderLine, PricingRules, PrinterSettings, Product, Quality,
+                     ShopSettings, SiteContent)
 from .schemas import MAX_BED, MAX_QTY, OrderLineOut, Ref, _In, _Out
 from .security import RateLimiter, same_origin
 from .settings import Settings
 from .tracking import STATUSES, TRANSITIONS, TransitionError, advance
+from .vitrine import CONTENT_KEYS, IMAGE_TYPES, MAX_IMAGE_BYTES, image_type
 
 log = logging.getLogger("atelier3d.admin")
 
@@ -118,6 +121,10 @@ class MaterialIn(_Clean):
     speed_factor: float = Field(ge=0.1, le=3, allow_inf_nan=False)
     note: _text(200, 0) = ""
     position: Position | None = None
+    uses: _text(200, 0) = ""          # fiche conseil, affichée au client près du choix de la matière
+    strength: _text(200, 0) = ""
+    heat: _text(200, 0) = ""
+    look: _text(200, 0) = ""
 
 
 class QualityIn(_Clean):
@@ -180,6 +187,10 @@ class AdminMaterial(_Out):
     speed_factor: float
     note: str
     position: int
+    uses: str
+    strength: str
+    heat: str
+    look: str
 
 
 class AdminQuality(_Out):
@@ -233,6 +244,8 @@ class ShopIn(_In):
     seller_address: _text(300, 0)
     seller_siret: Annotated[StrictStr, Field(pattern=r"^(\d{14})?$")]
     seller_vat_number: Annotated[StrictStr, Field(pattern=r"^([A-Z]{2}[A-Z0-9]{2,13})?$")]
+    lead_days: Annotated[StrictInt, Field(ge=0, le=60)]
+    lead_hours_per_day: Annotated[StrictInt, Field(ge=0, le=24)]
 
     @model_validator(mode="after")
     def coherent(self):
@@ -258,15 +271,51 @@ class ShopOut(_Out):
     seller_address: str
     seller_siret: str
     seller_vat_number: str
+    lead_days: int
+    lead_hours_per_day: int
     invoice_next: int
     payment_enabled: bool = False
     payment_provider: str = ""
+
+
+class ContentIn(_In):
+    """Textes de l'atelier. Retours à la ligne gardés (paragraphes) ; aucun HTML interprété à l'affichage."""
+    about: _text(2000, 0)
+    contact_email: Annotated[StrictStr, Field(max_length=254, pattern=r"^([^@\s<>\"',;]+@[^@\s<>\"',;]+\.[^@\s<>\"',;.]{2,})?$")]
+    contact_phone: Annotated[StrictStr, Field(max_length=40, pattern=r"^[0-9 +().-]*$")]
+    contact_address: _text(300, 0)
+    legal_mentions: _text(20000, 0)
+    cgv: _text(20000, 0)
+    privacy: _text(20000, 0)
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def strip_controls_keep_lines(cls, value):
+        return _MULTILINE_CONTROL.sub("", value).strip() if isinstance(value, str) else value
+
+
+class PhotoIn(_Clean):
+    alt: _text(200, 3)                # texte alternatif obligatoire (accessibilité)
+    caption: _text(200, 0) = ""
+    material: _text(80, 0) = ""
+    position: Position | None = None
+
+
+class AdminPhoto(_Out):
+    id: int
+    url: str
+    alt: str
+    caption: str
+    material: str
+    position: int
 
 
 class AdminState(_Out):
     pricing: PricingOut
     printer: PrinterOut
     shop: ShopOut
+    content: dict[str, str]
+    gallery: list[AdminPhoto]
     materials: list[AdminMaterial]
     qualities: list[AdminQuality]
     colors: list[AdminColor]
@@ -442,7 +491,8 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
         return AdminState(pricing=_pricing_out(session.get(PricingRules, 1)), shop=shop_out(session.get(ShopSettings, 1)),
                           printer=PrinterOut.model_validate(session.get(PrinterSettings, 1)), materials=ordered(Material),
                           qualities=ordered(Quality), colors=ordered(Color), products=ordered(Product),
-                          icons=[i for i in ICONS if i])
+                          icons=[i for i in ICONS if i], content=content_of(session),
+                          gallery=[photo_out(p) for p in session.scalars(select(GalleryPhoto).order_by(GalleryPhoto.position, GalleryPhoto.id))])
 
     def admin_order(order: Order) -> AdminOrder:
         return AdminOrder.model_validate(order).model_copy(update={"next": list(TRANSITIONS[order.status])})
@@ -543,6 +593,78 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
     def shop_out(shop: ShopSettings) -> ShopOut:
         provider = payment_provider()
         return ShopOut.model_validate(shop).model_copy(update={"payment_enabled": bool(provider), "payment_provider": provider})
+
+    # ── Vitrine : textes de l'atelier, réalisations ──
+    def content_of(session: Session) -> dict[str, str]:
+        texts = {row.key: row.value for row in session.scalars(select(SiteContent))}
+        return {to_camel(key): texts.get(key, "") for key in CONTENT_KEYS}      # mêmes noms que le reste de l'API
+
+    def photo_out(photo: GalleryPhoto) -> AdminPhoto:
+        return AdminPhoto(id=photo.id, url=f"medias/{photo.file_key}", alt=photo.alt, caption=photo.caption,
+                          material=photo.material, position=photo.position)
+
+    @router.put("/content", dependencies=writes)
+    def update_content(body: ContentIn, session: Session = Depends(get_session)) -> dict[str, str]:
+        for key, value in body.model_dump().items():
+            row = session.get(SiteContent, key)
+            if row is None:
+                session.add(SiteContent(key=key, value=value))
+            else:
+                row.value = value
+        session.flush()
+        out = content_of(session)
+        saved(session, "modification", "des textes de l'atelier")
+        return out
+
+    @router.post("/gallery", response_model=AdminPhoto, status_code=201, dependencies=[Depends(require_admin), Depends(same_origin)])
+    async def add_photo(request: Request, alt: Annotated[str, Query(min_length=3, max_length=200)],
+                        caption: Annotated[str, Query(max_length=200)] = "", material: Annotated[str, Query(max_length=80)] = "",
+                        session: Session = Depends(get_session)):
+        """Photo envoyée brute (corps = image). Type contrôlé sur le contenu, poids borné : refusée au-delà."""
+        declared = request.headers.get("content-type", "").split(";")[0].strip().lower()
+        if declared not in IMAGE_TYPES:
+            raise HTTPException(415, "Image JPEG, PNG ou WebP attendue.")
+        data = await request.body()
+        if len(data) > MAX_IMAGE_BYTES:
+            raise HTTPException(413, "Image trop lourde : 2 Mo au plus (réduisez-la avant de l'envoyer).")
+        if image_type(data) != declared:
+            raise HTTPException(415, "Ce fichier n'est pas une image JPEG, PNG ou WebP valable.")
+        meta = PhotoIn(alt=alt, caption=caption, material=material)       # mêmes règles de saisie que l'édition
+        key = files.save_bytes(data, IMAGE_TYPES[declared])
+        try:
+            position = (session.scalar(select(func.max(GalleryPhoto.position))) or 0) + 1
+            photo = GalleryPhoto(file_key=key, alt=meta.alt, caption=meta.caption, material=meta.material, position=position)
+            session.add(photo)
+            session.flush()
+            out = photo_out(photo)
+            saved(session, "ajout", "d'une réalisation")
+        except BaseException:
+            files.delete(key)             # pas d'image orpheline si l'enregistrement échoue
+            raise
+        return out
+
+    @router.put("/gallery/{photo_id}", response_model=AdminPhoto, dependencies=writes)
+    def update_photo(photo_id: int, body: PhotoIn, session: Session = Depends(get_session)):
+        photo = session.get(GalleryPhoto, photo_id)
+        if photo is None:
+            raise HTTPException(404, "Introuvable")
+        photo.alt, photo.caption, photo.material = body.alt, body.caption, body.material
+        if body.position is not None:
+            photo.position = body.position
+        session.flush()
+        out = photo_out(photo)
+        saved(session, "modification", "d'une réalisation")
+        return out
+
+    @router.delete("/gallery/{photo_id}", status_code=204, dependencies=deletes)
+    def delete_photo(photo_id: int, session: Session = Depends(get_session)):
+        photo = session.get(GalleryPhoto, photo_id)
+        if photo is None:
+            raise HTTPException(404, "Introuvable")
+        key = photo.file_key
+        session.delete(photo)
+        saved(session, "retrait", "d'une réalisation")
+        files.delete(key)
 
     # ── Vente : livraison, TVA, vendeur ──
     @router.put("/shop", response_model=ShopOut, dependencies=writes)

@@ -14,7 +14,8 @@ from types import SimpleNamespace
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from .models import Color, Material, PricingRules, PrinterSettings, Product, Quality, ShopSettings
+from .models import Color, GalleryPhoto, Material, PricingRules, PrinterSettings, Product, Quality, ShopSettings, SiteContent
+from .vitrine import CONTENT_KEYS
 from .workshop import Pricing, Printer
 
 
@@ -35,6 +36,8 @@ class Catalog:
     pricing: Pricing
     printer: Printer
     shop: SimpleNamespace          # livraison, TVA, vendeur (le compteur de factures n'est jamais lu ici)
+    content: dict                  # textes de l'atelier (clé → texte), vides par défaut
+    gallery: tuple[SimpleNamespace, ...]
 
     def __post_init__(self):
         index = {kind: {row.id: row for row in getattr(self, kind)} for kind in ("materials", "qualities", "colors", "products")}
@@ -48,7 +51,10 @@ class Catalog:
         rules = session.get(PricingRules, 1)
         machine = session.get(PrinterSettings, 1)
         shop = session.get(ShopSettings, 1)
+        texts = {row.key: row.value for row in session.scalars(select(SiteContent))}
         return cls(
+            content={key: texts.get(key, "") for key in CONTENT_KEYS},
+            gallery=_rows(session, GalleryPhoto),
             shop=SimpleNamespace(**{c.key: getattr(shop, c.key) for c in ShopSettings.__mapper__.column_attrs}),
             printer=Printer(
                 bed=(machine.bed_x, machine.bed_y, machine.bed_z), line_width=machine.line_width,

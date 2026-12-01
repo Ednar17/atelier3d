@@ -16,9 +16,11 @@ import { HomeComponent } from './home.component';
 import { SuiviComponent } from './suivi.component';
 import { FactureComponent, PRINTER } from './facture.component';
 import { NAVIGATE } from '../services/cart.service';
+import { LegalComponent } from './legal.component';
+import { SeoService, structuredData } from '../services/seo.service';
 
 const QUOTE = { lines: [{ type: 'product', name: 'Crochet mural', details: 'Noir', qty: 2, unitCents: 490, feeCents: 0, totalCents: 980, verified: true }], itemsCents: 980, deliveryMode: 'pickup', shippingCents: 0, weightGrams: 200, totalCents: 980,
-  vat: { mode: 'franchise', rate: 0, htCents: 980, vatCents: 0, ttcCents: 980, mention: 'TVA non applicable, art. 293 B du CGI' },
+  vat: { mode: 'franchise', rate: 0, htCents: 980, vatCents: 0, ttcCents: 980, mention: 'TVA non applicable, art. 293 B du CGI' }, leadDays: 3,
   currency: 'EUR', needsReview: false };
 const STATUSES = [
   { code: 'pending_payment', label: 'En attente de paiement' }, { code: 'paid', label: 'Payée' },
@@ -492,7 +494,7 @@ describe('écran d’administration', () => {
       pickupEnabled: false, shippingEnabled: true, shippingFlatCents: 1250, freeShippingOverCents: 6000,
       shippingTiers: [{ maxGrams: 800, priceCents: 590 }, { maxGrams: 4000, priceCents: 990 }],
       vatMode: 'rate', vatRate: 5.5, sellerName: 'Atelier Exemple', sellerAddress: '1 place du Marché\n69000 Lyon',
-      sellerSiret: '12345678900011', sellerVatNumber: 'FR123',
+      sellerSiret: '12345678900011', sellerVatNumber: 'FR123', leadDays: 3, leadHoursPerDay: 8,
     });
     save.flush({ ...ADMIN_STATE.shop, paymentEnabled: true, paymentProvider: 'stripe', shippingTiers: [] });
     http.match(() => true);
@@ -537,6 +539,87 @@ describe('écran d’administration', () => {
     expect(items[5].querySelector('a.gcode')).toBeNull();
     expect(text(fixture, '.price-to-confirm')).toContain('Prix à confirmer');
     expect(c.sliceState('inconnu')).toBe('');
+  });
+
+  it('gère la vitrine : textes de l’atelier, pages légales et réalisations', () => {
+    const { fixture, http, c, el } = open();
+    el.querySelector<HTMLButtonElement>('[data-tab="vitrine"]')!.click();
+    fixture.detectChanges();
+    expect(text(fixture, '#gallery-empty')).toContain('Aucune réalisation');
+    const area = (selector: string, value: string) => {
+      const field = el.querySelector<HTMLTextAreaElement | HTMLInputElement>(selector)!;
+      field.value = value;
+      field.dispatchEvent(new Event('change'));
+      fixture.detectChanges();
+    };
+    area('#c-about', 'Atelier familial.');
+    area('#c-email', 'a@b.fr');
+    area('#c-phone', '01 23');
+    area('#c-address', 'Lyon');
+    area('#c-legal', 'Éditeur : …');
+    area('#c-cgv', 'Article 1');
+    area('#c-privacy', 'Données : …');
+    el.querySelector<HTMLButtonElement>('#save-content')!.click();
+    const save = http.expectOne('api/admin/content');
+    expect(save.request.body).toEqual({ about: 'Atelier familial.', contactEmail: 'a@b.fr', contactPhone: '01 23', contactAddress: 'Lyon',
+      legalMentions: 'Éditeur : …', cgv: 'Article 1', privacy: 'Données : …' });
+    save.flush(save.request.body);
+    http.match(() => true);
+    expect(c.message()?.text).toContain('Textes enregistrés');
+
+    // Ajout d'une réalisation : photo et description obligatoires
+    const form = el.querySelector<HTMLFormElement>('#photo-form')!;
+    const submit = () => form.dispatchEvent(new Event('submit', { cancelable: true }));
+    submit();
+    expect(c.message()?.text).toContain('Choisissez une photo');
+    const file = new File([new Uint8Array([0x89, 0x50])], 'vase.png', { type: 'image/png' });
+    const picker = el.querySelector<HTMLInputElement>('#photo-file')!;
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    picker.files = transfer.files;
+    submit();
+    expect(c.message()?.text).toContain('texte alternatif');
+    el.querySelector<HTMLInputElement>('#photo-alt')!.value = ' Vase orange ';
+    el.querySelector<HTMLInputElement>('#photo-caption')!.value = 'Vase';
+    el.querySelector<HTMLInputElement>('#photo-material')!.value = 'PETG';
+    c.busy.set(false);
+    submit();
+    const add = http.expectOne((r) => r.url === 'api/admin/gallery');
+    expect(add.request.method).toBe('POST');
+    expect(add.request.body).toBe(file);
+    expect(add.request.headers.get('Content-Type')).toBe('image/png');
+    expect(add.request.params.get('alt')).toBe('Vase orange');
+    add.flush({ id: 1, url: 'medias/a.png', alt: 'Vase orange', caption: 'Vase', material: 'PETG', position: 1 });
+    expect(el.querySelector<HTMLInputElement>('#photo-alt')!.value).toBe('');
+    http.expectOne('api/admin/state').flush({ ...structuredClone(ADMIN_STATE),
+      gallery: [{ id: 1, url: 'medias/a.png', alt: 'Vase orange', caption: 'Vase', material: 'PETG', position: 1 },
+                { id: 2, url: 'medias/b.png', alt: 'Crochet', caption: '', material: '', position: 2 }] });
+    http.match(() => true);
+    fixture.detectChanges();
+    area('.admin-photo .p-alt', 'Vase spirale');
+    area('.admin-photo .p-caption', 'Spirale');
+    area('.admin-photo .p-material', 'PLA');
+    area('.admin-photo .p-position', '');                          // vidé : ordre gardé
+    area('.admin-photo .p-position', '4');
+    el.querySelector<HTMLButtonElement>('.save-photo')!.click();
+    const saved = http.expectOne('api/admin/gallery/1');
+    expect(saved.request.body).toEqual({ alt: 'Vase spirale', caption: 'Spirale', material: 'PLA', position: 4 });
+    saved.flush({});
+    http.match(() => true);
+    fixture.detectChanges();
+    el.querySelector<HTMLButtonElement>('.remove-photo')!.click();
+    const removed = http.expectOne('api/admin/gallery/1');
+    expect(removed.request.method).toBe('DELETE');
+    removed.flush(null);
+    http.match(() => true);
+    expect(c.message()?.text).toBe('Réalisation retirée du site.');
+
+    // Délais dans l'onglet Vente
+    el.querySelector<HTMLButtonElement>('[data-tab="shop"]')!.click();
+    fixture.detectChanges();
+    input(el, '#s-lead-days', '5');
+    input(el, '#s-lead-hours', '');
+    expect([c.state()!.shop.leadDays, c.state()!.shop.leadHoursPerDay]).toEqual([5, 8]);
   });
 
   it('montre la livraison et la facture de chaque commande', () => {
@@ -814,6 +897,8 @@ describe('écran d’administration', () => {
     closed.c.setPrice('minUnitCents', '9');
     closed.c.setPrinter('timeFactor', '1.2');
     closed.c.setShopFlag('pickupEnabled', false);
+    closed.c.setContent('about', 'x');
+    closed.c.editPhoto({ id: 1, url: '', alt: '', caption: '', material: '', position: 0 }, 'alt', 'y');
     (closed.c as unknown as { replaceOrder(o: unknown): void }).replaceOrder({ id: 'x' });
     expect(closed.c.orders()).toBeNull();
     closed.c.edit({ kind: 'products', label: '', singular: '', fields: [] }, { id: 'x', position: 0 }, 'name', 'text', { value: 'y' } as unknown as EventTarget);
@@ -843,6 +928,13 @@ describe('écran d’administration', () => {
     http.expectOne('api/admin/logout').flush(null);
     http.expectOne('api/admin/shop').flush(ADMIN_STATE.shop);              // idem pour la vente
     expect(c.state()).toBeNull();
+    c.authenticated.set(true);
+    c.state.set(structuredClone(ADMIN_STATE));
+    c.saveContent();
+    c.logout();
+    http.expectOne('api/admin/logout').flush(null);
+    http.expectOne('api/admin/content').flush(ADMIN_STATE.content);        // idem pour les textes
+    expect(c.state()).toBeNull();
     http.match(() => true);
   });
 
@@ -859,10 +951,10 @@ describe('écran d’administration', () => {
 describe('page de devis', () => {
   const event = (value: string | number, checked = false) => ({ target: { value: String(value), checked } }) as unknown as Event;
 
-  async function open() {
+  async function open(config: AppConfig = CONFIG) {
     const context = setup(HomeComponent);
     context.fixture.detectChanges();
-    flushConfig(context.http);
+    flushConfig(context.http, config);
     context.fixture.detectChanges();
     const c = context.fixture.componentInstance;
     const settle = async (): Promise<void> => {
@@ -883,6 +975,45 @@ describe('page de devis', () => {
   }
 
   afterEach(() => TestBed.inject(HttpTestingController).match(() => true));
+
+  it('montre la fiche de la matière, l’aide aux réglages et le délai estimé', async () => {
+    const { fixture, c, quote } = await open();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(text(fixture, '#material-advice')).toContain('Prototypes');
+    expect(text(fixture, '#material-advice')).toContain('Jusqu’à 55 °C');
+    expect(all(fixture, 'details.help').length).toBe(3);
+    expect(text(fixture, '#help-infill summary')).toContain('remplissage');
+    c.select('material', { target: { value: 'petg' } } as unknown as Event);
+    fixture.detectChanges();
+    expect(all(fixture, '#material-advice').length).withContext('fiche vide : rien à montrer').toBe(0);
+    expect(text(fixture, '#est-lead')).toBe('—');
+    c.loadDemo();
+    await quote();
+    expect(text(fixture, '#est-lead')).toBe('4 jours ouvrés');
+    expect(el.querySelector('#realisations')).withContext('galerie vide : masquée').toBeNull();
+    expect(el.querySelector('#a-propos')).toBeNull();
+    fixture.destroy();
+  });
+
+  it('présente les réalisations et l’atelier quand le gérant les a renseignés', async () => {
+    const { fixture } = await open({
+      ...CONFIG,
+      gallery: [{ id: 1, url: 'medias/a.png', alt: 'Vase orange', caption: 'Vase', material: 'PETG' },
+                { id: 2, url: 'medias/b.png', alt: 'Crochet', caption: '', material: '' }],
+      site: { ...CONFIG.site, about: 'Atelier familial.', contactEmail: 'a@b.fr', contactPhone: '01 23 45 67 89', contactAddress: 'Lyon' },
+    });
+    const imgs = all(fixture, '#realisations img') as HTMLImageElement[];
+    expect(imgs.map((i) => i.alt)).toEqual(['Vase orange', 'Crochet']);
+    expect(imgs[0].getAttribute('loading')).toBe('lazy');
+    expect(all(fixture, '#realisations figcaption').map((f) => f.textContent!.trim())).toEqual(['Vase · PETG']);
+    expect(text(fixture, '#a-propos .about')).toBe('Atelier familial.');
+    expect((fixture.nativeElement as HTMLElement).querySelector('#a-propos a[href^="tel:"]')!.getAttribute('href')).toBe('tel:0123456789');
+    fixture.destroy();
+    const bare = await open({ ...CONFIG, site: { ...CONFIG.site, about: 'Seul.' } });
+    expect(all(bare.fixture, '#a-propos a').length).toBe(0);
+    expect(all(bare.fixture, '#a-propos address span').length).toBe(0);
+    bare.fixture.destroy();
+  });
 
   it('choisit les réglages par défaut dès que le catalogue arrive', async () => {
     const { fixture, c } = await open();
@@ -1216,6 +1347,8 @@ describe('panier : livraison, TVA et paiement', () => {
     http.expectOne('api/orders/quote').flush(SHIPPED);
     fixture.detectChanges();
     expect(text(fixture, '.cart-shipping')).toContain('6,90');
+    expect(text(fixture, '.cart-lead')).toContain('3 jours ouvrés');
+    expect(el.querySelector('.contact-note a')!.getAttribute('href')).toBe('/confidentialite');
     expect(text(fixture, '.cart-vat')).toContain('TVA 20 %');
     expect(text(fixture, '.cart-vat')).toContain('2,78');
     const type = (selector: string, value: string) => {
@@ -1413,5 +1546,99 @@ describe('facture', () => {
     const print = spyOn(window, 'print');
     PRINTER.print();
     expect(print).toHaveBeenCalled();
+  });
+});
+
+// ── Pages légales ──────────────────────────────────────────────────────────
+describe('pages légales', () => {
+  function show(slug: string) {
+    const context = setup(LegalComponent);
+    flushConfig(context.http);
+    context.fixture.componentRef.setInput('slug', slug);
+    context.fixture.detectChanges();
+    return context;
+  }
+
+  it('montre le texte du gérant', () => {
+    const { fixture, http } = show('cgv');
+    expect(text(fixture, 'main')).toContain('Chargement');
+    http.expectOne('api/pages/cgv').flush({ slug: 'cgv', title: 'Conditions générales de vente', content: 'Article 1', complete: true, sections: [] });
+    fixture.detectChanges();
+    expect(text(fixture, 'h1')).toBe('Conditions générales de vente');
+    expect(text(fixture, '#legal-content')).toBe('Article 1');
+    expect(all(fixture, '#legal-todo').length).toBe(0);
+  });
+
+  it('sans texte, montre un gabarit clairement « à compléter »', () => {
+    const { fixture, http } = show('mentions-legales');
+    http.expectOne('api/pages/mentions-legales').flush({ slug: 'mentions-legales', title: 'Mentions légales', content: '', complete: false,
+      sections: ['Éditeur du site', 'Hébergeur'] });
+    fixture.detectChanges();
+    expect(text(fixture, '#legal-todo')).toContain('à compléter');
+    expect(all(fixture, '.legal-sections li').map((li) => li.textContent!.trim())).toEqual(['Éditeur du site — à compléter', 'Hébergeur — à compléter']);
+  });
+
+  it('signale une page indisponible', () => {
+    const { fixture, http } = show('cgv');
+    http.expectOne('api/pages/cgv').flush({}, { status: 500, statusText: 'x' });
+    fixture.detectChanges();
+    expect(text(fixture, '#legal-error')).toContain('indisponible');
+  });
+
+  it('chaque adresse légale ouvre sa page', async () => {
+    localStorage.clear();
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({ providers: [...httpTesting(), provideRouter(routes, withComponentInputBinding())] });
+    const harness = await RouterTestingHarness.create();
+    const http = TestBed.inject(HttpTestingController);
+    flushConfig(http);
+    for (const slug of ['mentions-legales', 'cgv', 'confidentialite']) {
+      const page = await harness.navigateByUrl('/' + slug, LegalComponent);
+      expect(page.slug()).toBe(slug);
+      http.expectOne(`api/pages/${slug}`).flush({ slug, title: slug, content: 'x', complete: true, sections: [] });
+    }
+  });
+});
+
+// ── Référencement ──────────────────────────────────────────────────────────
+describe('référencement', () => {
+  it('décrit l’atelier et les produits avec les réglages du gérant, sans rien inventer', () => {
+    expect(structuredData('/', 'https://a.fr', null)).toBeNull();
+    expect(structuredData('/', 'https://a.fr', CONFIG)).withContext('sans raison sociale, pas de LocalBusiness').toBeNull();
+    const site = { ...CONFIG.site, sellerName: 'Atelier Exemple', contactEmail: 'a@b.fr', contactPhone: '01', contactAddress: 'Lyon' };
+    expect(structuredData('/', 'https://a.fr', { ...CONFIG, site })).toEqual({ '@context': 'https://schema.org', '@type': 'LocalBusiness',
+      name: 'Atelier Exemple', url: 'https://a.fr/', email: 'a@b.fr', telephone: '01', address: 'Lyon' });
+    expect(structuredData('/', 'https://a.fr', { ...CONFIG, site: { ...CONFIG.site, sellerName: 'X' } }))
+      .toEqual({ '@context': 'https://schema.org', '@type': 'LocalBusiness', name: 'X', url: 'https://a.fr/' });
+    const list = structuredData('/boutique', 'https://a.fr', CONFIG) as { itemListElement: { item: { offers: { price: string } } }[] };
+    expect(list.itemListElement.length).toBe(3);
+    expect(list.itemListElement[0].item.offers.price).toBe('4.90');
+    expect(structuredData('/boutique', 'https://a.fr', { ...CONFIG, products: [] })).toBeNull();
+    expect(structuredData('/admin', 'https://a.fr', CONFIG)).toBeNull();
+  });
+
+  it('exclut de l’indexation le suivi, la facture et l’administration, et pose les balises de partage', async () => {
+    localStorage.clear();
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({ providers: [...httpTesting(), provideRouter(routes, withComponentInputBinding())] });
+    const harness = await RouterTestingHarness.create();
+    const http = TestBed.inject(HttpTestingController);
+    TestBed.inject(SeoService);
+    flushConfig(http);
+    const meta = (selector: string) => document.head.querySelector<HTMLMetaElement>(`meta[${selector}]`)?.content ?? null;
+    await harness.navigateByUrl('/boutique');
+    TestBed.flushEffects();
+    expect(meta('name="robots"')).toBeNull();
+    expect(meta('name="description"')).toContain('Objets imprimés');
+    expect(meta('property="og:url"')).toBe(location.origin + '/boutique');
+    expect(document.getElementById('donnees-structurees')!.getAttribute('type')).toBe('application/ld+json');
+    await harness.navigateByUrl('/suivi/jeton-de-test');
+    TestBed.flushEffects();
+    expect(meta('name="robots"')).toBe('noindex, nofollow');
+    expect(document.getElementById('donnees-structurees')).toBeNull();
+    await harness.navigateByUrl('/cgv');
+    TestBed.flushEffects();
+    expect(meta('name="robots"')).toBeNull();
+    http.match(() => true);
   });
 });

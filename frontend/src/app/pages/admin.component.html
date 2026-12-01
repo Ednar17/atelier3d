@@ -39,6 +39,7 @@
       <button class="chip" data-tab="pricing" [class.active]="tab() === 'pricing'" (click)="open('pricing')">Tarifs</button>
       <button class="chip" data-tab="printer" [class.active]="tab() === 'printer'" (click)="open('printer')">Machine</button>
       <button class="chip" data-tab="shop" [class.active]="tab() === 'shop'" (click)="open('shop')">Vente</button>
+      <button class="chip" data-tab="vitrine" [class.active]="tab() === 'vitrine'" (click)="open('vitrine')">Vitrine</button>
       @for (k of kinds; track k.kind) {
         <button class="chip" [attr.data-tab]="k.kind" [class.active]="tab() === k.kind" (click)="open(k.kind)">{{ k.label }}</button>
       }
@@ -134,6 +135,17 @@
         </table>
         <button id="add-shipping-tier" class="btn small" (click)="addShippingTier()" [disabled]="s.shop.shippingTiers.length >= 10">Ajouter une tranche</button>
 
+        <h3>Délai de fabrication (affiché comme une estimation)</h3>
+        <div class="admin-grid">
+          <label class="field">Délai de base (jours ouvrés)
+            <input id="s-lead-days" type="number" min="0" max="60" step="1" [value]="s.shop.leadDays" (change)="setLead('leadDays', $any($event.target).value)" />
+          </label>
+          <label class="field">Un jour de plus par tranche de (heures d’impression)
+            <input id="s-lead-hours" type="number" min="0" max="24" step="1" [value]="s.shop.leadHoursPerDay" (change)="setLead('leadHoursPerDay', $any($event.target).value)" />
+            <span class="muted small">0 : délai de base seulement.</span>
+          </label>
+        </div>
+
         <h3>TVA</h3>
         <div class="admin-grid">
           <label class="field">Régime
@@ -174,6 +186,77 @@
         }
         <div class="row wrap">
           <button id="save-shop" class="btn primary" (click)="saveShop()" [disabled]="busy()">Enregistrer les règles de vente</button>
+        </div>
+      </section>
+    }
+
+    @if (tab() === 'vitrine') {
+      <section class="admin-card" id="admin-vitrine">
+        <h2>Réalisations</h2>
+        <p class="muted small">Vos photos de pièces réellement imprimées. Sans photo, la rubrique n’apparaît pas sur le site.</p>
+        <form class="admin-grid" id="photo-form" (submit)="addPhoto($event, photoFile, photoAlt, photoCaption, photoMaterial)">
+          <label class="field">Photo (JPEG, PNG ou WebP, 2 Mo au plus)
+            <input #photoFile id="photo-file" type="file" accept="image/jpeg,image/png,image/webp" />
+          </label>
+          <label class="field">Description de la photo (obligatoire)
+            <input #photoAlt id="photo-alt" type="text" maxlength="200" placeholder="Ex. : vase spirale orange posé sur une table" />
+          </label>
+          <label class="field">Légende
+            <input #photoCaption id="photo-caption" type="text" maxlength="200" />
+          </label>
+          <label class="field">Matière
+            <input #photoMaterial id="photo-material" type="text" maxlength="80" />
+          </label>
+          <button id="add-photo" class="btn primary" type="submit" [disabled]="busy()">Ajouter la réalisation</button>
+        </form>
+        <div class="admin-gallery">
+          @for (p of s.gallery; track p.id) {
+            <figure class="admin-photo" [attr.data-id]="p.id">
+              <img [src]="p.url" [alt]="p.alt" loading="lazy" width="160" height="120" />
+              <input class="p-alt" type="text" maxlength="200" aria-label="Description" [value]="p.alt" (change)="editPhoto(p, 'alt', $any($event.target).value)" />
+              <input class="p-caption" type="text" maxlength="200" aria-label="Légende" [value]="p.caption" (change)="editPhoto(p, 'caption', $any($event.target).value)" />
+              <input class="p-material" type="text" maxlength="80" aria-label="Matière" [value]="p.material" (change)="editPhoto(p, 'material', $any($event.target).value)" />
+              <input class="p-position" type="number" min="0" aria-label="Ordre" [value]="p.position" (change)="editPhoto(p, 'position', $any($event.target).value)" />
+              <div class="row">
+                <button class="btn small primary save-photo" (click)="savePhoto(p)" [disabled]="busy()">Enregistrer</button>
+                <button class="btn small ghost remove-photo" (click)="removePhoto(p)" [disabled]="busy()">Retirer</button>
+              </div>
+            </figure>
+          } @empty {
+            <p class="muted" id="gallery-empty">Aucune réalisation pour l’instant.</p>
+          }
+        </div>
+
+        <h2>L’atelier</h2>
+        <div class="admin-grid">
+          <label class="field wide">Qui sommes-nous (affiché sur l’accueil ; vide : rubrique masquée)
+            <textarea id="c-about" rows="4" maxlength="2000" [value]="s.content.about" (change)="setContent('about', $any($event.target).value)"></textarea>
+          </label>
+          <label class="field">E-mail de contact
+            <input id="c-email" type="email" maxlength="254" [value]="s.content.contactEmail" (change)="setContent('contactEmail', $any($event.target).value)" />
+          </label>
+          <label class="field">Téléphone
+            <input id="c-phone" type="tel" maxlength="40" [value]="s.content.contactPhone" (change)="setContent('contactPhone', $any($event.target).value)" />
+          </label>
+          <label class="field">Adresse
+            <textarea id="c-address" rows="2" maxlength="300" [value]="s.content.contactAddress" (change)="setContent('contactAddress', $any($event.target).value)"></textarea>
+          </label>
+        </div>
+        <h3>Pages légales</h3>
+        <p class="notice warn">Textes à rédiger par vous (ou votre conseil) : le site n’en fournit aucun. Tant qu’une page est vide, elle affiche « à compléter » avec la liste des rubriques attendues.</p>
+        <div class="admin-grid">
+          <label class="field wide">Mentions légales
+            <textarea id="c-legal" rows="6" maxlength="20000" [value]="s.content.legalMentions" (change)="setContent('legalMentions', $any($event.target).value)"></textarea>
+          </label>
+          <label class="field wide">Conditions générales de vente
+            <textarea id="c-cgv" rows="6" maxlength="20000" [value]="s.content.cgv" (change)="setContent('cgv', $any($event.target).value)"></textarea>
+          </label>
+          <label class="field wide">Politique de confidentialité
+            <textarea id="c-privacy" rows="6" maxlength="20000" [value]="s.content.privacy" (change)="setContent('privacy', $any($event.target).value)"></textarea>
+          </label>
+        </div>
+        <div class="row wrap">
+          <button id="save-content" class="btn primary" (click)="saveContent()" [disabled]="busy()">Enregistrer les textes</button>
         </div>
       </section>
     }

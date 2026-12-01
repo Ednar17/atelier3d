@@ -22,6 +22,8 @@ DEFAULTS = dict(
     seller_siret="",
     seller_vat_number="",
     invoice_next=1,
+    lead_days=3,                                    # délai de fabrication de base, en jours ouvrés
+    lead_hours_per_day=8,                           # + 1 jour par tranche de 8 h d'impression
 )
 
 

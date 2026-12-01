@@ -12,7 +12,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Header, HTTPException, Path, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -30,11 +30,12 @@ from .models import Order
 from .orders import (OrderError, close_uploads_if_complete, create_order, estimate_print, open_uploads, quote_order,
                      upload_allowed)
 from .schemas import (MAX_LINES, ConfigOut, InvoiceOut, OrderCreated, OrderCreateRequest, OrderLineOut, OrderQuote,
-                      OrderRequest, Party, PayIn, PayOut, PrintEstimate, PrintQuoteRequest, SaleOut, TrackingEvent,
-                      TrackingOut, VatOut)
+                      OrderRequest, PageOut, Party, PayIn, PayOut, PhotoOut, PrintEstimate, PrintQuoteRequest, SaleOut,
+                      SiteOut, TrackingEvent, TrackingOut, VatOut)
 from .security import BodyLimitMiddleware, RateLimiter, SecurityHeadersMiddleware, json_only, same_origin
 from .settings import Settings, load_settings
 from .shop import invoice_label
+from .vitrine import MAX_IMAGE_BYTES, PAGES, lead_days, robots, sitemap
 from .slicing import HttpSlicer, SliceQueue
 from .tracking import STATUSES, TransitionError, advance, notify
 from .workshop import TECHNOLOGIES
@@ -42,6 +43,7 @@ from .workshop import TECHNOLOGIES
 log = logging.getLogger("atelier3d")
 
 UPLOAD_PATH = re.compile(r"/api/orders/[0-9a-f-]{36}/files/\d+")
+GALLERY_PATH = re.compile(r"/api/admin/gallery")
 OrderId = Annotated[str, Path(pattern=r"^[0-9a-f-]{36}$")]
 TrackingToken = Annotated[str, Path(pattern=r"^[A-Za-z0-9_-]{20,64}$")]
 
@@ -109,9 +111,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @api.get("/config", response_model=ConfigOut, dependencies=[Depends(read_limit)])
     def get_config(catalog: Catalog = Depends(get_catalog)):
-        shop = catalog.shop
+        shop, texts = catalog.shop, catalog.content
         return ConfigOut(
-            sale=SaleOut(pickup=shop.pickup_enabled, shipping=shop.shipping_enabled,
+            site=SiteOut(about=texts["about"], contact_email=texts["contact_email"], contact_phone=texts["contact_phone"],
+                         contact_address=texts["contact_address"], seller_name=shop.seller_name,
+                         pages={slug: bool(texts[key].strip()) for slug, (key, _, _) in PAGES.items()}),
+            gallery=[PhotoOut(id=p.id, url=f"medias/{p.file_key}", alt=p.alt, caption=p.caption, material=p.material)
+                     for p in catalog.gallery],
+            sale=SaleOut(lead_days=shop.lead_days, pickup=shop.pickup_enabled, shipping=shop.shipping_enabled,
                          free_shipping_over_cents=shop.free_shipping_over_cents, vat_mode=shop.vat_mode,
                          vat_rate=shop.vat_rate, payment_enabled=app.state.payments is not None),
             bed=catalog.printer.bed,
@@ -125,7 +132,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @api.post("/quotes/print", response_model=PrintEstimate, dependencies=[Depends(read_limit), *write_guards])
     def quote_print(body: PrintQuoteRequest, catalog: Catalog = Depends(get_catalog)):
-        return asdict(estimate_print(catalog, body.geometry, body.options, body.qty))
+        estimate = estimate_print(catalog, body.geometry, body.options, body.qty)
+        shop = catalog.shop
+        return {**asdict(estimate), "lead_days": lead_days(shop.lead_days, shop.lead_hours_per_day, estimate.seconds * body.qty)}
+
+    @api.get("/pages/{slug}", response_model=PageOut, dependencies=[Depends(read_limit)])
+    def legal_page(slug: str, catalog: Catalog = Depends(get_catalog)):
+        """Page légale rédigée par le gérant ; sinon le gabarit, marqué « à compléter » (jamais de texte inventé)."""
+        if slug not in PAGES:
+            raise HTTPException(404, "Introuvable")
+        key, title, sections = PAGES[slug]
+        content = catalog.content[key].strip()
+        return PageOut(slug=slug, title=title, content=content, complete=bool(content),
+                       sections=[] if content else list(sections))
 
     @api.post("/orders/quote", response_model=OrderQuote, dependencies=[Depends(read_limit), *write_guards])
     def quote(body: OrderRequest, catalog: Catalog = Depends(get_catalog)):
@@ -322,6 +341,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(api)
 
+    # ── Référencement et médias (hors /api : mis en cache) ──
+    def public_base(request: Request) -> str:
+        return (settings.public_url or str(request.base_url)).rstrip("/")
+
+    @app.get("/robots.txt", include_in_schema=False)
+    def robots_txt(request: Request):
+        return PlainTextResponse(robots(public_base(request)))
+
+    @app.get("/sitemap.xml", include_in_schema=False)
+    def sitemap_xml(request: Request):
+        return Response(sitemap(public_base(request)), media_type="application/xml")
+
+    @app.get("/medias/{key}", include_in_schema=False)
+    def media(key: Annotated[str, Path(pattern=r"^[0-9a-f]{32}\.(jpg|png|webp)$")]):
+        """Photos des réalisations. Seules les images, jamais les fichiers des clients (autres extensions)."""
+        path = files.path(key)
+        if path is None:
+            raise StarletteHTTPException(404, "Introuvable")
+        return FileResponse(path, media_type={"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}[key.rsplit(".", 1)[1]])
+
     # Deux sondes. /healthz, appelée en boucle par l'orchestrateur, ne touche pas la base :
     # elle ne coûte rien et laisse une base facturée à l'usage se mettre en veille.
     # /readyz vérifie la base ; à utiliser au déploiement ou pour le diagnostic.
@@ -359,7 +398,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Le dernier ajouté est le plus externe : hôte → en-têtes → compression → taille → application.
     # Seule la route d'envoi des fichiers accepte de gros corps (avec une marge : le flux est aussi
     # mesuré pendant la réception, et un fichier de plus de upload_max octets y est refusé).
-    app.add_middleware(BodyLimitMiddleware, max_bytes=64 * 1024, large=(UPLOAD_PATH, upload_max + 64 * 1024))
+    app.add_middleware(BodyLimitMiddleware, max_bytes=64 * 1024,
+                       large=((UPLOAD_PATH, upload_max + 64 * 1024), (GALLERY_PATH, MAX_IMAGE_BYTES + 64 * 1024)))
     # Compression gzip des réponses de plus de 1 Ko : scripts, lecteur STEP (7 Mo) et catalogue
     # voyagent 3 à 4 fois plus légers. Les réponses ne mêlent jamais secret et saisie du visiteur.
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)

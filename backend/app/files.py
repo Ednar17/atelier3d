@@ -18,7 +18,7 @@ from pathlib import Path
 log = logging.getLogger("atelier3d.files")
 
 EXTENSIONS = ("stl", "stp", "step", "3mf", "obj")
-_KEY = re.compile(r"^[0-9a-f]{32}\.(stl|stp|step|3mf|obj|gcode)$")
+_KEY = re.compile(r"^[0-9a-f]{32}\.(stl|stp|step|3mf|obj|gcode|jpg|png|webp)$")
 _UNSAFE = re.compile(r'[\x00-\x1f\x7f/\\:*?"<>|]')
 
 

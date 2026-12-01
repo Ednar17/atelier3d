@@ -112,6 +112,9 @@ import { CartService } from '../services/cart.service';
               <p class="muted small cart-vat-mention">{{ q.vat.mention }}</p>
             }
           }
+          @if (cart.quote(); as q) {
+            <p class="muted small cart-lead">Délai estimé : {{ q.leadDays }} jours ouvrés après paiement (estimation).</p>
+          }
           <div class="row">
             <span>Total</span>
             <strong class="cart-total">{{ cart.quote() ? euro(cart.quote()!.totalCents) : cart.items().length ? '…' : euro(0) }}</strong>
@@ -125,7 +128,8 @@ import { CartService } from '../services/cart.service';
               <input id="order-name" type="text" autocomplete="name" maxlength="120"
                      [value]="cart.name()" (input)="cart.name.set($any($event.target).value)" />
             </label>
-            <p class="muted small contact-note">Ces informations servent uniquement à vous recontacter au sujet de cette commande.</p>
+            <p class="muted small contact-note">Ces informations servent uniquement à vous recontacter au sujet de cette commande
+              (<a routerLink="/confidentialite" (click)="cart.open.set(false)">confidentialité</a>).</p>
           }
           <button class="btn primary checkout" [disabled]="!cart.quote() || cart.busy() || !cart.emailValid() || (cart.delivery() === 'shipping' && !cart.addressValid())" (click)="cart.checkout()">Valider la commande</button>
           @if (cart.error()) {

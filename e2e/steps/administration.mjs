@@ -27,6 +27,8 @@ Before({ tags: '@administration' }, async function () {
   const state = await withAdminSession(this, async () => (await api(this, 'get', 'state')).json());
   this.initialPricing = state.pricing;
   this.initialPrinter = state.printer;
+  this.initialContent = state.content;
+  this.initialPhotos = state.gallery.map((p) => p.id);
   const { invoiceNext: _n, paymentEnabled: _e, paymentProvider: _p, shippingTiers, ...shop } = state.shop;
   this.initialShop = { ...shop, shippingTiers: shippingTiers.map(([maxGrams, priceCents]) => ({ maxGrams, priceCents })) };
 });
@@ -36,6 +38,9 @@ After({ tags: '@administration' }, async function () {
     await api(this, 'put', 'pricing', this.initialPricing);
     await api(this, 'put', 'printer', this.initialPrinter);
     await api(this, 'put', 'shop', this.initialShop);
+    await api(this, 'put', 'content', this.initialContent);
+    const { gallery } = await (await api(this, 'get', 'state')).json();
+    for (const photo of gallery.filter((p) => !this.initialPhotos.includes(p.id))) await api(this, 'delete', `gallery/${photo.id}`);
     await api(this, 'delete', `products/${TEST_PRODUCT}`);
   });
 });

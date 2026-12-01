@@ -21,12 +21,20 @@ export type AdminKind = 'materials' | 'qualities' | 'colors' | 'products';
 export interface AdminShop {
   pickupEnabled: boolean; shippingEnabled: boolean; shippingFlatCents: number; shippingTiers: [number, number][];
   freeShippingOverCents: number; vatMode: 'franchise' | 'rate'; vatRate: number; sellerName: string; sellerAddress: string;
-  sellerSiret: string; sellerVatNumber: string; invoiceNext: number; paymentEnabled: boolean; paymentProvider: string;
+  sellerSiret: string; sellerVatNumber: string; leadDays: number; leadHoursPerDay: number; invoiceNext: number;
+  paymentEnabled: boolean; paymentProvider: string;
 }
+/** Textes de l'atelier (présentation, coordonnées, pages légales). */
+export interface AdminContent {
+  about: string; contactEmail: string; contactPhone: string; contactAddress: string; legalMentions: string; cgv: string; privacy: string;
+}
+export interface AdminPhoto { id: number; url: string; alt: string; caption: string; material: string; position: number }
 export interface AdminState {
   pricing: AdminPricing;
   printer: AdminPrinter;
   shop: AdminShop;
+  content: AdminContent;
+  gallery: AdminPhoto[];
   materials: AdminItem[]; qualities: AdminItem[]; colors: AdminItem[]; products: AdminItem[];
   icons: string[];
 }
@@ -81,6 +89,15 @@ export class AdminService {
       ...rules, shippingTiers: shippingTiers.map(([maxGrams, priceCents]) => ({ maxGrams, priceCents })),
     });
   }
+  saveContent(content: AdminContent): Observable<AdminContent> { return this.http.put<AdminContent>('api/admin/content', content); }
+  /** Photo envoyée brute : le serveur contrôle son type réel et son poids. */
+  addPhoto(file: File, alt: string, caption: string, material: string): Observable<AdminPhoto> {
+    return this.http.post<AdminPhoto>('api/admin/gallery', file, { params: { alt, caption, material }, headers: { 'Content-Type': file.type } });
+  }
+  savePhoto(photo: AdminPhoto): Observable<AdminPhoto> {
+    return this.http.put<AdminPhoto>(`api/admin/gallery/${photo.id}`, { alt: photo.alt, caption: photo.caption, material: photo.material, position: photo.position });
+  }
+  removePhoto(id: number): Observable<void> { return this.http.delete<void>(`api/admin/gallery/${id}`); }
   savePrinter(printer: AdminPrinter): Observable<AdminPrinter> { return this.http.put<AdminPrinter>('api/admin/printer', printer); }
 
   save(kind: AdminKind, id: string, body: Record<string, unknown>): Observable<AdminItem> {

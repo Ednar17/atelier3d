@@ -67,7 +67,7 @@ class SecurityHeadersMiddleware:
                     cache = self.catalog_cache
                 elif path.startswith("/api/") or path in ("/healthz", "/readyz"):
                     cache = b"no-store"  # un devis ou une commande ne se met jamais en cache
-                elif _HASHED.search(path) or path.startswith("/occt/"):
+                elif _HASHED.search(path) or path.startswith(("/occt/", "/medias/")):
                     cache = b"public, max-age=31536000, immutable"
                 else:
                     cache = b"no-cache"
@@ -85,14 +85,14 @@ class _TooLarge(Exception):
 class BodyLimitMiddleware:
     """Refuse (413) tout corps de requête dépassant la limite, annoncé ou non par Content-Length."""
 
-    def __init__(self, app: ASGIApp, max_bytes: int = 64 * 1024, large: tuple[re.Pattern, int] | None = None):
-        # large : (chemins concernés, limite) pour la seule route qui reçoit des fichiers.
+    def __init__(self, app: ASGIApp, max_bytes: int = 64 * 1024, large: tuple[tuple[re.Pattern, int], ...] = ()):
+        # large : (chemins concernés, limite) pour les seules routes qui reçoivent des fichiers.
         self.app, self.max_bytes, self.large = app, max_bytes, large
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        limit = self.large[1] if self.large and self.large[0].fullmatch(scope["path"]) else self.max_bytes
+        limit = next((size for pattern, size in self.large if pattern.fullmatch(scope["path"])), self.max_bytes)
         declared = dict(scope["headers"]).get(b"content-length", b"")
         if declared.isdigit() and int(declared) > limit:
             return await self._reject(send)

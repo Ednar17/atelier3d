@@ -107,6 +107,8 @@ def compose(order: Order, status: str, base_url: str) -> tuple[str, str]:
         "",
         MESSAGES[status],
     ]
+    if status == "pending_payment" and order.lead_days:
+        body.append(f"Délai de fabrication estimé : {order.lead_days} jours ouvrés après le paiement (estimation).")
     if status == "shipped" and order.tracking_number:
         body.append(f"Numéro de suivi du transporteur : {order.tracking_number}")
     if order.shipping_cents:

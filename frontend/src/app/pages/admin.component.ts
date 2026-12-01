@@ -4,10 +4,10 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { Observable } from 'rxjs';
 import { KINDS, KindDef, centsToEuros, emptyItem, errorMessage, eurosToCents, slugify, toBody, toNumber } from '../core/admin-fields';
 import { euro } from '../core/format';
-import { AdminAccount, AdminItem, AdminOrder, AdminOrders, AdminPricing, AdminPrinter, AdminService, AdminShop, AdminState } from '../services/admin.service';
+import { AdminAccount, AdminContent, AdminItem, AdminOrder, AdminOrders, AdminPhoto, AdminPricing, AdminPrinter, AdminService, AdminShop, AdminState } from '../services/admin.service';
 import { ApiService } from '../services/api.service';
 
-type Tab = 'pricing' | 'printer' | 'shop' | 'orders' | 'account' | KindDef['kind'];
+type Tab = 'pricing' | 'printer' | 'shop' | 'vitrine' | 'orders' | 'account' | KindDef['kind'];
 const MIN_PASSWORD = 12;
 const PRICING_FIELDS: { key: keyof AdminPricing; id: string; label: string; hint: string }[] = [
   { key: 'machineHourlyCents', id: 'p-machine', label: 'Heure machine (€)', hint: 'Facturée au temps d’impression estimé.' },
@@ -198,6 +198,11 @@ export class AdminComponent {
     this.patchShop({ [key]: key === 'sellerSiret' || key === 'sellerVatNumber' ? text.replace(/\s/g, '').toUpperCase() : text });
   }
 
+  setLead(key: 'leadDays' | 'leadHoursPerDay', text: string): void {
+    const value = toNumber(text);
+    if (value !== null) this.patchShop({ [key]: Math.round(value) });
+  }
+
   setShopFlag(key: 'pickupEnabled' | 'shippingEnabled', checked: boolean): void {
     this.patchShop({ [key]: checked });
   }
@@ -226,6 +231,41 @@ export class AdminComponent {
   saveShop(): void {
     this.run(this.admin.saveShop(this.state()!.shop), 'Règles de vente enregistrées. Elles s’appliquent dès maintenant aux commandes.',
       (shop) => this.patchShop(shop));
+  }
+
+  // ── Vitrine : textes de l'atelier, réalisations ──
+  setContent(key: keyof AdminContent, text: string): void {
+    this.state.update((s) => (s ? { ...s, content: { ...s.content, [key]: text } } : s));
+  }
+
+  saveContent(): void {
+    this.run(this.admin.saveContent(this.state()!.content), 'Textes enregistrés. Ils apparaissent dès maintenant sur le site.',
+      (content) => this.state.update((s) => (s ? { ...s, content } : s)));
+  }
+
+  /** Ajoute une réalisation. Le texte alternatif est obligatoire (lecteurs d'écran, référencement). */
+  addPhoto(event: Event, file: HTMLInputElement, alt: HTMLInputElement, caption: HTMLInputElement, material: HTMLInputElement): void {
+    event.preventDefault();
+    const picked = file.files?.[0];
+    if (!picked) return this.message.set({ text: 'Choisissez une photo (JPEG, PNG ou WebP, 2 Mo au plus).', error: true });
+    if (alt.value.trim().length < 3) return this.message.set({ text: 'Décrivez la photo en quelques mots (texte alternatif).', error: true });
+    this.run(this.admin.addPhoto(picked, alt.value.trim(), caption.value.trim(), material.value.trim()), 'Réalisation ajoutée.', () => {
+      file.value = ''; alt.value = ''; caption.value = ''; material.value = '';
+      this.reload();
+    });
+  }
+
+  editPhoto(photo: AdminPhoto, key: 'alt' | 'caption' | 'material' | 'position', value: string): void {
+    const changed = { ...photo, [key]: key === 'position' ? (toNumber(value) ?? photo.position) : value };
+    this.state.update((s) => (s ? { ...s, gallery: s.gallery.map((p) => (p.id === photo.id ? changed : p)) } : s));
+  }
+
+  savePhoto(photo: AdminPhoto): void {
+    this.run(this.admin.savePhoto(photo), 'Réalisation enregistrée.', () => this.reload());
+  }
+
+  removePhoto(photo: AdminPhoto): void {
+    this.run(this.admin.removePhoto(photo.id), 'Réalisation retirée du site.', () => this.reload());
   }
 
   // ── Catalogue ──

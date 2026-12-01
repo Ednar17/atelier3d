@@ -11,6 +11,7 @@ from .models import Order, OrderLine
 from .pricing import Estimate, estimate_fdm
 from .tracking import new_tracking_token, record
 from .shop import shipping_fee, vat_breakdown
+from .vitrine import lead_days
 from .schemas import VatOut, Geometry, OrderCreateRequest, OrderLineOut, OrderQuote, OrderRequest, PrintItem, PrintOptions, ProductItem
 
 
@@ -53,15 +54,15 @@ def estimate_print(catalog: Catalog, geometry: Geometry, options: PrintOptions, 
     )
 
 
-def _product_line(catalog: Catalog, item: ProductItem, at: str) -> tuple[OrderLineOut, float]:
+def _product_line(catalog: Catalog, item: ProductItem, at: str) -> tuple[OrderLineOut, float, float]:
     product = _pick(catalog, "products", item.id, f"{at}id")  # le catalogue ne contient que les produits actifs
     color = _pick(catalog, "colors", item.color, f"{at}color")
     return OrderLineOut(type="product", name=product.name, details=color.name, qty=item.qty,
                         unit_cents=product.price_cents, fee_cents=0,
-                        total_cents=product.price_cents * item.qty, verified=True), product.weight_grams * item.qty
+                        total_cents=product.price_cents * item.qty, verified=True), product.weight_grams * item.qty, 0.0
 
 
-def _print_line(catalog: Catalog, item: PrintItem, at: str) -> tuple[OrderLineOut, float]:
+def _print_line(catalog: Catalog, item: PrintItem, at: str) -> tuple[OrderLineOut, float, float]:
     est = estimate_print(catalog, item.geometry, item.options, item.qty, at)
     material = catalog.find("materials", item.options.material)
     quality = catalog.find("qualities", item.options.quality)
@@ -73,7 +74,7 @@ def _print_line(catalog: Catalog, item: PrintItem, at: str) -> tuple[OrderLineOu
         # Les mesures viennent du navigateur : avant tout encaissement réel elles doivent
         # être recalculées côté serveur à partir du fichier envoyé (voir docs/ARCHITECTURE.md).
         verified=False,
-    ), est.grams * item.qty
+    ), est.grams * item.qty, est.seconds * item.qty
 
 
 def quote_order(catalog: Catalog, order: OrderRequest) -> OrderQuote:
@@ -82,8 +83,9 @@ def quote_order(catalog: Catalog, order: OrderRequest) -> OrderQuote:
         else _print_line(catalog, item, f"items[{i}].")
         for i, item in enumerate(order.items)
     ]
-    lines = [line for line, _ in priced]
-    weight = sum(grams for _, grams in priced)
+    lines = [line for line, _, _ in priced]
+    weight = sum(grams for _, grams, _ in priced)
+    print_seconds = sum(seconds for _, _, seconds in priced)
     items_cents = sum(line.total_cents for line in lines)
     shop = catalog.shop
     mode = order.delivery.mode if order.delivery else ("pickup" if shop.pickup_enabled else "shipping")
@@ -96,6 +98,7 @@ def quote_order(catalog: Catalog, order: OrderRequest) -> OrderQuote:
         lines=lines, items_cents=items_cents, delivery_mode=mode, shipping_cents=shipping,
         weight_grams=round(weight), total_cents=total,
         vat=VatOut(**asdict(vat_breakdown(total, shop.vat_mode, shop.vat_rate))),
+        lead_days=lead_days(shop.lead_days, shop.lead_hours_per_day, print_seconds),
         needs_review=any(not line.verified for line in lines),
     )
 
@@ -108,7 +111,7 @@ def create_order(session: Session, catalog: Catalog, request: OrderCreateRequest
                   customer_email=request.contact.email, customer_name=request.contact.name,
                   tracking_token=new_tracking_token(), delivery_mode=quote.delivery_mode,
                   shipping_cents=quote.shipping_cents, vat_mode=quote.vat.mode, vat_rate=quote.vat.rate,
-                  vat_cents=quote.vat.vat_cents)
+                  vat_cents=quote.vat.vat_cents, lead_days=quote.lead_days)
     if address is not None:
         order.ship_name, order.ship_postcode, order.ship_city, order.ship_country = (
             address.name, address.postcode, address.city, address.country)

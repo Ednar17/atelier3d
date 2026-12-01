@@ -177,6 +177,7 @@ class PrintEstimate(_Out):
     discount: float
     unit_cents: int
     total_cents: int
+    lead_days: int = 0         # délai estimé, en jours ouvrés
 
 
 class OrderLineOut(_Out):
@@ -207,6 +208,7 @@ class OrderQuote(_Out):
     weight_grams: int          # poids estimé de la commande
     total_cents: int           # articles + envoi, TTC : le montant à payer
     vat: VatOut
+    lead_days: int             # délai estimé, en jours ouvrés
     currency: Literal["EUR"] = "EUR"
     needs_review: bool
 
@@ -285,6 +287,10 @@ class MaterialOut(_Out):  # le prix au kilo reste interne
     name: str
     density: float
     note: str
+    uses: str
+    strength: str
+    heat: str
+    look: str
 
 
 class QualityOut(_Out):
@@ -309,6 +315,7 @@ class ProductOut(_Out):
 
 
 class SaleOut(_Out):
+    lead_days: int
     pickup: bool
     shipping: bool
     free_shipping_over_cents: int
@@ -317,7 +324,34 @@ class SaleOut(_Out):
     payment_enabled: bool
 
 
+class PhotoOut(_Out):
+    id: int
+    url: str
+    alt: str
+    caption: str
+    material: str
+
+
+class SiteOut(_Out):
+    about: str
+    contact_email: str
+    contact_phone: str
+    contact_address: str
+    seller_name: str
+    pages: dict[str, bool]     # page légale → complétée par le gérant ?
+
+
+class PageOut(_Out):
+    slug: str
+    title: str
+    content: str
+    complete: bool
+    sections: list[str]        # rubriques du gabarit, si la page n'est pas encore rédigée
+
+
 class ConfigOut(_Out):
+    site: SiteOut
+    gallery: list[PhotoOut]
     sale: SaleOut
     bed: tuple[float, float, float]
     min_unit_cents: int

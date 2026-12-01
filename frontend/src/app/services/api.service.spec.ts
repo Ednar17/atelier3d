@@ -79,6 +79,8 @@ describe('ApiService', () => {
     expect(pay.request.body).toEqual({ token: 'jeton' });                   // aucun montant : le serveur le connaît
     api.trackPay('jeton').subscribe();
     expect(http.expectOne('api/track/jeton/pay').request.method).toBe('POST');
+    api.page('cgv').subscribe();
+    expect(http.expectOne('api/pages/cgv').request.method).toBe('GET');
     api.invoice('jeton').subscribe();
     expect(http.expectOne('api/invoice/jeton').request.method).toBe('GET');
   });
@@ -111,6 +113,12 @@ describe('AdminService', () => {
     http.expectOne('api/admin/state').flush(ADMIN_STATE);
     admin.orders().subscribe();
     expect(http.expectOne('api/admin/orders').request.method).toBe('GET');
+    admin.saveContent(ADMIN_STATE.content).subscribe();
+    expect(http.expectOne('api/admin/content').request.method).toBe('PUT');
+    admin.savePhoto({ id: 3, url: 'medias/x.png', alt: 'Vase', caption: '', material: '', position: 2 }).subscribe();
+    expect(http.expectOne('api/admin/gallery/3').request.body).toEqual({ alt: 'Vase', caption: '', material: '', position: 2 });
+    admin.removePhoto(3).subscribe();
+    expect(http.expectOne('api/admin/gallery/3').request.method).toBe('DELETE');
     admin.saveShop(ADMIN_STATE.shop).subscribe();
     const shop = http.expectOne('api/admin/shop');
     expect(shop.request.method).toBe('PUT');

@@ -108,6 +108,11 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   });
   needsSupports = computed(() => (this.analysis()?.columns.length ?? 0) > 0);
   materialNote = computed(() => this.config()?.materials.find((m) => m.id === this.material())?.note ?? '');
+  /** Fiche conseil de la matière choisie, si le gérant en a rédigé une. */
+  materialAdvice = computed(() => {
+    const m = this.config()?.materials.find((x) => x.id === this.material());
+    return m && (m.uses || m.strength || m.heat || m.look) ? m : null;
+  });
   materialNames = computed(() => this.config()?.materials.map((m) => m.name).join(' · ') ?? '—');
 
   // ── État interne non affiché ──

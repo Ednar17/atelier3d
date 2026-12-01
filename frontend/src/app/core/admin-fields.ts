@@ -23,6 +23,10 @@ export const KINDS: KindDef[] = [
     { key: 'density', label: 'Densité (g/cm³)', type: 'number', step: 0.01 },
     { key: 'speedFactor', label: 'Vitesse relative', type: 'number', step: 0.05 },
     { key: 'note', label: 'Description', type: 'text', wide: true },
+    { key: 'uses', label: 'Usages', type: 'text', wide: true },
+    { key: 'strength', label: 'Résistance', type: 'text' },
+    { key: 'heat', label: 'Tenue à la chaleur', type: 'text' },
+    { key: 'look', label: 'Aspect', type: 'text' },
   ] },
   { kind: 'qualities', label: 'Qualités', singular: 'une qualité', fields: [
     { key: 'label', label: 'Libellé', type: 'text', wide: true },

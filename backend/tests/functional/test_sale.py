@@ -18,7 +18,8 @@ ADDRESS = {"name": "Camille Martin", "line1": "12 rue des Lilas", "line2": "Bât
 SHOP = {"pickupEnabled": True, "shippingEnabled": True, "shippingFlatCents": 1490,
         "shippingTiers": [{"maxGrams": 1000, "priceCents": 690}, {"maxGrams": 3000, "priceCents": 990}],
         "freeShippingOverCents": 0, "vatMode": "franchise", "vatRate": 20, "sellerName": "Atelier Exemple",
-        "sellerAddress": "1 place du Marché\n69000 Lyon", "sellerSiret": "12345678900011", "sellerVatNumber": ""}
+        "sellerAddress": "1 place du Marché\n69000 Lyon", "sellerSiret": "12345678900011", "sellerVatNumber": "",
+        "leadDays": 3, "leadHoursPerDay": 8}
 
 
 @pytest.fixture

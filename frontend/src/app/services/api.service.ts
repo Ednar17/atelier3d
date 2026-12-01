@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import { Observable } from 'rxjs';
-import { AppConfig, Contact, Delivery, DeliveryMode, Invoice, OrderCreated, OrderItem, OrderQuote, PrintEstimate, PrintQuoteRequest, Tracking } from '../core/models';
+import { AppConfig, Contact, Delivery, DeliveryMode, Invoice, OrderCreated, OrderItem, OrderQuote, PrintEstimate, Page, PrintQuoteRequest, Tracking } from '../core/models';
 
 const CATALOGUE_ENTRY = 'atelier3d.catalogue.v';
 
@@ -69,6 +69,10 @@ export class ApiService {
   /** Paiement depuis la page de suivi (seul le jeton est connu). */
   trackPay(token: string): Observable<{ url: string }> {
     return this.http.post<{ url: string }>(`api/track/${encodeURIComponent(token)}/pay`, {});
+  }
+
+  page(slug: string): Observable<Page> {
+    return this.http.get<Page>(`api/pages/${encodeURIComponent(slug)}`);
   }
 
   invoice(token: string): Observable<Invoice> {

@@ -2,7 +2,7 @@
 import uuid
 from datetime import datetime, UTC
 
-from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Integer, String
+from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -19,6 +19,11 @@ class Material(Base):
     speed_factor: Mapped[float] = mapped_column(Float, default=1.0)
     note: Mapped[str] = mapped_column(String(200), default="")
     position: Mapped[int] = mapped_column(Integer, default=0)
+    # Fiche conseil affichée près du choix de la matière (textes du gérant).
+    uses: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    strength: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    heat: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    look: Mapped[str] = mapped_column(String(200), default="", server_default="")
     __table_args__ = (CheckConstraint("density > 0 AND price_per_kg_cents >= 0 AND speed_factor > 0"),)
 
 
@@ -139,6 +144,7 @@ class Order(Base):
     payment_ref: Mapped[str] = mapped_column(String(255), default="", server_default="")
     # Le prix ferme du tranchage s'écarte trop de l'estimation : le gérant doit confirmer avec le client.
     price_to_confirm: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    lead_days: Mapped[int] = mapped_column(Integer, default=0, server_default="0")   # délai estimé à la commande
     # Indexé : l'administration liste les commandes de la plus récente à la plus ancienne.
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True)
     lines: Mapped[list["OrderLine"]] = relationship(back_populates="order", cascade="all, delete-orphan")
@@ -215,6 +221,8 @@ class ShopSettings(Base):
     seller_siret: Mapped[str] = mapped_column(String(14))
     seller_vat_number: Mapped[str] = mapped_column(String(20))
     invoice_next: Mapped[int] = mapped_column(Integer)            # prochain numéro de facture
+    lead_days: Mapped[int] = mapped_column(Integer, default=3, server_default="3")             # jours ouvrés de base
+    lead_hours_per_day: Mapped[int] = mapped_column(Integer, default=8, server_default="8")    # + 1 jour par tranche (0 : jamais)
     __table_args__ = (CheckConstraint(
         "id = 1 AND shipping_flat_cents >= 0 AND free_shipping_over_cents >= 0 AND vat_rate >= 0 AND invoice_next >= 1"),)
 
@@ -230,3 +238,21 @@ class SliceCache(Base):
     engine: Mapped[str] = mapped_column(String(120))
     gcode_key: Mapped[str] = mapped_column(String(64), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+
+
+class SiteContent(Base):
+    """Textes de l'atelier modifiables par le gérant (présentation, coordonnées, pages légales)."""
+    __tablename__ = "site_content"
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="")
+
+
+class GalleryPhoto(Base):
+    """Réalisation de l'atelier : photo envoyée par le gérant, légende, matière, texte alternatif."""
+    __tablename__ = "gallery_photos"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    file_key: Mapped[str] = mapped_column(String(64))
+    alt: Mapped[str] = mapped_column(String(200))
+    caption: Mapped[str] = mapped_column(String(200), default="")
+    material: Mapped[str] = mapped_column(String(80), default="")
+    position: Mapped[int] = mapped_column(Integer, default=0)
