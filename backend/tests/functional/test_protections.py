@@ -1,0 +1,131 @@
+"""Protections contre un client malveillant : payer au prix qu'il a lui-même déclaré, remplir le disque
+avec des commandes jamais payées."""
+import logging
+import time
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy.orm import Session
+
+from app.models import Order
+from tests.conftest import CONTACT, make_client
+from tests.functional.test_slicing import STL, FakeSlicer, order_and_send, with_slicer
+
+
+def place(client, *items):
+    r = client.post("/api/orders", json={"contact": CONTACT, "items": list(items)})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def pay(client, placed):
+    return client.post(f"/api/orders/{placed['id']}/pay", json={"token": placed["trackingToken"]})
+
+
+def track(client, placed):
+    return client.get(f"/api/track/{placed['trackingToken']}").json()
+
+
+def send(client, placed, index=0, body=STL):
+    return client.put(f"/api/orders/{placed['id']}/files/{index}", params={"name": "cube.stl"}, content=body,
+                      headers={"content-type": "application/octet-stream", "x-upload-token": placed["uploadToken"]})
+
+
+# ── Faille 2 : le prix d'une pièce vient de mesures déclarées par le navigateur ──
+def test_pas_de_paiement_avant_le_prix_ferme(print_item):
+    client = make_client(payment_provider="simulation")
+    est = client.post("/api/quotes/print", json={k: print_item[k] for k in ("geometry", "options", "qty")}).json()
+    with_slicer(client, FakeSlicer(seconds=est["seconds"], part=est["grams"], support=est["supportGrams"]))  # prix conforme
+    placed = place(client, print_item)                       # fichier pas encore envoyé : rien n'est vérifié
+    assert pay(client, placed).status_code == 409
+    assert "en cours de vérification" in pay(client, placed).json()["error"]
+    tracked = track(client, placed)
+    assert tracked["canPay"] is False and "en cours de vérification" in tracked["payNote"]
+    assert send(client, placed).status_code == 204          # tranché aussitôt (moteur simulé, synchrone)
+    tracked = track(client, placed)
+    assert tracked["canPay"] is True and tracked["payNote"] == ""
+    assert pay(client, placed).status_code == 200
+
+
+def test_prix_ferme_trop_eloigne_le_gerant_confirme_avant_tout_paiement(print_item):
+    client = make_client(payment_provider="simulation")
+    with_slicer(client, FakeSlicer(seconds=36000, part=400))   # la pièce réelle est bien plus grosse que déclaré
+    placed = order_and_send(client, print_item)
+    r = pay(client, placed)
+    assert r.status_code == 409 and "confirmer le prix" in r.json()["error"]
+    assert "confirmer le prix" in track(client, placed)["payNote"]
+
+
+def test_sans_paiement_en_ligne_aucune_note(print_item):
+    client = make_client()
+    with_slicer(client, FakeSlicer())
+    placed = place(client, print_item)
+    tracked = track(client, placed)
+    assert tracked["canPay"] is False and tracked["payNote"] == ""
+
+
+# ── Faille 1 : remplir le disque avec des commandes jamais payées ──
+def test_quota_de_fichiers_par_commande(print_item):
+    client = make_client(order_upload_max_mb=150 / 1024 / 1024)     # 150 octets pour toute la commande
+    placed = place(client, print_item, {**print_item, "name": "autre.stl"})
+    assert send(client, placed, 0).status_code == 204                # 100 octets
+    assert send(client, placed, 1).status_code == 413                # il n'en reste que 50
+    assert list(client.app.state.files.directory.iterdir()) != []    # le premier est gardé
+
+
+def test_disque_presque_plein_envoi_refuse_sans_rien_ecrire(print_item, caplog):
+    client = make_client(min_free_disk_mb=10 ** 12)                  # réserve impossible à tenir
+    placed = place(client, print_item)
+    r = send(client, placed)
+    assert r.status_code == 507 and "demandera le fichier" in r.json()["error"]
+    assert list(client.app.state.files.directory.iterdir()) == []
+    assert "moins de" in caplog.text
+
+
+def age(client, order_id, days, note=""):
+    with Session(client.app.state.engine) as s:
+        order = s.get(Order, order_id)
+        order.created_at = datetime.now(UTC) - timedelta(days=days)
+        order.note = note
+        s.commit()
+
+
+def exists(client, order_id):
+    with Session(client.app.state.engine) as s:
+        return s.get(Order, order_id) is not None
+
+
+def test_commandes_impayees_effacees_avec_leurs_fichiers(print_item, product_item, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="atelier3d")
+    client = make_client(payment_provider="simulation", unpaid_retention_days=30)
+    with_slicer(client, FakeSlicer())
+    files = client.app.state.files
+    old = order_and_send(client, print_item)
+    annotated = place(client, product_item)
+    recent = place(client, product_item)
+    with Session(client.app.state.engine) as s:
+        keys = [k for line in s.get(Order, old["id"]).lines for k in (line.file_key, line.gcode_key)]
+    age(client, old["id"], 40)
+    age(client, annotated["id"], 40, note="client rappelé, paie jeudi")
+    age(client, recent["id"], 5)
+
+    place(client, product_item)                                      # moins d'une heure après le démarrage : rien
+    assert exists(client, old["id"])
+    later = time.time() + 7200
+    monkeypatch.setattr(time, "time", lambda: later)
+    place(client, product_item)                                      # passé l'heure : la purge tourne
+    assert not exists(client, old["id"])
+    assert all(files.path(key) is None for key in keys)               # fichier du client et G-code effacés
+    assert exists(client, annotated["id"]) and exists(client, recent["id"])
+    assert "1 commande(s) impayée(s)" in caplog.text
+
+
+def test_pas_de_purge_sans_paiement_en_ligne_ou_si_desactivee(product_item, monkeypatch):
+    for settings in ({}, {"payment_provider": "simulation", "unpaid_retention_days": 0}):
+        client = make_client(**settings)
+        placed = place(client, product_item)
+        age(client, placed["id"], 400)
+        later = time.time() + 7200
+        monkeypatch.setattr(time, "time", lambda later=later: later)
+        place(client, product_item)
+        assert exists(client, placed["id"])                          # règlement hors ligne : on attend
+        monkeypatch.undo()

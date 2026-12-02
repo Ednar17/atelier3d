@@ -244,6 +244,7 @@ class TrackingOut(_Out):
     vat_cents: int
     invoice: bool              # facture disponible (commande payée)
     can_pay: bool              # paiement en ligne possible maintenant
+    pay_note: str = ""         # pourquoi le paiement n'est pas encore possible (prix en vérification…)
 
 
 class PayIn(_In):

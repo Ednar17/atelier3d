@@ -30,6 +30,7 @@ import { NAVIGATE } from '../services/cart.service';
             <a class="btn" id="invoice-link" [routerLink]="['/facture', token()]">Voir la facture</a>
           }
         </div>
+        @if (!o.canPay && o.payNote) { <p class="notice" id="pay-note">{{ o.payNote }}</p> }
         @if (payError()) { <p class="error" id="pay-error">{{ payError() }}</p> }
         @if (o.trackingNumber) {
           <p>Numéro de suivi du transporteur : <b class="mono" id="tracking-number">{{ o.trackingNumber }}</b></p>
