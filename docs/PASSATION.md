@@ -309,6 +309,31 @@ Aucun déploiement, achat ni compte : l'hébergeur et le domaine sont des choix 
   serveur ne peuvent pas l'être ici** ; les scripts d'installation en mode interactif (syntaxe contrôlée
   seulement) ; la CI sur cette branche.
 
+## 4 undecies. Revue d'attaque et deux failles corrigées (2 décembre 2026)
+
+Revue du code du point de vue d'un attaquant (lecture seule). Deux failles importantes, corrigées :
+
+- **Payer une pièce au prix qu'on a soi-même déclaré.** Le prix d'une pièce sur mesure vient des mesures
+  (volume, surface) envoyées par le navigateur, donc falsifiables. Correction (`payment_hold` dans
+  `orders.py`) : **quand le tranchage est actif**, le paiement en ligne n'est ouvert qu'une fois chaque
+  pièce tranchée par le serveur, et jamais si la commande est « prix à confirmer » (le gérant recontacte
+  le client). Refus : 409 avec la raison ; la page de suivi l'affiche (`payNote`). **Sans tranchage**, le
+  risque reste : ne jamais imprimer sans vérifier le fichier.
+- **Remplir le disque avec des commandes jamais payées** (et occuper le moteur de tranchage).
+  Corrections : quota de fichiers par commande (`ORDER_UPLOAD_MAX_MB`, 300 Mo) ; envoi refusé (507)
+  quand il reste moins de `MIN_FREE_DISK_MB` (2 Go) libres ; **purge** des commandes impayées de plus
+  de `UNPAID_RETENTION_DAYS` jours (30), avec leurs fichiers et G-code, au démarrage puis au plus une
+  fois par heure (à la prise de commande). Purge seulement si le paiement en ligne est actif (sans lui,
+  une commande « en attente » attend un règlement hors ligne) et jamais pour une commande annotée par
+  le gérant.
+- **Restent ouverts** (moins graves) : e-mails de confirmation envoyables à n'importe quelle adresse
+  (environ 10 par minute et par IP : harcèlement possible, réputation du serveur d'envoi) ; connexion
+  admin limitée par IP seulement (pas de blocage global ni de double authentification) ; tranchage
+  lancé avant paiement (borné par le quota par commande, mais une file d'attente plafonnée serait
+  mieux) ; attaques massives par saturation réseau : à parer chez l'hébergeur (pare-feu, CDN).
+- **Tests** : `backend/tests/functional/test_protections.py`, test Karma de la page de suivi.
+  Scénarios Gherkin non relancés en local (machine ménagée) : laissés à la CI.
+
 ## 4 decies. La pièce en 3D (1er décembre 2026, même branche, axe 9)
 
 Tout se passe dans le navigateur (`core/geometry.ts`, `core/viewer.ts`, page de devis) ; les prix

@@ -81,6 +81,16 @@ Les tests Docker (`npm run test:docker`) n'ont pas pu être lancés (moteur Dock
 | Migrations (Alembic) | Pas nécessaire à ce jour (seulement des ajouts) |
 | Job CI de déploiement | Prêt, sans cible |
 
+## Sécurité — revue d'attaque (2 décembre 2026)
+
+| Faille | Statut |
+|---|---|
+| Payer une pièce au prix déclaré par le navigateur (mesures falsifiables) | Corrigée : avec le tranchage actif, paiement en ligne seulement après le prix ferme ; jamais si « prix à confirmer » |
+| Remplir le disque avec des commandes jamais payées | Corrigée : quota par commande, réserve de place libre, commandes impayées effacées après 30 jours (paiement en ligne actif seulement) |
+| E-mails de confirmation vers n'importe quelle adresse | Ouverte (moyenne) |
+| Mot de passe admin deviné depuis de nombreuses machines | Ouverte (faible) : scrypt, 12 caractères minimum, 5 essais par minute et par IP |
+| Saturation réseau massive | À parer chez l'hébergeur (pare-feu, CDN) |
+
 ## Axe 9 — La pièce en 3D (page de devis)
 
 | Demande | Statut |
