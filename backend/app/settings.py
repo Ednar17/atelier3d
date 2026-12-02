@@ -29,6 +29,12 @@ class Settings:
     upload_dir: Path = field(default=ROOT / "data" / "fichiers")
     upload_max_mb: float = 100
     upload_limit_per_minute: int = 30
+    # Contre le remplissage du disque par des commandes jamais payées : total des fichiers d'une commande,
+    # place à garder libre sur le disque (envois refusés en dessous), et durée de conservation d'une
+    # commande impayée quand le paiement en ligne est actif (0 : jamais effacée).
+    order_upload_max_mb: float = 300
+    min_free_disk_mb: float = 2048
+    unpaid_retention_days: int = 30
     # E-mails au client (confirmation, changements d'état). Sans hôte ni expéditeur : désactivés.
     smtp_host: str = ""
     smtp_port: int = 587
@@ -68,6 +74,9 @@ def load_settings() -> Settings:
         upload_dir=Path(env["UPLOAD_DIR"]) if env.get("UPLOAD_DIR") else defaults.upload_dir,
         upload_max_mb=float(env.get("UPLOAD_MAX_MB", defaults.upload_max_mb)),
         upload_limit_per_minute=int(env.get("UPLOAD_LIMIT_PER_MINUTE", defaults.upload_limit_per_minute)),
+        order_upload_max_mb=float(env.get("ORDER_UPLOAD_MAX_MB", defaults.order_upload_max_mb)),
+        min_free_disk_mb=float(env.get("MIN_FREE_DISK_MB", defaults.min_free_disk_mb)),
+        unpaid_retention_days=int(env.get("UNPAID_RETENTION_DAYS", defaults.unpaid_retention_days)),
         smtp_host=env.get("SMTP_HOST", "").strip(),
         smtp_port=int(env.get("SMTP_PORT", defaults.smtp_port)),
         smtp_user=env.get("SMTP_USER", "").strip(),

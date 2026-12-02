@@ -8,6 +8,7 @@ import re
 import time
 from collections.abc import Iterator
 from dataclasses import asdict
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Header, HTTPException, Path, Query, Request
@@ -23,12 +24,12 @@ from starlette.staticfiles import StaticFiles
 from .admin import build_admin_router
 from .catalog import Catalog, CatalogCache
 from .db import init_db, make_engine
-from .files import FileStore, TooLarge, clean_name, extension
+from .files import DiskFull, FileStore, TooLarge, clean_name, extension
 from .mailer import Mailer
 from .payments import PaymentError, PaymentEvent, SimulatedProvider, make_provider
 from .models import Order
-from .orders import (OrderError, close_uploads_if_complete, create_order, estimate_print, open_uploads, quote_order,
-                     upload_allowed)
+from .orders import (OrderError, close_uploads_if_complete, create_order, estimate_print, open_uploads, payment_hold,
+                     quote_order, unpaid_to_purge, upload_allowed)
 from .schemas import (MAX_LINES, ConfigOut, InvoiceOut, OrderCreated, OrderCreateRequest, OrderLineOut, OrderQuote,
                       OrderRequest, PageOut, Party, PayIn, PayOut, PhotoOut, PrintEstimate, PrintQuoteRequest, SaleOut,
                       SiteOut, TrackingEvent, TrackingOut, VatOut)
@@ -36,7 +37,7 @@ from .security import BodyLimitMiddleware, RateLimiter, SecurityHeadersMiddlewar
 from .settings import Settings, load_settings
 from .shop import invoice_label
 from .vitrine import MAX_IMAGE_BYTES, PAGES, lead_days, robots, sitemap
-from .slicing import HttpSlicer, SliceQueue
+from .slicing import HttpSlicer, SliceQueue, orphan_gcode
 from .tracking import STATUSES, TransitionError, advance, notify
 from .workshop import TECHNOLOGIES
 
@@ -71,7 +72,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     catalog_cache = CatalogCache(session_factory, settings.catalog_ttl_seconds)
     app.state.catalog_cache = catalog_cache
     upload_max = int(settings.upload_max_mb * 1024 * 1024)
-    files = FileStore(settings.upload_dir, upload_max)
+    files = FileStore(settings.upload_dir, upload_max, int(settings.min_free_disk_mb * 1024 * 1024))
+    order_upload_max = int(settings.order_upload_max_mb * 1024 * 1024)
     app.state.files = files
     app.state.mailer = Mailer(settings)
     # Prestataire de paiement (None : paiement en ligne désactivé, règlement hors ligne).
@@ -82,6 +84,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.slicing.resume()
     if isinstance(app.state.payments, SimulatedProvider):
         log.warning("PAIEMENT SIMULÉ ACTIF : réservé aux tests, ne jamais l'utiliser en production.")
+
+    last_purge = [0.0]
+
+    def purge_unpaid(now: float) -> None:
+        """Efface les commandes jamais payées au-delà de la durée de conservation, avec leurs fichiers :
+        sinon, des commandes passées pour rien finissent par remplir le disque. Seulement si le paiement
+        en ligne est actif (sans lui, une commande « en attente » attend un règlement hors ligne), et au
+        plus une fois par heure."""
+        days = settings.unpaid_retention_days
+        if app.state.payments is None or days <= 0 or now - last_purge[0] < 3600:
+            return
+        last_purge[0] = now
+        with session_factory() as session:
+            stale = unpaid_to_purge(session, datetime.fromtimestamp(now - days * 86400, UTC))
+            keys = [line.file_key for order in stale for line in order.lines if line.file_key]
+            gcodes = [line.gcode_key for order in stale for line in order.lines if line.gcode_key]
+            for order in stale:
+                session.delete(order)
+            session.flush()
+            keys += orphan_gcode(session, gcodes)
+            session.commit()
+        for key in keys:                    # après la validation, comme une suppression par le gérant
+            files.delete(key)
+        if stale:
+            log.info("purge : %d commande(s) impayée(s) de plus de %d jours effacée(s)", len(stale), days)
+
+    purge_unpaid(time.time())
 
     def schedule_mail(background: BackgroundTasks, event_id: int, request: Request) -> None:
         """Après la validation en base : l'e-mail part en tâche de fond, la réponse n'attend pas."""
@@ -153,6 +182,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @api.post("/orders", response_model=OrderCreated, status_code=201, dependencies=[Depends(order_limit), *write_guards])
     def place_order(body: OrderCreateRequest, request: Request, background: BackgroundTasks,
                     session: Session = Depends(get_session), catalog: Catalog = Depends(get_catalog)):
+        purge_unpaid(time.time())
         order, quoted = create_order(session, catalog, body)
         token = open_uploads(order, time.time())
         created = OrderCreated(id=order.id, status=order.status, upload_token=token, tracking_token=order.tracking_token,
@@ -170,6 +200,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                 .options(selectinload(Order.lines), selectinload(Order.events))).first()
         if order is None:
             raise HTTPException(404, "Introuvable")
+        hold = payment_hold(order, app.state.slicing.enabled)
         return TrackingOut(
             number=order.id[:8].upper(), status=order.status, label=STATUSES[order.status], created_at=order.created_at,
             lines=[OrderLineOut.model_validate(line) for line in sorted(order.lines, key=lambda line: line.id)],
@@ -177,7 +208,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             history=[TrackingEvent(status=e.status, label=STATUSES[e.status], at=e.at) for e in order.events],
             delivery_mode=order.delivery_mode, shipping_cents=order.shipping_cents, vat_cents=order.vat_cents,
             invoice=order.invoice_number is not None,
-            can_pay=app.state.payments is not None and order.status == "pending_payment",
+            can_pay=app.state.payments is not None and order.status == "pending_payment" and not hold,
+            pay_note=hold if app.state.payments is not None and order.status == "pending_payment" else "",
         )
 
     def by_token(session: Session, token: str) -> Order:
@@ -230,6 +262,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(409, "Paiement en ligne non disponible : l'atelier vous contactera pour le règlement.")
         if order.status != "pending_payment":
             raise HTTPException(409, "Cette commande n'attend plus de paiement.")
+        hold = payment_hold(order, app.state.slicing.enabled)
+        if hold:
+            raise HTTPException(409, hold)
         follow = f"{base_url(request)}/suivi/{order.tracking_token}"
         try:
             checkout = provider.create_checkout(
@@ -312,10 +347,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             line = lines[index]
             if line.type != "print" or line.file_key:
                 raise HTTPException(409, "Cette ligne n'attend pas de fichier.")
+            # Quota par commande : une seule commande ne peut pas remplir le disque à coups de lignes.
+            left = order_upload_max - sum(other.file_size for other in lines)
             try:
-                key, size = await files.save(request.stream(), ext)
+                key, size = await files.save(request.stream(), ext, limit=max(left, 0))
             except TooLarge:
                 raise HTTPException(413, "Fichier trop volumineux.") from None
+            except DiskFull:
+                log.error("envoi refusé : moins de %s Mo libres sur le disque des fichiers", settings.min_free_disk_mb)
+                raise HTTPException(507, "Envoi momentanément impossible : l'atelier vous demandera le fichier.") from None
             try:
                 line.file_key, line.file_name, line.file_size = key, clean_name(name), size
                 if app.state.slicing.enabled:

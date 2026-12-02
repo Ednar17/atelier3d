@@ -72,7 +72,7 @@ export interface OrderCreated extends OrderQuote { id: string; status: string; u
 export interface Tracking {
   number: string; status: string; label: string; createdAt: string; lines: OrderLine[]; totalCents: number;
   currency: string; trackingNumber: string; history: { status: string; label: string; at: string }[];
-  deliveryMode: DeliveryMode; shippingCents: number; vatCents: number; invoice: boolean; canPay: boolean;
+  deliveryMode: DeliveryMode; shippingCents: number; vatCents: number; invoice: boolean; canPay: boolean; payNote?: string;
 }
 export interface Party { name: string; address: string; siret: string; vatNumber: string }
 export interface Invoice {

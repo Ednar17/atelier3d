@@ -3,7 +3,9 @@ import hashlib
 import hmac
 import secrets
 from dataclasses import asdict
+from datetime import datetime
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .catalog import Catalog
@@ -148,6 +150,27 @@ def open_uploads(order: Order, now: float) -> str | None:
 def upload_allowed(order: Order | None, token: str, now: float) -> bool:
     return (order is not None and bool(order.upload_token) and now < order.upload_expires
             and hmac.compare_digest(order.upload_token, _digest(token)))
+
+
+def unpaid_to_purge(session: Session, before: datetime) -> list[Order]:
+    """Commandes jamais payées, plus anciennes que `before`, auxquelles le gérant n'a pas touché (aucune
+    note) : elles ne servent qu'à occuper le disque. Celles qu'il a annotées restent, il les traite."""
+    return list(session.scalars(select(Order).where(Order.status == "pending_payment", Order.created_at < before,
+                                                    Order.note == "")))
+
+
+def payment_hold(order: Order, slicing: bool) -> str:
+    """Raison de refuser le paiement en ligne pour l'instant ("" : rien ne s'y oppose).
+
+    Le prix d'une pièce sur mesure est calculé d'après les mesures que le navigateur déclare : un
+    tricheur peut les fausser. Quand le tranchage est actif, on n'encaisse donc qu'une fois chaque pièce
+    tranchée par le serveur, et jamais une commande dont le prix ferme s'écarte de l'estimation : le
+    gérant la confirme d'abord avec le client."""
+    if order.price_to_confirm:
+        return "L'atelier doit confirmer le prix de votre pièce : il vous contacte avant tout paiement."
+    if slicing and not all(line.verified for line in order.lines if line.type == "print"):
+        return "Le prix de votre pièce est en cours de vérification : vous pourrez payer dans un instant, depuis votre page de suivi."
+    return ""
 
 
 def close_uploads_if_complete(order: Order) -> None:

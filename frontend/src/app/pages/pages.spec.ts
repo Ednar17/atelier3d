@@ -1623,6 +1623,18 @@ describe('page de suivi : paiement et facture', () => {
     expect(text(fixture, '#pay-error')).toContain('indisponible');
   });
 
+  it('explique pourquoi le paiement n’est pas encore ouvert (prix de la pièce en vérification)', () => {
+    const held = show();
+    held.http.expectOne('api/track/jeton').flush({ ...BASE, canPay: false, payNote: 'Le prix de votre pièce est en cours de vérification.' });
+    held.fixture.detectChanges();
+    expect(all(held.fixture, '#pay-now').length).toBe(0);
+    expect(text(held.fixture, '#pay-note')).toContain('en cours de vérification');
+    const open = show();
+    open.http.expectOne('api/track/jeton').flush(BASE);
+    open.fixture.detectChanges();
+    expect(all(open.fixture, '#pay-note').length).toBe(0);
+  });
+
   it('au retour du paiement, attend la confirmation, puis montre la facture', () => {
     const waiting = show('ok');
     waiting.http.expectOne('api/track/jeton').flush(BASE);

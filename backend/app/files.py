@@ -11,6 +11,7 @@ commande enregistrée, pour que l'atelier ait la pièce à imprimer. Règles :
 import logging
 import os
 import re
+import shutil
 import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -26,6 +27,10 @@ class TooLarge(Exception):
     pass
 
 
+class DiskFull(Exception):
+    """Moins de place libre que la réserve : on refuse plutôt que de remplir le disque (base comprise)."""
+
+
 def extension(name: str) -> str | None:
     """Extension autorisée du nom donné par le client (en minuscules), sinon None."""
     ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
@@ -38,9 +43,12 @@ def clean_name(name: str) -> str:
 
 
 class FileStore:
-    def __init__(self, directory: Path, max_bytes: int):
-        self.directory, self.max_bytes = Path(directory), max_bytes
+    def __init__(self, directory: Path, max_bytes: int, min_free_bytes: int = 0):
+        self.directory, self.max_bytes, self.min_free_bytes = Path(directory), max_bytes, min_free_bytes
         self.directory.mkdir(parents=True, exist_ok=True)
+
+    def free_bytes(self) -> int:
+        return shutil.disk_usage(self.directory).free
 
     def path(self, key: str) -> Path | None:
         """Chemin d'un fichier reçu ; None pour une clé mal formée ou un fichier absent."""
@@ -49,8 +57,12 @@ class FileStore:
         path = self.directory / key
         return path if path.is_file() else None
 
-    async def save(self, chunks: AsyncIterator[bytes], ext: str) -> tuple[str, int]:
-        """Écrit le flux reçu sous un nom aléatoire. Renvoie (clé, taille). Rien ne reste en cas d'échec."""
+    async def save(self, chunks: AsyncIterator[bytes], ext: str, limit: int | None = None) -> tuple[str, int]:
+        """Écrit le flux reçu sous un nom aléatoire. Renvoie (clé, taille). Rien ne reste en cas d'échec.
+        `limit` : plafond plus bas que la taille maximale (reste du quota d'une commande)."""
+        if self.free_bytes() < self.min_free_bytes:
+            raise DiskFull
+        cap = self.max_bytes if limit is None else min(limit, self.max_bytes)
         key = f"{uuid.uuid4().hex}.{ext}"
         target = self.directory / key
         size = 0
@@ -59,7 +71,7 @@ class FileStore:
             with open(target, "xb") as out:
                 async for chunk in chunks:
                     size += len(chunk)
-                    if size > self.max_bytes:
+                    if size > cap:
                         raise TooLarge
                     out.write(chunk)
         except BaseException:
