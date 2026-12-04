@@ -64,8 +64,11 @@ class ContentCheck:
         self.size += len(chunk)
         if len(self.head) < _HEAD:
             self.head += chunk[:_HEAD - len(self.head)]
-        if self.ext in _TEXT and self.head.startswith(_FOREIGN):
-            raise BadContent(f"Ce fichier .{self.ext} est un exécutable ou une archive, pas un modèle 3D.")
+        # Aucun modèle légitime ne commence ainsi, pas même un STL binaire (en-tête libre, mais jamais
+        # celui d'un exécutable ou d'une archive) : refusé même complété à une taille de STL cohérente.
+        if self.ext != "3mf" and self.head.startswith(_FOREIGN):
+            raise BadContent(f"Ce fichier .{self.ext} est un exécutable ou une archive, pas un fichier "
+                             f"{self.ext.upper()}.")
         self.nul = self.nul or b"\x00" in chunk
         if self.nul and self.ext in _TEXT:
             raise BadContent(f"Contenu binaire dans un fichier .{self.ext}, qui est un format texte.")

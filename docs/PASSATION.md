@@ -399,7 +399,8 @@ de commits par règle.
   fichier vide ; exécutable ou archive sous .obj/.step/.stp ; .3mf qui ne commence pas par une entête zip ;
   .stl ni binaire cohérent (taille = 84 + 50 × triangles, au moins un) ni texte (« solid » après BOM et blancs,
   sans octet nul) ; STEP sans « ISO-10303-21 » ; octet nul dans un format texte. Dans le doute, accepté (un STL
-  binaire qui commence par « solid » ou par « PK » passe s'il est cohérent). **Hors règle** : la géométrie.
+  binaire qui commence par « solid » passe s'il est cohérent ; un exécutable ou une archive (MZ, PK, ELF…) est
+  refusé sous .stl même complété à une taille cohérente : G1 de l'audit 4). **Hors règle** : la géométrie.
 - **T2 — e-mails** : `ORDER_EMAIL_LIMIT_PER_HOUR` (5) confirmations par heure et par boîte (`mailbox`,
   `security.py` : casse, « +étiquette », points Gmail) → 429 ; `MAIL_LIMIT_PER_HOUR` (100) e-mails par heure
   au total (`notify(..., budget)`, `tracking.py`) → commande acceptée, e-mail « failed », erreur « plafond ».
