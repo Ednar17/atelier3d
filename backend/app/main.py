@@ -299,14 +299,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             try:
                 notice = advance(session, order, "paid")
             except TransitionError:
-                # Notification rejouée d'un paiement déjà appliqué : rien à faire. Sinon (commande annulée,
-                # ou payée par une autre session), cet argent-là n'est rattaché à rien : le gérant doit le voir.
-                applied = order.payment_ref == event.reference and any(e.status == "paid" for e in order.events)
+                # Notification rejouée d'un paiement en ligne déjà appliqué (page soldée : payment_open_since
+                # remis à 0) : rien à faire. Sinon (commande annulée, payée par une autre session, ou marquée
+                # « payée » à la main par le gérant pendant que la page était ouverte), c'est un deuxième
+                # encaissement : cet argent-là n'est rattaché à rien, le gérant doit le voir.
+                applied = (order.payment_ref == event.reference and not order.payment_open_since
+                           and any(e.status == "paid" for e in order.events))
                 if not applied:
                     log.error("paiement : %s c reçus (référence %s) pour la commande %s, « %s » : à rembourser",
                               event.amount_cents, event.reference, order.id[:8], STATUSES[order.status])
                 return
-            order.payment_ref = event.reference
+            order.payment_ref, order.payment_open_since = event.reference, 0
             session.commit()
             schedule_mail(background, notice.id, request)
             log.info("paiement : commande %s payée", order.id[:8])
