@@ -163,6 +163,7 @@ PAYMENT_HOLD_SECONDS = 35 * 86400
 
 def _purgeable(before: datetime, now: float):
     return and_(Order.status == "pending_payment", Order.created_at < before, Order.note == "",
+                Order.invoice_number.is_(None),          # une commande facturée n'est jamais effacée
                 or_(Order.payment_ref == "", Order.payment_open_since < int(now) - PAYMENT_HOLD_SECONDS))
 
 

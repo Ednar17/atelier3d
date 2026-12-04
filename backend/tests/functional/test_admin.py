@@ -473,7 +473,8 @@ def test_une_commande_facturee_ne_se_supprime_pas(admin, product_item, print_ite
     assert admin.put(f"/api/admin/orders/{billed['id']}/status", json={"status": "paid"}).status_code == 200
     r = admin.delete(f"/api/admin/orders/{billed['id']}")
     assert r.status_code == 409
-    assert "facture" in r.json()["detail"] and "sans trou" in r.json()["detail"] and "annuler" in r.json()["detail"]
+    reason = r.json()["error"]                                     # le message que l'administration affiche
+    assert "facture" in reason and "sans trou" in reason and "annuler" in reason
     with Session(admin.app.state.engine) as s:
         kept = s.get(Order, billed["id"])
         assert kept is not None and kept.invoice_number == 1 and len(kept.lines) == 2 and kept.customer_email

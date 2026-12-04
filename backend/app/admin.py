@@ -560,6 +560,9 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
         order = session.get(Order, order_id)
         if order is None:
             raise HTTPException(404, "Introuvable")
+        if order.invoice_number is not None:      # rien n'est effacé : ni commande, ni facture, ni fichiers
+            raise HTTPException(409, "Commande facturée : elle ne peut pas être supprimée, la suite des numéros "
+                                     "de facture doit rester sans trou. Vous pouvez l'annuler.")
         keys = [line.file_key for line in order.lines if line.file_key]
         gcodes = [line.gcode_key for line in order.lines if line.gcode_key]
         session.delete(order)
