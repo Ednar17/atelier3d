@@ -452,6 +452,31 @@ Itération 4 de l'équipe (règles U1 à U4 de Leslie). Tests d'abord, un couple
 - **U4** : T1 ci-dessus corrigée (.stl cité avec les autres formats).
 - **Non vérifié** : PostgreSQL, image Docker, serveur réel (uvicorn) sous 24 envois de 3 Mo, vrai SMTP.
 
+## 4 sexdecies. File d'e-mails jamais bloquée, STL en UTF-16, « skipped » (4 décembre 2026, même branche)
+
+Itération 5 de l'équipe (règles V1 à V3 de Leslie). Remplace, pour les erreurs SMTP, ce que dit U2 ci-dessus
+(« relevé arrêté, ordre tenu ») : ce n'est plus vrai.
+
+- **V1 — un e-mail qui échoue ne bloque jamais les suivants** (`tracking.py`, `release_held`, `_definitive`).
+  Défaut corrigé (G2 de l'audit 5) : une adresse refusée par le serveur restait « pending » en tête de file et
+  arrêtait chaque relevé, à vie. Désormais le relevé passe à la confirmation suivante après tout échec, sans
+  consommer le plafond. Refus définitif (code 5xx, destinataire refusé en 5xx) → « failed » (visible du
+  gérant), plus d'essai. Erreur passagère (connexion, 4xx, tout autre échec) → reste « pending », nouvel
+  essai au relevé suivant ; « failed » au 20e essai (`MAIL_RETRIES`) ou si l'événement a plus de 24 h
+  (`MAIL_RETRY_AGE`). **Pièges** : les essais sont comptés en mémoire (remis à zéro au redémarrage ; la
+  borne de 24 h, elle, part de l'événement en base) ; un relevé a lieu toutes les 60 s et après chaque
+  commande : sous un fort trafic, 20 essais peuvent passer en moins de 20 minutes ; l'ordre d'envoi n'est
+  plus strict quand une confirmation échoue (les suivantes partent avant elle) ; SMTP injoignable : chaque
+  relevé essaie toutes les confirmations en attente (délai de 15 s par étape, dans le fil de fond).
+- **V2 — STL** (`files.py`, `_utf16_text`) : un fichier dont le début (4 Ko) se lit comme du texte UTF-16
+  (petit ou grand boutiste, avec ou sans BOM : caractères imprimables, retours à la ligne, tabulations) n'est
+  pas un STL binaire. Un vrai STL binaire donne des caractères de contrôle (compteur de triangles, zéros).
+- **V3 — « skipped » au premier relevé, plafond atteint** : pas un défaut. Une confirmation passe « skipped »
+  seulement si la commande a changé d'état (payée, annulée) ; ce contrôle précède celui du plafond, car ne
+  rien envoyer ne consomme rien. Preuve par essai : plafond de 2, 4 commandes, la 3e annulée → « skipped » au
+  relevé suivant, la 4e reste « pending ».
+- **Non vérifié** : vrai SMTP (codes réels), PostgreSQL, serveur réel.
+
 ## 4 decies. La pièce en 3D (1er décembre 2026, même branche, axe 9)
 
 Tout se passe dans le navigateur (`core/geometry.ts`, `core/viewer.ts`, page de devis) ; les prix
