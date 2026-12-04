@@ -344,8 +344,8 @@ def test_au_plus_n_confirmations_par_heure_vers_une_meme_adresse(product_item, m
 
 
 def test_plafond_global_d_e_mails_la_commande_reste_acceptee(product_item, caplog):
-    """Au-delà du plafond global, la commande est enregistrée, l'e-mail ne part pas et une erreur lisible
-    est journalisée : jamais de perte muette."""
+    """Au-delà du plafond global, la commande est enregistrée, la confirmation attend (U2 : jamais perdue,
+    elle part dès que le plafond le permet) et un avertissement lisible est journalisé."""
     import logging
 
     client = make_client(mail_limit_per_hour=2)
@@ -353,9 +353,9 @@ def test_plafond_global_d_e_mails_la_commande_reste_acceptee(product_item, caplo
     placed = [order_for(client, f"client{i}@exemple.fr", product_item) for i in range(3)]
     assert [r.status_code for r in placed] == [201, 201, 201]
     assert len(mailer.sent) == 2
-    assert events(client, placed[2].json()["id"]) == [("pending_payment", "failed")]
-    errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
-    assert any("plafond" in e and placed[2].json()["id"][:8] in e for e in errors), errors
+    assert events(client, placed[2].json()["id"]) == [("pending_payment", "pending")]
+    warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert any("plafond" in e and "en attente" in e for e in warnings), warnings
 
 
 def test_aucun_texte_libre_d_un_inconnu_dans_l_e_mail(print_item):
