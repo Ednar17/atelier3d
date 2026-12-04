@@ -193,9 +193,9 @@ def test_un_echec_d_envoi_ne_defait_rien_et_se_voit(admin, product_item, caplog)
     admin.app.state.mailer = FakeMailer(fail=True)
     order = place(admin, product_item)
     assert move(admin, order, "paid").status_code == 200
-    # La confirmation reste à renvoyer (U2 : jamais perdue) ; l'e-mail du gérant, lui, est « failed ».
-    assert events(admin, order["id"]) == [("pending_payment", "pending"), ("paid", "failed")]
-    assert [e["emailStatus"] for e in admin.get("/api/admin/orders").json()["orders"][0]["events"]] == ["pending", "failed"]
+    # W1 : un échec est « failed » pour cet e-mail, jamais remis à plus tard (confirmation comprise).
+    assert events(admin, order["id"]) == [("pending_payment", "failed"), ("paid", "failed")]
+    assert [e["emailStatus"] for e in admin.get("/api/admin/orders").json()["orders"][0]["events"]] == ["failed", "failed"]
     assert "e-mail non envoyé" in caplog.text
 
 
@@ -345,8 +345,8 @@ def test_au_plus_n_confirmations_par_heure_vers_une_meme_adresse(product_item, m
 
 
 def test_plafond_global_d_e_mails_la_commande_reste_acceptee(product_item, caplog):
-    """Au-delà du plafond global, la commande est enregistrée, la confirmation attend (U2 : jamais perdue,
-    elle part dès que le plafond le permet) et un avertissement lisible est journalisé."""
+    """Au-delà du plafond global, la commande est enregistrée, la confirmation n'est pas envoyée (« failed »,
+    W1 : jamais remise à plus tard) et un avertissement lisible est journalisé."""
     import logging
 
     client = make_client(mail_limit_per_hour=2)
@@ -354,9 +354,9 @@ def test_plafond_global_d_e_mails_la_commande_reste_acceptee(product_item, caplo
     placed = [order_for(client, f"client{i}@exemple.fr", product_item) for i in range(3)]
     assert [r.status_code for r in placed] == [201, 201, 201]
     assert len(mailer.sent) == 2
-    assert events(client, placed[2].json()["id"]) == [("pending_payment", "pending")]
+    assert events(client, placed[2].json()["id"]) == [("pending_payment", "failed")]
     warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
-    assert any("plafond" in e and "en attente" in e for e in warnings), warnings
+    assert any("plafond" in e and "non envoyée" in e for e in warnings), warnings
 
 
 def test_aucun_texte_libre_d_un_inconnu_dans_l_e_mail(print_item):

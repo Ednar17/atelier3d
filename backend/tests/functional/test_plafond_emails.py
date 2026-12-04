@@ -1,11 +1,19 @@
-"""U2 : le plafond global d'e-mails ne fait jamais perdre un e-mail légitime."""
+"""W1 : un e-mail part tout de suite ou il est abandonné (« failed »), jamais remis à plus tard.
+
+Plus de file d'attente des confirmations : chacune de ses versions a produit un défaut grave (file bloquée par
+une adresse refusée, vidée par une panne, bloquée par une adresse non ASCII, double envoi)."""
 import smtplib
+import threading
 import time
 
 import pytest
 
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session, sessionmaker
 
+from app import tracking
+from app.models import Order
+from app.security import RateLimiter
 from app.settings import load_settings
 from tests.conftest import make_client
 from tests.functional.test_admin import PASSWORD, admin_client
@@ -22,45 +30,39 @@ def test_e_mails_du_gerant_et_du_paiement_hors_plafond(product_item):
     assert client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD}).status_code == 204
     client.app.state.mailer = mailer = FakeMailer()
     first = order_for(client, "un@exemple.fr", product_item).json()
-    second = order_for(client, "deux@exemple.fr", product_item).json()      # plafond atteint : en attente
+    second = order_for(client, "deux@exemple.fr", product_item).json()      # plafond atteint : abandonnée
     assert move(client, first, "paid").status_code == 200
     assert move(client, first, "printing").status_code == 200
     assert events(client, first["id"]) == [("pending_payment", "sent"), ("paid", "sent"), ("printing", "sent")]
-    assert events(client, second["id"]) == [("pending_payment", "pending")]
+    assert events(client, second["id"]) == [("pending_payment", "failed")]
     assert len(mailer.sent) == 3
 
 
-def test_confirmation_retenue_part_ensuite_dans_l_ordre(product_item, monkeypatch):
+def test_au_dela_du_plafond_la_confirmation_est_abandonnee_jamais_remise(product_item, monkeypatch, caplog):
+    import logging
+
     client = make_client(mail_limit_per_hour=2)
     client.app.state.mailer = mailer = FakeMailer()
-    placed = [order_for(client, f"client{i}@exemple.fr", product_item).json() for i in range(5)]
+    placed = [order_for(client, f"client{i}@exemple.fr", product_item).json() for i in range(4)]
     assert [to for to, _, _ in mailer.sent] == ["client0@exemple.fr", "client1@exemple.fr"]
-    assert [events(client, p["id"]) for p in placed[2:]] == [[("pending_payment", "pending")]] * 3
-    assert client.app.state.release_mail() == 0                       # toujours dans l'heure : rien ne part
-    later(monkeypatch)                                                # une heure plus tard, sans le gérant
-    assert client.app.state.release_mail() == 2                       # les deux plus anciennes, dans l'ordre
-    assert [to for to, _, _ in mailer.sent][2:] == ["client2@exemple.fr", "client3@exemple.fr"]
-    assert events(client, placed[2]["id"]) == [("pending_payment", "sent")]
-    assert events(client, placed[4]["id"]) == [("pending_payment", "pending")]
+    assert [events(client, p["id"]) for p in placed[2:]] == [[("pending_payment", "failed")]] * 2
+    warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert any("plafond" in e and "non envoyée" in e for e in warnings), warnings
+    later(monkeypatch)                                                # une heure plus tard
+    after = order_for(client, "client4@exemple.fr", product_item).json()
+    assert events(client, after["id"]) == [("pending_payment", "sent")]
+    assert [to for to, _, _ in mailer.sent] == ["client0@exemple.fr", "client1@exemple.fr", "client4@exemple.fr"]
+    assert [events(client, p["id"]) for p in placed[2:]] == [[("pending_payment", "failed")]] * 2   # jamais renvoyées
 
 
-def test_les_confirmations_en_attente_partent_seules(product_item, monkeypatch, tmp_path):
-    """Sans aucune requête : la tâche de fond du site les envoie dès que le plafond le permet. Base dans un
-    fichier : la tâche de fond a sa propre connexion, comme en production."""
-    app = make_client(mail_limit_per_hour=1, public_url="https://atelier.example",
-                      database_url=f"sqlite:///{(tmp_path / 'a.db').as_posix()}").app
-    app.state.mail_release_seconds = 0.01
-    with TestClient(app) as client:
-        app.state.mailer = mailer = FakeMailer()
-        placed = [order_for(client, f"client{i}@exemple.fr", product_item).json() for i in range(2)]
-        later(monkeypatch)
-        for _ in range(500):
-            if len(mailer.sent) == 2:
-                break
-            time.sleep(0.01)
-    assert [to for to, _, _ in mailer.sent] == ["client0@exemple.fr", "client1@exemple.fr"]
-    assert events(client, placed[1]["id"]) == [("pending_payment", "sent")]
-    assert "https://atelier.example/suivi/" in mailer.sent[1][2]
+def test_aucun_releve_ni_tache_reguliere(product_item):
+    """Plus de file : ni relevé appelable, ni fil qui tourne toutes les 60 s."""
+    app = make_client().app
+    with TestClient(app):
+        assert not hasattr(app.state, "release_mail")
+        assert not hasattr(app.state, "mail_release_seconds")
+        assert "e-mails-en-attente" not in [t.name for t in threading.enumerate()]
+    assert not hasattr(tracking, "release_held")
 
 
 def test_une_adresse_ip_ne_consomme_pas_le_plafond_seule(product_item):
@@ -82,109 +84,6 @@ def test_limite_par_heure_reglable(monkeypatch):
     assert load_settings().order_limit_per_hour == 7
 
 
-def test_une_panne_de_la_tache_de_fond_est_journalisee_et_elle_continue(caplog):
-    import threading
-
-    app = make_client().app
-    app.state.mail_release_seconds = 0.01
-    calls = []
-    twice = threading.Event()
-
-    def failing():
-        calls.append(1)
-        if len(calls) >= 2:
-            twice.set()
-        raise RuntimeError("base indisponible")
-
-    app.state.release_mail = failing
-    with TestClient(app):
-        assert twice.wait(5)
-    assert "e-mails en attente" in caplog.text
-
-
-# ── U2, suite (revue Fable 4, audit 5) ─────────────────────────────────────
-def retenue(**overrides):
-    """Plafond de 1 : la confirmation de « a » part, celle de « b » est retenue."""
-    client = admin_client(mail_limit_per_hour=1, **overrides)
-    assert client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD}).status_code == 204
-    client.app.state.mailer = mailer = FakeMailer()
-    a = order_for(client, "a@exemple.fr", {"type": "product", "id": "crochet", "color": "noir", "qty": 1}).json()
-    b = order_for(client, "b@exemple.fr", {"type": "product", "id": "crochet", "color": "noir", "qty": 1}).json()
-    assert events(client, b["id"]) == [("pending_payment", "pending")]
-    return client, mailer, a, b
-
-
-def test_g1_une_panne_smtp_ne_perd_pas_la_confirmation_retenue(monkeypatch):
-    client, mailer, _, b = retenue()
-    later(monkeypatch)
-    mailer.fail = True
-    assert client.app.state.release_mail() == 0                       # SMTP en panne : nouvel essai plus tard
-    assert events(client, b["id"]) == [("pending_payment", "pending")]
-    client.app.state.mailer = FakeMailer(enabled=False)               # envoi coupé : rien ne bouge, rien ne se perd
-    assert client.app.state.release_mail() == 0
-    assert events(client, b["id"]) == [("pending_payment", "pending")]
-    client.app.state.mailer = mailer
-    mailer.fail = False
-    assert client.app.state.release_mail() == 1                       # la panne n'a pas consommé le plafond
-    assert events(client, b["id"]) == [("pending_payment", "sent")]
-
-
-def test_m1_l_etat_a_envoyer_est_en_base_des_la_commande(product_item, monkeypatch):
-    """Arrêt juste après le 201 (la tâche de fond ne tourne jamais) : la reprise régulière l'envoie."""
-    import app.main
-
-    monkeypatch.setattr(app.main, "notify", lambda *args: None)
-    client = make_client()
-    client.app.state.mailer = mailer = FakeMailer()
-    placed = order_for(client, "c@exemple.fr", product_item).json()
-    assert events(client, placed["id"]) == [("pending_payment", "pending")]
-    assert client.app.state.release_mail() == 1
-    assert [to for to, _, _ in mailer.sent] == ["c@exemple.fr"]
-    assert client.app.state.release_mail() == 0                       # jamais deux fois
-
-
-def test_m2_confirmation_retenue_non_envoyee_si_la_commande_a_change(monkeypatch):
-    client, mailer, _, b = retenue()
-    assert move(client, b, "paid").status_code == 200                 # le client a payé entre-temps
-    later(monkeypatch)
-    assert client.app.state.release_mail() == 0
-    assert events(client, b["id"]) == [("pending_payment", "skipped"), ("paid", "sent")]
-    assert [s for to, s, _ in mailer.sent if to == "b@exemple.fr" and "attente" in s.lower()] == []
-
-
-def test_fable4_aucun_fil_n_attend_pendant_un_envoi_smtp(product_item, monkeypatch, tmp_path):
-    """Un envoi SMTP lent ne retient aucun autre fil : un deuxième relevé rend la main aussitôt."""
-    import threading
-
-    client = make_client(mail_limit_per_hour=1, database_url=f"sqlite:///{(tmp_path / 'a.db').as_posix()}")
-    client.app.state.mailer = FakeMailer()
-    order_for(client, "a@exemple.fr", product_item)
-    order_for(client, "b@exemple.fr", product_item)                   # retenue
-    later(monkeypatch)
-    entered, go = threading.Event(), threading.Event()
-
-    class Slow(FakeMailer):
-        def send(self, to, subject, body):
-            entered.set()
-            go.wait(10)
-            super().send(to, subject, body)
-
-    client.app.state.mailer = slow = Slow()
-    first = threading.Thread(target=client.app.state.release_mail)
-    first.start()
-    assert entered.wait(5)
-    second = threading.Thread(target=client.app.state.release_mail)
-    second.start()
-    second.join(2)
-    done = not second.is_alive()
-    go.set()
-    first.join(10)
-    second.join(10)
-    assert done                                                       # n'a pas attendu l'envoi SMTP
-    assert [to for to, _, _ in slow.sent] == ["b@exemple.fr"]         # envoyé une seule fois
-
-
-# ── V1 : un e-mail qui échoue ne bloque jamais les suivants (audit 5, G2) ──────
 class Selon(FakeMailer):
     """SMTP qui échoue pour certaines adresses (exception donnée), envoie les autres."""
 
@@ -199,132 +98,57 @@ class Selon(FakeMailer):
         super().send(to, subject, body)
 
 
-def en_file(monkeypatch, product_item, *adresses, **overrides):
-    """Commandes dont la confirmation attend en base (« pending »), aucun envoi encore tenté."""
-    import app.main
-    from app import tracking
-
-    monkeypatch.setattr(app.main, "notify", lambda *args: None)
-    monkeypatch.setattr(tracking, "_attempts", {})                   # essais comptés en mémoire : base neuve
-    client = make_client(**overrides)
-    client.app.state.mailer = FakeMailer()
-    return client, [order_for(client, a, product_item).json() for a in adresses]
+ECHECS = [smtplib.SMTPRecipientsRefused({"x@exemple.fr": (550, b"inconnu")}),
+          smtplib.SMTPRecipientsRefused({"x@exemple.fr": (450, b"boite pleine")}),
+          smtplib.SMTPNotSupportedError("SMTPUTF8 not supported by server"),          # G3 : adresse non ASCII
+          smtplib.SMTPDataError(554, b"message refuse"),
+          smtplib.SMTPAuthenticationError(535, b"mot de passe expire"),
+          smtplib.SMTPServerDisconnected("coupure"),
+          ConnectionRefusedError("injoignable"), RuntimeError("imprevu")]
 
 
-def refus(adresse, code):
-    return smtplib.SMTPRecipientsRefused({adresse: (code, b"refus")})
-
-
-def test_v1_adresse_refusee_en_tete_de_file_les_suivantes_partent(monkeypatch, product_item):
-    client, placed = en_file(monkeypatch, product_item, "inconnu@exemple.fr", "plein@exemple.fr", "b@exemple.fr",
-                             "c@exemple.fr")
-    client.app.state.mailer = mailer = Selon({"inconnu@exemple.fr": refus("inconnu@exemple.fr", 550),
-                                              "plein@exemple.fr": refus("plein@exemple.fr", 552)})
-    assert client.app.state.release_mail() == 2
-    assert [to for to, _, _ in mailer.sent] == ["b@exemple.fr", "c@exemple.fr"]
-    assert events(client, placed[0]["id"]) == [("pending_payment", "failed")]     # lisible par le gérant
-    assert events(client, placed[1]["id"]) == [("pending_payment", "failed")]
-    assert client.app.state.release_mail() == 0                                    # refus définitif : plus d'essai
-    assert len(mailer.sent) == 2
-
-
-class Panne(FakeMailer):
-    """Serveur d'e-mails en panne pour tout le monde."""
-
-    def __init__(self, erreur):
-        super().__init__()
-        self.erreur = erreur
-
-    def send(self, to, subject, body):
-        raise self.erreur
-
-
-PANNES = [smtplib.SMTPAuthenticationError(535, b"mot de passe expire"),
-          smtplib.SMTPSenderRefused(550, b"expediteur refuse", "atelier@exemple.fr"),
-          smtplib.SMTPConnectError(554, b"connexion refusee"), smtplib.SMTPHeloError(554, b"HELO"),
-          smtplib.SMTPServerDisconnected("coupure"), smtplib.SMTPResponseException(421, b"plus tard"),
-          ConnectionRefusedError("injoignable"), TimeoutError("delai depasse")]
-
-
-@pytest.mark.parametrize("erreur", PANNES, ids=lambda e: type(e).__name__)
-def test_v1_une_panne_du_serveur_ne_vide_pas_la_file(monkeypatch, product_item, erreur, caplog):
-    """Authentification, expéditeur, connexion, serveur : passagère pour tous, aucun essai compté, plafond intact."""
-    client, placed = en_file(monkeypatch, product_item, "a@exemple.fr", "b@exemple.fr", mail_limit_per_hour=2)
-    client.app.state.mailer = Panne(erreur)
-    for _ in range(30):
-        later(monkeypatch, 3600)
-        assert client.app.state.release_mail() == 0
-    assert [events(client, p["id"]) for p in placed] == [[("pending_payment", "pending")]] * 2
-    assert "serveur d'e-mails indisponible" in caplog.text
-    client.app.state.mailer = mailer = FakeMailer()                   # le serveur répond de nouveau
-    assert client.app.state.release_mail() == 2                       # plafond de 2 non consommé par la panne
-    assert [to for to, _, _ in mailer.sent] == ["a@exemple.fr", "b@exemple.fr"]
-
-
-def test_v1_refus_passager_d_un_destinataire_puis_reprise(monkeypatch, product_item):
-    client, placed = en_file(monkeypatch, product_item, "a@exemple.fr", "b@exemple.fr")
-    client.app.state.mailer = Selon({"a@exemple.fr": refus("a@exemple.fr", 450)})
-    assert client.app.state.release_mail() == 1                       # b part, a ne le retient pas
-    assert [events(client, p["id"]) for p in placed] == [[("pending_payment", "pending")],
+@pytest.mark.parametrize("erreur", ECHECS, ids=lambda e: type(e).__name__)
+def test_un_echec_d_envoi_ne_touche_que_cet_e_mail(product_item, erreur, caplog):
+    """Adresse refusée, adresse non ASCII sans SMTPUTF8, panne, message refusé, toute exception : « failed » pour
+    cet e-mail seul, erreur au journal, aucun nouvel essai ; les suivants partent normalement."""
+    client = make_client(mail_limit_per_hour=10)
+    client.app.state.mailer = mailer = Selon({"josé@exemple.fr": erreur})
+    placed = [order_for(client, a, product_item).json() for a in ("a@exemple.fr", "josé@exemple.fr", "b@exemple.fr")]
+    assert [events(client, p["id"]) for p in placed] == [[("pending_payment", "sent")], [("pending_payment", "failed")],
                                                          [("pending_payment", "sent")]]
+    assert [to for to, _, _ in mailer.sent] == ["a@exemple.fr", "b@exemple.fr"]
+    assert mailer.essais == 1                                         # jamais réessayée
+    assert "e-mail non envoyé" in caplog.text
+    order_for(client, "c@exemple.fr", product_item)
+    assert mailer.essais == 1 and len(mailer.sent) == 3
+
+
+def test_m4_une_confirmation_ne_part_jamais_deux_fois(product_item):
+    """La tâche d'envoi relancée pour un événement déjà traité (envoyé ou abandonné) n'envoie rien."""
+    client = make_client(mail_limit_per_hour=10)
     client.app.state.mailer = mailer = FakeMailer()
-    later(monkeypatch, 5 * 60)
-    assert client.app.state.release_mail() == 1
-    assert [to for to, _, _ in mailer.sent] == ["a@exemple.fr"]
+    placed = order_for(client, "a@exemple.fr", product_item).json()
+    with Session(client.app.state.engine) as s:
+        event_id = s.get(Order, placed["id"]).events[0].id
+    budget = RateLimiter(10, window_seconds=3600)
+    tracking.notify(sessionmaker(client.app.state.engine), mailer, event_id, "http://test/", budget)
+    tracking.notify(sessionmaker(client.app.state.engine), mailer, event_id, "http://test/")
+    assert len(mailer.sent) == 1
+    assert events(client, placed["id"]) == [("pending_payment", "sent")]
 
 
-def test_v1_vingt_essais_espaces_de_cinq_minutes(monkeypatch, product_item):
-    """Des relevés rapprochés (une commande chacun) ne comptent qu'un essai par période de 5 minutes."""
-    client, placed = en_file(monkeypatch, product_item, "a@exemple.fr")
-    client.app.state.mailer = mailer = Selon({"a@exemple.fr": refus("a@exemple.fr", 451)})
-    for essai in range(1, 21):
-        for _ in range(5):
-            client.app.state.release_mail()
-        assert mailer.essais == essai
-        assert events(client, placed[0]["id"]) == [("pending_payment", "failed" if essai == 20 else "pending")]
-        later(monkeypatch, 5 * 60)
-    client.app.state.release_mail()
-    assert mailer.essais == 20
-
-
-def test_v1_borne_de_24_heures(monkeypatch, product_item):
-    from datetime import UTC, datetime, timedelta
-
-    from sqlalchemy.orm import Session
-
-    from app.models import Order
-
-    def age(order_id, delta):
-        with Session(client.app.state.engine) as s:
-            s.get(Order, order_id).events[0].at = datetime.now(UTC) - delta
-            s.commit()
-
-    client, placed = en_file(monkeypatch, product_item, "a@exemple.fr", "b@exemple.fr")
-    client.app.state.mailer = mailer = Selon({"a@exemple.fr": refus("a@exemple.fr", 451)})
-    age(placed[0]["id"], timedelta(hours=23, minutes=50))
-    assert client.app.state.release_mail() == 1
-    assert events(client, placed[0]["id"]) == [("pending_payment", "pending")]
-    age(placed[0]["id"], timedelta(hours=24, minutes=1))
-    later(monkeypatch, 5 * 60)
-    assert client.app.state.release_mail() == 0
-    assert events(client, placed[0]["id"]) == [("pending_payment", "failed")]
-    assert [to for to, _, _ in mailer.sent] == ["b@exemple.fr"]
-
-
-def test_v1_element_poison_ne_bloque_pas_la_file(monkeypatch, product_item, caplog):
-    from app import tracking
-
-    real = tracking.compose
-
-    def compose(order, status, base_url):
-        if order.customer_email == "poison@exemple.fr":
-            raise KeyError("état inconnu")
-        return real(order, status, base_url)
-
-    monkeypatch.setattr(tracking, "compose", compose)
-    client, placed = en_file(monkeypatch, product_item, "poison@exemple.fr", "b@exemple.fr")
+def test_une_ancienne_confirmation_en_attente_n_est_jamais_envoyee(product_item):
+    """Base mise à niveau avec des confirmations restées « pending » (ancienne file) : elles le restent, ne partent
+    ni au démarrage, ni avec la commande suivante."""
+    client = make_client()
     client.app.state.mailer = mailer = FakeMailer()
-    assert client.app.state.release_mail() == 1
-    assert events(client, placed[0]["id"]) == [("pending_payment", "failed")]
-    assert [to for to, _, _ in mailer.sent] == ["b@exemple.fr"]
-    assert "illisible" in caplog.text
+    old = order_for(client, "ancien@exemple.fr", product_item).json()
+    with Session(client.app.state.engine) as s:
+        s.get(Order, old["id"]).events[0].email_status = "pending"
+        s.commit()
+    mailer.sent.clear()
+    with TestClient(client.app) as started:
+        started.app.state.mailer = mailer
+        assert order_for(started, "nouveau@exemple.fr", product_item).status_code == 201
+    assert [to for to, _, _ in mailer.sent] == ["nouveau@exemple.fr"]
+    assert events(client, old["id"]) == [("pending_payment", "pending")]
