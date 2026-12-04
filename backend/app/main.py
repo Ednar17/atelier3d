@@ -25,7 +25,7 @@ from starlette.staticfiles import StaticFiles
 from .admin import build_admin_router
 from .catalog import Catalog, CatalogCache
 from .db import init_db, make_engine
-from .files import DiskFull, FileStore, KeyedLock, TooLarge, clean_name, extension
+from .files import BadContent, DiskFull, FileStore, KeyedLock, TooLarge, clean_name, extension
 from .mailer import Mailer
 from .payments import PaymentError, PaymentEvent, SimulatedProvider, make_provider
 from .models import Order
@@ -382,6 +382,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     key, size = await files.save(request.stream(), ext, limit=max(left, 0))
                 except TooLarge:
                     raise HTTPException(413, "Fichier trop volumineux.") from None
+                except BadContent as error:      # rien n'est gardé : le client peut renvoyer le bon fichier
+                    raise HTTPException(422, error.reason) from None
                 except DiskFull:
                     log.error("envoi refusé : moins de %s Mo libres sur le disque des fichiers", settings.min_free_disk_mb)
                     raise HTTPException(507, "Envoi momentanément impossible : l'atelier vous demandera le fichier.") from None

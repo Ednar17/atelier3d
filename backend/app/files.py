@@ -33,6 +33,65 @@ class DiskFull(Exception):
     """Moins de place libre que la réserve : on refuse plutôt que de remplir le disque (base comprise)."""
 
 
+class BadContent(Exception):
+    """Contenu vide ou qui contredit de façon certaine le format annoncé par l'extension."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+# Débuts d'exécutables et d'archives (Windows, Linux, macOS, zip, rar, 7z, gzip).
+_FOREIGN = (b"MZ", b"\x7fELF", b"PK\x03\x04", b"PK\x05\x06", b"Rar!", b"7z\xbc\xaf\x27\x1c", b"\x1f\x8b",
+            b"\xca\xfe\xba\xbe", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf")
+_HEAD = 4096                       # octets gardés du début du fichier : jamais le fichier entier
+_TEXT = ("obj", "step", "stp")     # formats texte (le STL peut être l'un ou l'autre)
+
+
+def _start(head: bytes) -> bytes:
+    """Début significatif d'un fichier texte : sans BOM UTF-8 ni blancs en tête."""
+    return head.removeprefix(b"\xef\xbb\xbf").lstrip()
+
+
+class ContentCheck:
+    """Contrôle, au fil de la réception, que le contenu ne contredit pas son extension. Dans le doute, on
+    accepte : un vrai client ne doit jamais être refusé à tort. La géométrie n'est pas mesurée ici."""
+
+    def __init__(self, ext: str):
+        self.ext, self.head, self.size, self.nul, self.checked = ext, b"", 0, False, False
+
+    def feed(self, chunk: bytes) -> None:
+        self.size += len(chunk)
+        if len(self.head) < _HEAD:
+            self.head += chunk[:_HEAD - len(self.head)]
+        if self.ext in _TEXT and self.head.startswith(_FOREIGN):
+            raise BadContent(f"Ce fichier .{self.ext} est un exécutable ou une archive, pas un modèle 3D.")
+        self.nul = self.nul or b"\x00" in chunk
+        if self.nul and self.ext in _TEXT:
+            raise BadContent(f"Contenu binaire dans un fichier .{self.ext}, qui est un format texte.")
+        if not self.checked and len(self.head) >= _HEAD:
+            self._check_head()
+
+    def _check_head(self) -> None:
+        self.checked = True
+        if self.ext == "3mf" and not self.head.startswith((b"PK\x03\x04", b"PK\x07\x08")):
+            raise BadContent("Ce fichier .3mf n'est pas une archive zip : un 3MF en est toujours une.")
+        if self.ext in ("step", "stp") and not _start(self.head).startswith(b"ISO-10303-21"):
+            raise BadContent(f"Ce fichier .{self.ext} n'a pas l'en-tête ISO-10303-21 d'un fichier STEP.")
+
+    def finish(self) -> None:
+        if self.size == 0:
+            raise BadContent("Le fichier est vide.")
+        if not self.checked:
+            self._check_head()
+        if self.ext == "stl":
+            triangles = int.from_bytes(self.head[80:84], "little") if self.size >= 84 else 0
+            binary = triangles >= 1 and self.size == 84 + 50 * triangles
+            text = not self.nul and _start(self.head)[:5].lower() == b"solid"
+            if not (binary or text):
+                raise BadContent("Ce fichier .stl n'est ni un STL binaire cohérent ni un STL texte.")
+
+
 def extension(name: str) -> str | None:
     """Extension autorisée du nom donné par le client (en minuscules), sinon None."""
     ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
@@ -96,7 +155,7 @@ class FileStore:
         cap = self.max_bytes if limit is None else min(limit, self.max_bytes)
         key = f"{uuid.uuid4().hex}.{ext}"
         target = self.directory / key
-        size = 0
+        size, check = 0, ContentCheck(ext)
         try:
             # « x » : création exclusive, jamais d'écrasement d'un fichier existant.
             with open(target, "xb") as out:
@@ -104,7 +163,9 @@ class FileStore:
                     size += len(chunk)
                     if size > cap:
                         raise TooLarge
+                    check.feed(chunk)
                     out.write(chunk)
+                check.finish()
         except BaseException:
             target.unlink(missing_ok=True)
             raise

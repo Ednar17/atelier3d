@@ -279,6 +279,7 @@ LEGITIMES = [
     ("cube.step", b"\xef\xbb\xbfISO-10303-21;\r\nHEADER;\r\nENDSEC;\r\n"),
     ("cube.stp", b"  \r\nISO-10303-21;\nEND-ISO-10303-21;\n"),
     ("cube.3mf", ZIP),
+    ("cube.stl", binary_stl(100)),                                # plus long que le début examiné
 ]
 
 REFUSES = [
@@ -290,6 +291,7 @@ REFUSES = [
     ("cube.obj", b"\x7fELF\x02\x01\x01" + b"\x00" * 64, "exécutable"),
     ("cube.stl", ZIP, "STL"),
     ("cube.3mf", STL, "zip"),
+    ("cube.3mf", STL * 30, "zip"),                                # refusé avant la fin de la réception
     ("cube.stl", binary_stl(2)[:-1], "STL"),                      # taille incohérente
     ("cube.stl", binary_stl(0), "STL"),                           # aucun triangle
     ("cube.stl", b"x" * 1024, "STL"),
