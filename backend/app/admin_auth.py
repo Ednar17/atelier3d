@@ -9,6 +9,7 @@
 """
 import hashlib
 import hmac
+import math
 import secrets
 import time
 
@@ -46,7 +47,8 @@ def _key(stored_hash: str) -> bytes:
 
 
 def issue_token(stored_hash: str, lifetime_seconds: float, now: float | None = None) -> str:
-    expires = int((time.time() if now is None else now) + lifetime_seconds)
+    # Arrondi à la seconde SUPÉRIEURE : tronquer raccourcirait la session de presque une seconde.
+    expires = math.ceil((time.time() if now is None else now) + lifetime_seconds)
     payload = f"{expires}.{secrets.token_hex(16)}"
     signature = hmac.new(_key(stored_hash), payload.encode(), hashlib.sha256).hexdigest()
     return f"{payload}.{signature}"
