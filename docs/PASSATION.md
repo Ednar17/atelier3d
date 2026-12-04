@@ -501,9 +501,7 @@ Itération 7, décisions de Sami (« Oui, les deux »).
   `invoice_number IS NULL` exigé (garde-fou : une facture n'est posée qu'au passage à « payée »). Aucune autre
   suppression de commande dans `backend/app` (la suppression du catalogue ne touche pas les commandes).
   Annuler une commande facturée reste possible et garde la facture.
-- **Non fait** : facture d'avoir ; sort d'une demande d'effacement d'un client facturé (anonymisation) ; X4
-  (plafond global d'e-mails dépassable par des envois simultanés : contrôle `full` puis `allow` après l'envoi,
-  limite toujours telle quelle) ; front (le message du 409 n'a pas été vu dans l'interface).
+- **Non fait** : facture d'avoir ; sort d'une demande d'effacement d'un client facturé (anonymisation) ; front (le message du 409 n'a pas été vu dans l'interface).
 
 ## 4 septdecies. File d'attente des confirmations retirée (4 décembre 2026, même branche)
 
@@ -525,10 +523,15 @@ panne, G3 adresse non ASCII sans SMTPUTF8 qui bloque tout, M4 double envoi). Ne 
   événements restés « pending » ou « skipped » le restent : plus rien ne les lit ni ne les envoie. Le tableau
   de bord du gérant les affiche « e-mail en cours » (libellé par défaut de `mailState`, front non modifié).
 - **Reprise (revue Fable 6)** : toute exception, composition du message comprise, donne « failed » journalisé ;
-  le plafond ne compte que les envois réussis (`RateLimiter.full` avant, `allow` après) : une panne SMTP ne
-  le consomme pas. Le paiement en ligne reçu hors plafond est testé.
-- **Pièges** : une confirmation refusée par le plafond est perdue (choix assumé) ; deux envois simultanés
-  peuvent dépasser le plafond d'une unité (contrôle puis comptage) ; un arrêt du serveur entre la réponse et
+  le plafond ne compte que les envois partis : une panne SMTP ne le consomme pas. Le paiement en ligne reçu hors
+  plafond est testé.
+- **Y1 (itération 8, remplace l'ancien `full` puis `allow`)** : jamais plus de `MAIL_LIMIT_PER_HOUR`
+  confirmations sur une heure glissante, en série comme en simultané. `RateLimiter.reserve` prend la place sous
+  le verrou AVANT l'envoi ; `release` la rend si l'e-mail n'est pas parti (composition, SMTP, base) ; le verrou
+  n'est pas tenu pendant l'envoi. Un e-mail parti garde sa place même si la base échoue ensuite. Avant : 12
+  partaient pour 3 en simultané, et 5 pour 3 « en série » avec le vrai serveur (la réponse part avant la tâche
+  d'envoi : des envois lents se chevauchent). Tests : `test_plafond_global.py` (fils réels, faux SMTP retenu).
+- **Pièges** : une confirmation refusée par le plafond est perdue (choix assumé) ; un arrêt du serveur entre la réponse et
   la tâche de fond, ou un échec de `session.commit()` après un envoi réussi, laisse l'état vide (« e-mail en
   cours ») : l'e-mail est parti ou non, sans renvoi, seul le journal le dit. Non vérifié : vrai SMTP, PostgreSQL.
 
