@@ -3,7 +3,7 @@
 import pytest
 from sqlalchemy import event
 
-from app.admin_auth import COOKIE, hash_password, issue_token, token_is_valid, verify_password
+from app.admin_auth import COOKIE, AdminSessions, hash_password, verify_password
 from tests.conftest import CONTACT, make_client
 
 PASSWORD = "mot-de-passe-de-test-1234"       # valeur de test, jamais utilisée hors des tests
@@ -48,6 +48,8 @@ def test_empreinte_du_mot_de_passe():
 
 
 def test_jeton_de_session_signe_et_a_duree_limitee():
+    sessions = AdminSessions()
+    issue_token, token_is_valid = sessions.issue, sessions.is_valid
     token = issue_token(HASH, 3600, now=1000)
     assert token_is_valid(token, HASH, now=1000 + 3599)
     assert not token_is_valid(token, HASH, now=1000 + 3601)            # expiré
@@ -57,6 +59,13 @@ def test_jeton_de_session_signe_et_a_duree_limitee():
     for forged in (None, "", "a.b", "a.b.c", "1.2.3.4", "x" * 500):
         assert not token_is_valid(forged, HASH, now=1001)
     assert not token_is_valid(token, "", now=1001)
+    assert not AdminSessions().is_valid(token, HASH, now=1001)       # autre processus, autre clé
+    other = issue_token(HASH, 3600, now=1000)
+    sessions.revoke(token, HASH, now=1001)                           # déconnexion
+    sessions.revoke("x.y.z", HASH, now=1001)                         # jeton invalide : rien de retenu
+    assert not token_is_valid(token, HASH, now=1001) and token_is_valid(other, HASH, now=1001)
+    sessions.revoke(other, HASH, now=1000 + 3601)                    # expiré : l'aléa révoqué est oublié
+    assert sessions._revoked == {}
 
 
 # ── Accès ──────────────────────────────────────────────────────────────────
@@ -151,7 +160,7 @@ def test_un_redemarrage_ferme_les_sessions(admin):
 def test_jeton_falsifie_ou_expire_refuse(anonymous):
     anonymous.cookies.set(COOKIE, "9999999999.abcd.0000", path="/api/admin")
     assert anonymous.get("/api/admin/state").status_code == 401
-    anonymous.cookies.set(COOKIE, issue_token(HASH, -10), path="/api/admin")
+    anonymous.cookies.set(COOKIE, AdminSessions().issue(HASH, -10), path="/api/admin")
     assert anonymous.get("/api/admin/state").status_code == 401
 
 

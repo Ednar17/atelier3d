@@ -4,8 +4,12 @@
   coûteuse à casser) figure dans la configuration, via ADMIN_PASSWORD_HASH.
 - Après connexion, le navigateur reçoit un jeton signé (HMAC-SHA256) dans un cookie HttpOnly
   (illisible par le JavaScript), SameSite=Strict (jamais envoyé depuis un autre site) et
-  limité à /api/admin. Le serveur ne garde aucun état : plusieurs instances restent possibles.
-- Changer le mot de passe invalide tous les jetons déjà émis.
+  limité à /api/admin.
+- La clé de signature est tirée au hasard au démarrage et ne quitte jamais la mémoire : qui lit
+  l'empreinte (.env, base, sauvegarde) ne peut pas fabriquer de jeton. Elle est liée à l'empreinte :
+  changer le mot de passe invalide tous les jetons déjà émis. Une déconnexion révoque le jeton.
+- Coût : un redémarrage ferme toutes les sessions (le gérant se reconnecte) ; avec plusieurs instances,
+  un jeton n'est reconnu que par celle qui l'a émis (répartiteur à affinité nécessaire).
 """
 import hashlib
 import hmac
@@ -42,24 +46,39 @@ def verify_password(password: str, stored: str) -> bool:
     return hmac.compare_digest(_scrypt(password, salt), expected)
 
 
-def _key(stored_hash: str) -> bytes:
-    return hashlib.sha256(b"atelier3d-admin-session:" + stored_hash.encode()).digest()
+class AdminSessions:
+    """Émet, vérifie et révoque les jetons de session, avec une clé connue de ce seul processus."""
 
+    def __init__(self, secret: bytes | None = None):
+        self._secret = secret or secrets.token_bytes(32)
+        self._revoked: dict[str, int] = {}       # aléa du jeton → expiration (oublié une fois expiré)
 
-def issue_token(stored_hash: str, lifetime_seconds: float, now: float | None = None) -> str:
-    # Arrondi à la seconde SUPÉRIEURE : tronquer raccourcirait la session de presque une seconde.
-    expires = math.ceil((time.time() if now is None else now) + lifetime_seconds)
-    payload = f"{expires}.{secrets.token_hex(16)}"
-    signature = hmac.new(_key(stored_hash), payload.encode(), hashlib.sha256).hexdigest()
-    return f"{payload}.{signature}"
+    def _key(self, stored_hash: str) -> bytes:
+        return hmac.new(self._secret, b"atelier3d-admin-session:" + stored_hash.encode(), hashlib.sha256).digest()
 
+    def issue(self, stored_hash: str, lifetime_seconds: float, now: float | None = None) -> str:
+        # Arrondi à la seconde SUPÉRIEURE : tronquer raccourcirait la session de presque une seconde.
+        expires = math.ceil((time.time() if now is None else now) + lifetime_seconds)
+        payload = f"{expires}.{secrets.token_hex(16)}"
+        signature = hmac.new(self._key(stored_hash), payload.encode(), hashlib.sha256).hexdigest()
+        return f"{payload}.{signature}"
 
-def token_is_valid(token: str | None, stored_hash: str, now: float | None = None) -> bool:
-    if not token or not stored_hash or len(token) > 200:
-        return False
-    try:
-        expires, nonce, signature = token.split(".")
-        expected = hmac.new(_key(stored_hash), f"{expires}.{nonce}".encode(), hashlib.sha256).hexdigest()
-        return hmac.compare_digest(signature, expected) and int(expires) > (time.time() if now is None else now)
-    except ValueError:
-        return False
+    def is_valid(self, token: str | None, stored_hash: str, now: float | None = None) -> bool:
+        if not token or not stored_hash or len(token) > 200:
+            return False
+        try:
+            expires, nonce, signature = token.split(".")
+            expected = hmac.new(self._key(stored_hash), f"{expires}.{nonce}".encode(), hashlib.sha256).hexdigest()
+            return (hmac.compare_digest(signature, expected) and int(expires) > (time.time() if now is None else now)
+                    and nonce not in self._revoked)
+        except ValueError:
+            return False
+
+    def revoke(self, token: str | None, stored_hash: str, now: float | None = None) -> None:
+        """Déconnexion : le jeton n'est plus accepté. Seul un jeton valide est retenu (mémoire bornée par
+        les connexions réussies), et seulement jusqu'à son expiration."""
+        now = time.time() if now is None else now
+        self._revoked = {nonce: expires for nonce, expires in self._revoked.items() if expires > now}
+        if self.is_valid(token, stored_hash, now):
+            expires, nonce, _ = token.split(".")
+            self._revoked[nonce] = int(expires)

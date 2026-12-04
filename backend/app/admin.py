@@ -18,7 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 from .account import AccountError, Credentials, change_credentials, check_login, current_credentials
-from .admin_auth import COOKIE, MIN_PASSWORD_LENGTH, issue_token, token_is_valid
+from .admin_auth import COOKIE, MIN_PASSWORD_LENGTH, AdminSessions
 from .catalog import CatalogCache
 from .checklist import checklist
 from .files import FileStore
@@ -425,6 +425,7 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
                        mail_enabled: Callable[[], bool], payment_provider: Callable[[], str],
                        slicer_enabled: Callable[[], bool]) -> APIRouter:
     login_limit = RateLimiter(settings.admin_login_limit_per_minute, trust_proxy=settings.trust_proxy)
+    sessions = AdminSessions()           # clé tirée au hasard : un redémarrage ferme les sessions
 
     def credentials(session: Session = Depends(get_session)) -> Credentials:
         # Lus à chaque requête d'administration : un changement de compte vaut immédiatement.
@@ -435,7 +436,7 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
         return found
 
     def require_admin(request: Request, account: Credentials = Depends(credentials)) -> Credentials:
-        if not token_is_valid(request.cookies.get(COOKIE), account.password_hash):
+        if not sessions.is_valid(request.cookies.get(COOKIE), account.password_hash):
             raise HTTPException(401, "Connexion requise.")
         return account
 
@@ -456,7 +457,7 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
 
     def open_session(request: Request, response: Response, password_hash: str) -> None:
         lifetime = int(settings.admin_session_hours * 3600)
-        response.set_cookie(COOKIE, issue_token(password_hash, lifetime), max_age=lifetime, path="/api/admin",
+        response.set_cookie(COOKIE, sessions.issue(password_hash, lifetime), max_age=lifetime, path="/api/admin",
                             httponly=True, samesite="strict", secure=is_https(request))
 
     # ── Session ──
@@ -472,7 +473,8 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
         log.info("administration : connexion")
 
     @router.post("/logout", status_code=204, dependencies=[Depends(same_origin)])
-    def logout(response: Response):
+    def logout(request: Request, response: Response, account: Credentials = Depends(credentials)):
+        sessions.revoke(request.cookies.get(COOKIE), account.password_hash)     # un jeton volé ne sert plus
         response.delete_cookie(COOKIE, path="/api/admin", httponly=True, samesite="strict")
 
     @router.get("/session", response_model=AccountOut)
