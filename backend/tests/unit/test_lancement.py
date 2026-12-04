@@ -244,9 +244,22 @@ def test_le_garde_fou_exige_trust_proxy_derriere_caddy():
     ("package.json", '{"scripts": {"dev": "cd backend && uvicorn app.main:app --proxy-headers"}}'),
     ("e2e/support/autre.mjs", "spawn(py, ['-m', 'uvicorn', 'app.main:create_app', '--factory', '--port', port]);"),
     ("Dockerfile", 'CMD ["sh", "-c", "exec uvicorn app.main:create_app --factory --forwarded-allow-ips=* --port ${PORT}"]'),
+    # Options avant la cible, script shell, appel Python (audit 3, G1).
+    ("docs/DEVELOPPEMENT.md", "Lancer : `uvicorn --reload app.main:app` depuis backend/."),
+    ("docs/LANCER.md", "Depuis backend/ :\n\n    python -m uvicorn --port 8000 app.main:app\n"),
+    ("installation/lancer.sh", "#!/bin/sh\nexec uvicorn --reload app.main:app\n"),
+    ("backend/lancer.py", 'import uvicorn\n\nuvicorn.run("app.main:app", port=8000)\n'),
+    ("backend/lancer2.py", 'import uvicorn\nuvicorn.run(\n    "app.main:create_app",\n    factory=True, proxy_headers=True)\n'),
+    ("backend/pile.py", 'config = uvicorn.Config("app.main:app", port=8000)\n'),
 ])
 def test_le_garde_fou_voit_une_commande_sans_protection_ou_qu_il_ajoute(name, text):
     assert len(set(unprotected({**TEXTS, name: text})) - set(unprotected(TEXTS))) == 1
+
+
+def test_ni_la_prose_ni_un_appel_protege_ne_sont_signales():
+    texts = {"docs/x.md": "uvicorn ne croit jamais app.main:app tout seul.",
+             "backend/ok.py": 'uvicorn.run("app.main:create_app", factory=True, proxy_headers=False)\n'}
+    assert unprotected(texts) == []
 
 
 def test_une_commande_illisible_est_signalee():
