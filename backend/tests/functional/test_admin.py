@@ -499,3 +499,19 @@ def TestClientOnSameApp(client):
     """Un second navigateur (cookies séparés) sur la même application."""
     from fastapi.testclient import TestClient
     return TestClient(client.app, raise_server_exceptions=False)
+
+
+def test_echec_de_connexion_journalise_l_adresse_retenue_par_le_limiteur(caplog):
+    """Derrière le proxy déclaré (TRUST_PROXY=1), le journal donne l'adresse du client, celle que retient
+    le limiteur (la dernière de X-Forwarded-For), et celle du proxy. Sans proxy déclaré, l'en-tête est ignoré."""
+    import logging
+
+    caplog.set_level(logging.WARNING, logger="atelier3d")
+    for trust, expected in ((True, "198.51.100.2 (par le proxy testclient)"), (False, "testclient")):
+        caplog.clear()
+        client = admin_client(trust_proxy=trust)
+        r = client.post("/api/admin/login", json={"username": "admin", "password": "faux"},
+                        headers={"x-forwarded-for": "203.0.113.9, 198.51.100.2"})
+        assert r.status_code == 401
+        failures = [m for m in caplog.messages if "échec de connexion" in m]
+        assert failures == [f"administration : échec de connexion depuis {expected}"], failures
