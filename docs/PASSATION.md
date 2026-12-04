@@ -361,7 +361,7 @@ Suite de l'audit de l'itération 0. Tests d'abord (un commit rouge puis un commi
 
 Suite de l'audit de l'itération 1 (`audit-code-2`, M1 à M3) et de la revue rapide. Tests d'abord.
 
-- **Purge (S1)** : une page de paiement ouverte protège la commande 21 jours (`PAYMENT_HOLD_SECONDS`,
+- **Purge (S1)** : une page de paiement ouverte protège la commande 21 jours, 35 depuis (4 quattuordecies) (`PAYMENT_HOLD_SECONDS`,
   `orders.py`) : session Stripe de 24 h au plus + paiements différés (SEPA, virement) confirmés jusqu'à deux
   à trois semaines plus tard. Colonne `orders.payment_open_since` (heure d'ouverture, via `ADDED_COLUMNS`) ;
   à la mise à niveau, une commande en attente déjà ouverte est protégée à partir de la mise à niveau. La purge
@@ -388,6 +388,31 @@ Suite de l'audit de l'itération 1 (`audit-code-2`, M1 à M3) et de la revue rap
 - **Non fait** : bouton « Payer » encore proposé par le front quand le paiement est retenu (409 affiché) ;
   alerte « à rembourser » dans l'administration ; cookie `Secure` quand TRUST_PROXY est oublié derrière HTTPS ;
   `event.order_id` absent dans settle (TypeError, revue n° 7). **Non vérifié** : image Docker, Caddy, front.
+
+## 4 quattuordecies. Contenu des fichiers, e-mails, sessions admin, suites (4 décembre 2026, même branche)
+
+Itération 3 de l'équipe (règles T1 à T4 de Leslie, audit `audit-code-1` n° 4 et 5). Tests d'abord, un couple
+de commits par règle.
+
+- **T1 — contenu des fichiers** (`files.py`, `ContentCheck`, appelé dans `FileStore.save`) : contrôlé au fil de
+  la réception (4 Ko de début gardés, jamais le fichier entier) ; refus 422 avec la raison, rien sur le disque :
+  fichier vide ; exécutable ou archive sous .obj/.step/.stp ; .3mf qui ne commence pas par une entête zip ;
+  .stl ni binaire cohérent (taille = 84 + 50 × triangles, au moins un) ni texte (« solid » après BOM et blancs,
+  sans octet nul) ; STEP sans « ISO-10303-21 » ; octet nul dans un format texte. Dans le doute, accepté (un STL
+  binaire qui commence par « solid » ou par « PK » passe s'il est cohérent). **Hors règle** : la géométrie.
+- **T2 — e-mails** : `ORDER_EMAIL_LIMIT_PER_HOUR` (5) confirmations par heure et par boîte (`mailbox`,
+  `security.py` : casse, « +étiquette », points Gmail) → 429 ; `MAIL_LIMIT_PER_HOUR` (100) e-mails par heure
+  au total (`notify(..., budget)`, `tracking.py`) → commande acceptée, e-mail « failed », erreur « plafond ».
+  Le nom d'une pièce à imprimer n'est plus recopié (« Pièce sur mesure ») ; le nom du client ne l'était pas.
+  **Piège** : compteurs en mémoire, une instance (comme les autres limites).
+- **T3 — sessions admin** (`admin_auth.AdminSessions`) : clé HMAC = secret aléatoire du processus, lié à
+  l'empreinte (changer le mot de passe ferme tout) ; la déconnexion révoque le jeton (gardé jusqu'à son
+  expiration). **Coût** : un redémarrage déconnecte le gérant ; plusieurs instances = affinité nécessaire.
+- **T4** : protection contre la purge portée à 35 jours (source Stripe citée dans `orders.py`) ; rejeu d'une
+  commande payée avant la mise à niveau (`payment_online_ref` vide, même référence, `payment_open_since` = 0)
+  journalisé « à vérifier » ; commande purgée pendant l'ouverture du paiement → 409 (plus de 500).
+- **À proposer** : compteur global d'échecs de connexion admin (voir `rendu-dev-3.md`).
+- **Non vérifié** : front (message des 422 et 429 à l'écran), image Docker, vrai SMTP.
 
 ## 4 decies. La pièce en 3D (1er décembre 2026, même branche, axe 9)
 

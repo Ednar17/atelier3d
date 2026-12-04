@@ -110,8 +110,9 @@ Traits pleins : **ce qui existe et est testé aujourd'hui**. Traits pointillés 
 4. **Pas de comptes clients ni de suivi des commandes.** L'administration règle les tarifs et
    le catalogue et affiche les commandes, mais ne change pas leur état et ne stocke aucune
    coordonnée. L'ajout de comptes clients imposera authentification, RGPD et contrôle d'accès.
-5. **Un seul compte administrateur**, sans double authentification. Le jeton de session ne peut
-   pas être révoqué avant son expiration (8 h), sauf en changeant le mot de passe.
+5. **Un seul compte administrateur**, sans double authentification. Le jeton de session est signé
+   avec une clé tirée au hasard au démarrage (jamais écrite) : la déconnexion le révoque, changer le
+   mot de passe les ferme tous, un redémarrage aussi ; avec plusieurs instances, affinité nécessaire.
 6. **Limite de débit en mémoire.** Correcte pour une instance ; avec plusieurs, la déplacer
    dans le WAF ou un Redis partagé. Même remarque pour le cache du catalogue : une autre
    instance met jusqu'à 60 s à voir une modification.

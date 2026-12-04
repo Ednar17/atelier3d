@@ -86,12 +86,14 @@ Les tests Docker (`npm run test:docker`) n'ont pas pu être lancés (moteur Dock
 | Faille | Statut |
 |---|---|
 | Payer une pièce au prix déclaré par le navigateur (mesures falsifiables) | Corrigée (4/12) : paiement en ligne seulement quand CHAQUE pièce a son prix ferme, trancheur ou pas (sans trancheur : l'atelier confirme le prix, règlement hors ligne) ; jamais si « prix à confirmer » ; la liste de mise en ligne signale le paiement actif sans trancheur |
-| Remplir le disque avec des commandes jamais payées | Corrigée : quota par commande (tenu aussi sous envois simultanés, 4/12), réserve de place libre, commandes impayées effacées après 30 jours (paiement en ligne actif seulement ; une page de paiement ouverte protège 21 jours, recontrôlé au moment d'effacer) |
+| Remplir le disque avec des commandes jamais payées | Corrigée : quota par commande (tenu aussi sous envois simultanés, 4/12), réserve de place libre, commandes impayées effacées après 30 jours (paiement en ligne actif seulement ; une page de paiement ouverte protège 35 jours, recontrôlé au moment d'effacer) |
 | Échapper aux limites en changeant X-Forwarded-For | Corrigée (4/12) : uvicorn ne croit jamais ces en-têtes (lancement à la main : `python -m app`) ; l'application seulement avec TRUST_PROXY=1 ; garde-fou sur toutes les commandes des fichiers suivis |
 | Paiement reçu pour une commande effacée ou annulée | Corrigée (4/12) : erreur journalisée (référence, montant, « à rembourser »), y compris un deuxième encaissement après « payée » à la main ; alerte dans l'administration à faire |
 | Réserve de disque franchie par des envois simultanés de commandes différentes | Ouverte (faible) : contrôle au début de chaque envoi seulement |
 | Verrou d'envoi et limites de débit en mémoire | Ouverte : valables pour une seule instance |
-| E-mails de confirmation vers n'importe quelle adresse | Ouverte (moyenne) |
+| E-mails de confirmation vers n'importe quelle adresse | Corrigée (4/12) : 5 confirmations par heure et par boîte (429 au-delà), plafond global de 100 e-mails/heure (journalisé), nom de pièce jamais recopié |
+| Fichier déposé dont le contenu contredit le format | Corrigée (4/12) : contrôlé pendant la réception (vide, exécutable ou archive, 3MF non zip, STL incohérent, STEP sans en-tête, binaire sous un format texte) → 422 |
+| Session admin fabriquée depuis l'empreinte du mot de passe | Corrigée (4/12) : clé tirée au hasard au démarrage, déconnexion qui révoque le jeton |
 | Mot de passe admin deviné depuis de nombreuses machines | Ouverte (faible) : scrypt, 12 caractères minimum, 5 essais par minute et par IP |
 | Saturation réseau massive | À parer chez l'hébergeur (pare-feu, CDN) |
 
