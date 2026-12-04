@@ -369,3 +369,10 @@ def test_aucun_texte_libre_d_un_inconnu_dans_l_e_mail(print_item):
     (to, subject, body), = mailer.sent
     assert "arnaque" not in subject + body and "Gagnez" not in subject + body
     assert "Pièce sur mesure" in body
+
+
+def test_meme_boite_de_reception():
+    from app.security import mailbox
+    assert mailbox(" Victime+promo@Exemple.FR ") == "victime@exemple.fr"
+    assert mailbox("vic.time+x@googlemail.com") == mailbox("victime@gmail.com") == "victime@gmail.com"
+    assert mailbox("vic.time@exemple.fr") == "vic.time@exemple.fr"           # ailleurs, le point compte
