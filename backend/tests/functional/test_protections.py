@@ -255,7 +255,7 @@ def opened(client, order_id, days_ago):
 
 def test_la_protection_du_paiement_ouvert_a_une_echeance(product_item, monkeypatch, caplog):
     """Une session de paiement vit au plus 24 h chez le prestataire ; un paiement différé (prélèvement,
-    virement) peut encore être confirmé des jours après. Passé 21 jours, plus rien ne peut arriver :
+    virement) peut encore être confirmé des jours après. Passé 35 jours, plus rien ne peut arriver :
     la commande redevient purgeable. Un paiement qui arriverait quand même reste tracé (« à rembourser »)."""
     client = make_client(payment_provider="simulation", unpaid_retention_days=30)
     expired, waiting = place(client, product_item), place(client, product_item)
@@ -263,8 +263,8 @@ def test_la_protection_du_paiement_ouvert_a_une_echeance(product_item, monkeypat
     pay(client, waiting)
     for placed in (expired, waiting):
         age(client, placed["id"], 40)
-    opened(client, expired["id"], 22)
-    opened(client, waiting["id"], 20)
+    opened(client, expired["id"], 36)
+    opened(client, waiting["id"], 34)                                # SEPA : jusqu'à ~20 jours calendaires
     purge_now(client, product_item, monkeypatch)
     assert not exists(client, expired["id"])
     assert exists(client, waiting["id"])
@@ -323,7 +323,7 @@ def test_un_deuxieme_encaissement_n_est_jamais_pris_pour_un_rejeu(product_item, 
     assert track(client, by_hand)["status"] == track(client, online)["status"] == "paid"
 
 
-def test_paye_a_la_main_avant_la_mise_a_niveau_puis_paiement_en_ligne_a_rembourser(tmp_path, caplog):
+def test_paye_avant_la_mise_a_niveau_puis_paiement_en_ligne_a_verifier(tmp_path, caplog):
     """Base de la version précédente : commande marquée « payée » à la main, page de paiement ouverte
     (payment_ref posé). Après la mise à niveau, le paiement en ligne qui arrive n'a jamais été appliqué :
     c'est un deuxième encaissement, pas un rejeu (rien ne le déduit de payment_open_since = 0)."""
@@ -353,4 +353,33 @@ def test_paye_a_la_main_avant_la_mise_a_niveau_puis_paiement_en_ligne_a_rembours
     caplog.clear()
     assert client.get(f"/api/payments/simulation/{reference}", follow_redirects=False).status_code == 303
     errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
-    assert len(errors) == 1 and reference in errors[0] and "980" in errors[0] and "rembourser" in errors[0], errors
+    # Payée à la main ou rejeu d'un paiement en ligne appliqué avant la mise à niveau : impossible de
+    # trancher, la référence est celle de la page ouverte. Le gérant vérifie, il ne rembourse pas d'office.
+    assert len(errors) == 1 and reference in errors[0] and "980" in errors[0] and "à vérifier" in errors[0], errors
+    assert "rembourser" not in errors[0]
+
+
+def test_purge_pendant_l_ouverture_du_paiement_reponse_propre(product_item, monkeypatch):
+    """La purge efface la commande pendant que le client ouvre sa page de paiement (création de la
+    session chez le prestataire) : réponse propre, jamais une erreur 500."""
+    client = make_client(payment_provider="simulation")
+    placed = place(client, product_item)
+    provider = client.app.state.payments
+    create = provider.create_checkout
+
+    def purged_meanwhile(**kwargs):
+        checkout = create(**kwargs)
+        with Session(client.app.state.engine) as s:                  # la purge, dans une autre session
+            s.delete(s.get(Order, placed["id"]))
+            s.commit()
+        return checkout
+
+    monkeypatch.setattr(provider, "create_checkout", purged_meanwhile)
+    r = pay(client, placed)
+    assert r.status_code in (404, 409), r.text
+    assert "n'existe plus" in r.json()["error"]
+
+
+def test_la_protection_dure_35_jours():
+    from app.orders import PAYMENT_HOLD_SECONDS
+    assert PAYMENT_HOLD_SECONDS == 35 * 86400
