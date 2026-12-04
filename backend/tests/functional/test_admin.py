@@ -484,6 +484,65 @@ def test_une_commande_facturee_ne_se_supprime_pas(admin, product_item, print_ite
     assert admin.delete(f"/api/admin/orders/{free['id']}").status_code == 204
 
 
+def test_facture_emise_pendant_la_suppression(admin, product_item, monkeypatch):
+    """Course : la facture est validée (autre transaction) entre la lecture de la commande et l'effacement.
+    L'effacement est conditionnel à l'absence de facture au moment même : 409, rien n'est effacé."""
+    from sqlalchemy.orm import Session
+
+    from app.models import Order
+
+    placed = admin.post("/api/orders", json={"contact": CONTACT, "items": [product_item]}).json()
+    real_get = Session.get
+    engine = admin.app.state.engine
+
+    def get_then_invoice(self, entity, ident, *args, **kwargs):
+        found = real_get(self, entity, ident, *args, **kwargs)
+        if entity is Order and ident == placed["id"]:
+            monkeypatch.setattr(Session, "get", real_get)
+            with Session(engine) as other:                      # le paiement arrive à cet instant
+                real_get(other, Order, ident).invoice_number = 42
+                other.commit()
+        return found
+
+    monkeypatch.setattr(Session, "get", get_then_invoice)
+    r = admin.delete(f"/api/admin/orders/{placed['id']}")
+    assert r.status_code == 409 and "sans trou" in r.json()["error"]
+    with Session(engine) as s:
+        assert s.get(Order, placed["id"]).invoice_number == 42
+
+
+def test_https_de_l_adresse_publique_insensible_a_la_casse_et_aux_espaces(caplog):
+    import logging
+
+    from app.settings import Settings
+    for url in ("HTTPS://atelier.example.fr", "  https://atelier.example.fr", "Https://atelier.example.fr"):
+        assert Settings(public_url=url).public_https is True
+        caplog.clear()
+        caplog.set_level(logging.WARNING, logger="atelier3d")
+        client = admin_client(public_url=url)
+        assert "TRUST_PROXY" in caplog.text
+        r = client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD})
+        assert "Secure" in r.headers["set-cookie"]
+        client.base_url = "https://testserver"
+        assert client.get("/api/admin/checklist").json()[1]["ok"] is False          # proxy non déclaré
+    for url in ("http://atelier.example.fr", "", " ftp://https://x"):
+        assert Settings(public_url=url).public_https is False
+
+
+def test_deconnexion_et_renouvellement_portent_secure():
+    client = admin_client(public_url="https://atelier.example.fr")
+    client.base_url = "https://testserver"
+    client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD})
+    r = client.put("/api/admin/account", json={"currentPassword": PASSWORD, "username": "gerant",
+                                               "newPassword": "un-autre-mot-de-passe-5678"})
+    assert r.status_code == 200 and "Secure" in r.headers["set-cookie"]
+    r = client.post("/api/admin/logout", json={})
+    assert r.status_code == 204 and "Secure" in r.headers["set-cookie"] and 'Max-Age=0' in r.headers["set-cookie"]
+    plain = admin_client()
+    plain.post("/api/admin/login", json={"username": "admin", "password": PASSWORD})
+    assert "Secure" not in plain.post("/api/admin/logout", json={}).headers["set-cookie"]
+
+
 def test_supprimer_une_commande_exige_une_session(anonymous, product_item):
     order_id = anonymous.post("/api/orders", json={"contact": CONTACT, "items": [product_item]}).json()["id"]
     assert anonymous.delete(f"/api/admin/orders/{order_id}").status_code == 401

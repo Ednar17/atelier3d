@@ -225,6 +225,14 @@ def test_supprimer_la_commande_efface_ses_fichiers(admin, print_item):
     assert lines_of(admin, kept["id"])[0][3] == stored(admin)[0]
 
 
+def test_une_commande_facturee_refusee_garde_ses_fichiers(admin, print_item):
+    order = order_with(admin, print_item)
+    send(admin, order, index=0)
+    assert admin.put(f"/api/admin/orders/{order['id']}/status", json={"status": "paid"}).status_code == 200
+    assert admin.delete(f"/api/admin/orders/{order['id']}").status_code == 409
+    assert len(stored(admin)) == 1 and lines_of(admin, order["id"])[0][3] == stored(admin)[0]
+
+
 def test_une_suppression_annulee_garde_les_fichiers(admin, print_item, monkeypatch):
     order = order_with(admin, print_item)
     send(admin, order, index=0)
