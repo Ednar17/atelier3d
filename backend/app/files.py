@@ -88,8 +88,10 @@ class ContentCheck:
         if not self.checked:
             self._check_head()
         if self.ext == "stl":
-            triangles = int.from_bytes(self.head[80:84], "little") if self.size >= 84 else 0
-            binary = triangles >= 1 and self.size == 84 + 50 * triangles
+            # Binaire : 84 octets d'en-tête puis 50 par triangle, au moins un. Le compteur de triangles
+            # (octets 80 à 83) n'est pas exigé : des exportateurs l'écrivent faux, et les trancheurs lisent
+            # d'après la taille. Un octet nul au moins : un texte quelconque n'en contient pas.
+            binary = self.nul and self.size >= 134 and (self.size - 84) % 50 == 0
             text = not self.nul and _start(self.head)[:5].lower() == b"solid"
             if not (binary or text):
                 raise BadContent("Ce fichier .stl n'est ni un STL binaire cohérent ni un STL texte.")
