@@ -191,6 +191,18 @@ def test_commandes_impayees_effacees_avec_leurs_fichiers(print_item, product_ite
     assert "1 commande(s) impayée(s)" in caplog.text
 
 
+def test_la_purge_n_efface_jamais_une_commande_facturee(product_item, monkeypatch):
+    """Garde-fou : même impayée et ancienne, une commande qui porte un numéro de facture reste."""
+    client = make_client(payment_provider="simulation", unpaid_retention_days=30)
+    billed = place(client, product_item)
+    age(client, billed["id"], 40)
+    with Session(client.app.state.engine) as s:
+        s.get(Order, billed["id"]).invoice_number = 7
+        s.commit()
+    purge_now(client, product_item, monkeypatch)
+    assert exists(client, billed["id"])
+
+
 def purge_now(client, product_item, monkeypatch):
     later = time.time() + 7200                                       # passé l'heure : la purge tourne
     monkeypatch.setattr(time, "time", lambda: later)

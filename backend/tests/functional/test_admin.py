@@ -461,6 +461,28 @@ def test_supprimer_une_commande_efface_aussi_ses_lignes_et_ses_coordonnees(admin
     assert admin.delete(f"/api/admin/orders/{ids[1]}", headers={"origin": "https://pirate.example"}).status_code == 403
 
 
+def test_une_commande_facturee_ne_se_supprime_pas(admin, product_item, print_item):
+    """La suite des numéros de facture reste sans trou : 409 avec la raison, rien n'est effacé ;
+    annuler reste possible et garde la facture. Une commande sans facture reste supprimable."""
+    from sqlalchemy.orm import Session
+
+    from app.models import Order
+
+    billed, free = (admin.post("/api/orders", json={"contact": CONTACT, "items": [product_item, print_item]}).json()
+                    for _ in range(2))
+    assert admin.put(f"/api/admin/orders/{billed['id']}/status", json={"status": "paid"}).status_code == 200
+    r = admin.delete(f"/api/admin/orders/{billed['id']}")
+    assert r.status_code == 409
+    assert "facture" in r.json()["detail"] and "sans trou" in r.json()["detail"] and "annuler" in r.json()["detail"]
+    with Session(admin.app.state.engine) as s:
+        kept = s.get(Order, billed["id"])
+        assert kept is not None and kept.invoice_number == 1 and len(kept.lines) == 2 and kept.customer_email
+    assert admin.put(f"/api/admin/orders/{billed['id']}/status", json={"status": "cancelled"}).status_code == 200
+    assert admin.delete(f"/api/admin/orders/{billed['id']}").status_code == 409       # annulée : toujours facturée
+    assert admin.get(f"/api/track/{billed['trackingToken']}").json()["invoice"] is True
+    assert admin.delete(f"/api/admin/orders/{free['id']}").status_code == 204
+
+
 def test_supprimer_une_commande_exige_une_session(anonymous, product_item):
     order_id = anonymous.post("/api/orders", json={"contact": CONTACT, "items": [product_item]}).json()["id"]
     assert anonymous.delete(f"/api/admin/orders/{order_id}").status_code == 401
