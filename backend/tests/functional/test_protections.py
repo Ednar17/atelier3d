@@ -148,6 +148,49 @@ def test_commandes_impayees_effacees_avec_leurs_fichiers(print_item, product_ite
     assert "1 commande(s) impayée(s)" in caplog.text
 
 
+def purge_now(client, product_item, monkeypatch):
+    later = time.time() + 7200                                       # passé l'heure : la purge tourne
+    monkeypatch.setattr(time, "time", lambda: later)
+    place(client, product_item)
+    monkeypatch.undo()
+
+
+def test_la_purge_garde_une_commande_dont_le_paiement_est_ouvert(product_item, monkeypatch):
+    """Le client a ouvert sa page de paiement : l'argent peut encore arriver (paiement différé).
+    Effacer la commande, ce serait encaisser pour une commande disparue."""
+    client = make_client(payment_provider="simulation", unpaid_retention_days=30)
+    placed = place(client, product_item)
+    url = pay(client, placed).json()["url"]
+    age(client, placed["id"], 40)
+    purge_now(client, product_item, monkeypatch)
+    assert exists(client, placed["id"])
+    client.get(url, follow_redirects=False)                          # le paiement arrive enfin
+    assert track(client, placed)["status"] == "paid"
+
+
+def test_un_paiement_sans_commande_a_honorer_laisse_une_erreur(product_item, caplog):
+    """Argent reçu pour une commande effacée ou annulée : une ligne d'erreur avec la référence du paiement
+    et le montant, pour rembourser. Une notification rejouée d'un paiement déjà appliqué reste muette."""
+    client = make_client(payment_provider="simulation")
+    gone, cancelled, paid = (place(client, product_item) for _ in range(3))
+    urls = {name: pay(client, placed).json()["url"] for name, placed in
+            (("gone", gone), ("cancelled", cancelled), ("paid", paid))}
+    with Session(client.app.state.engine) as s:
+        s.delete(s.get(Order, gone["id"]))
+        s.get(Order, cancelled["id"]).status = "cancelled"
+        s.commit()
+    client.get(urls["paid"], follow_redirects=False)
+    caplog.clear()
+    for name in ("gone", "cancelled", "paid"):                        # « paid » : notification rejouée
+        assert client.get(urls[name], follow_redirects=False).status_code == 303
+    errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert len(errors) == 2, errors
+    for name, placed in (("gone", gone), ("cancelled", cancelled)):
+        reference = urls[name].rsplit("/", 1)[-1]
+        assert any(reference in e and str(placed["totalCents"]) in e and "rembourser" in e for e in errors), errors
+    assert track(client, cancelled)["status"] == "cancelled"
+
+
 def test_pas_de_purge_sans_paiement_en_ligne_ou_si_desactivee(product_item, monkeypatch):
     for settings in ({}, {"payment_provider": "simulation", "unpaid_retention_days": 0}):
         client = make_client(**settings)
