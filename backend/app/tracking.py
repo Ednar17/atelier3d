@@ -150,22 +150,25 @@ def notify(session_factory: sessionmaker[Session], mailer: Mailer, event_id: int
                 return
             if not mailer.enabled or not order.customer_email:
                 event.email_status = "disabled"
-            elif budget is not None and not budget.allow("tous"):
+            elif budget is not None and budget.full("tous"):
                 log.warning("plafond global de %d e-mails par heure atteint (MAIL_LIMIT_PER_HOUR) : confirmation de "
                             "la commande %s non envoyée", budget.max_requests, order.id[:8])
                 event.email_status = "failed"
-            else:
-                _send(mailer, order, event, base_url)
+            elif _send(mailer, order, event, base_url) and budget is not None:
+                budget.allow("tous")            # le plafond ne compte que les envois réussis
             session.commit()
     except Exception:
         log.exception("suivi : impossible de noter le résultat de l'envoi (événement %s)", event_id)
 
 
-def _send(mailer: Mailer, order: Order, event: OrderEvent, base_url: str) -> None:
-    subject, body = compose(order, event.status, base_url)
+def _send(mailer: Mailer, order: Order, event: OrderEvent, base_url: str) -> bool:
+    """Compose et envoie ; toute exception (composition comprise) → « failed » journalisé. Vrai si parti."""
     try:
+        subject, body = compose(order, event.status, base_url)
         mailer.send(order.customer_email, subject, body)
-        event.email_status = "sent"
     except Exception:
         log.exception("e-mail non envoyé pour la commande %s", order.id[:8])
         event.email_status = "failed"
+        return False
+    event.email_status = "sent"
+    return True
