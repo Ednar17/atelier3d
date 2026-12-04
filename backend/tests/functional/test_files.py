@@ -291,7 +291,7 @@ REFUSES = [
     ("cube.obj", b"\x7fELF\x02\x01\x01" + b"\x00" * 64, "exécutable"),
     ("cube.stl", ZIP, "STL"),
     ("cube.3mf", STL, "zip"),
-    ("cube.3mf", STL * 30, "zip"),
+    ("cube.3mf", STL * 300, "zip"),                               # 7,5 Ko : plus que le début examiné
     # Exécutables et archives complétés à la taille d'un STL binaire cohérent (84 + 50 × n) : refusés.
     ("cube.stl", binary_stl(2, header=b"MZ\x90\x00\x03\x00"), "exécutable"),
     ("cube.stl", binary_stl(3, header=b"PK\x03\x04\x14\x00"), "archive"),
@@ -338,3 +338,33 @@ def test_le_contenu_est_controle_pendant_la_reception(tmp_path):
     with pytest.raises(BadContent):
         asyncio.run(store.save(chunks(), "obj"))
     assert read == [] and list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(("ext", "start"), [("3mf", b"solid cube\n"), ("step", b"HEADER;\n")])
+def test_3mf_et_step_refuses_avant_la_fin_d_un_flux_long(tmp_path, ext, start):
+    """Le début contredit le format : refus dès les 4 premiers Ko, la suite du flux n'est pas lue."""
+    from app.files import BadContent
+
+    store, read = FileStore(tmp_path, 10 ** 9), []
+
+    async def chunks():
+        yield start + b"x" * 5000
+        read.append("suite")
+        yield b"x" * 10 ** 6
+
+    with pytest.raises(BadContent):
+        asyncio.run(store.save(chunks(), ext))
+    assert read == [] and list(tmp_path.iterdir()) == []
+
+
+def test_le_debut_garde_en_memoire_est_borne():
+    """Sans charger le fichier : seuls les 4 premiers Ko sont gardés, quelle que soit la taille du flux."""
+    from app.files import ContentCheck
+
+    for ext, first in (("stl", b"solid cube\n"), ("obj", b"v 0 0 0\n"), ("step", b"ISO-10303-21;\n")):
+        check = ContentCheck(ext)
+        check.feed(first)
+        for _ in range(50):
+            check.feed(b"v 1 2 3\n" * 8192)                       # 64 Ko par morceau, 3,2 Mo en tout
+        check.finish()
+        assert len(check.head) == 4096 and check.size == len(first) + 50 * 65536
