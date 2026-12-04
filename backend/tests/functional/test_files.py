@@ -25,6 +25,12 @@ def binary_stl(triangles: int, header: bytes = b"export binaire") -> bytes:
     return header.ljust(80, b"\x00") + struct.pack("<I", triangles) + b"\x01" * 50 * triangles
 
 
+def utf16_text(encoding: str, bom: bytes = b"", triangles: int = 40) -> bytes:
+    """V2 : texte UTF-16 quelconque, à la taille d'un STL binaire cohérent (84 + 50 × n octets)."""
+    text = "Note de l'atelier : pièce n°1, côté 20 mm, angle à 45°.\r\n\tFin.\r\n" * 200
+    return (bom + text.encode(encoding))[:84 + 50 * triangles]
+
+
 OCTETS = {"content-type": "application/octet-stream"}
 
 
@@ -305,6 +311,12 @@ REFUSES = [
     ("cube.stl", b"x" * 1024, "STL"),
     ("cube.stl", b"x" * 134, "STL"),                              # U3 : texte quelconque, même à une taille cohérente
     ("cube.stl", b"\x00" * 133, "STL"),                           # U3 : moins d'un triangle
+    # V2 : texte UTF-16 (octets nuls), avec ou sans BOM, à une taille cohérente : pas un STL binaire.
+    ("cube.stl", utf16_text("utf-16-le"), "STL"),
+    ("cube.stl", utf16_text("utf-16-be"), "STL"),
+    ("cube.stl", utf16_text("utf-16-le", b"\xff\xfe"), "STL"),
+    ("cube.stl", utf16_text("utf-16-be", b"\xfe\xff", triangles=100), "STL"),   # plus long que le début examiné
+    ("cube.stl", utf16_text("utf-16-le", triangles=100), "STL"),
     ("cube.stl", b"solid x\n\x00\x00\x07 suite binaire", "STL"),
     ("cube.step", b"HEADER;\nDATA;\nENDSEC;\n", "ISO-10303-21"),
     ("cube.obj", b"v 0 0 0\n\x00\x01\x02 binaire", "binaire"),
