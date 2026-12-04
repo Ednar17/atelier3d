@@ -369,9 +369,9 @@ Suite de l'audit de l'itération 1 (`audit-code-2`, M1 à M3) et de la revue rap
   de la ligne). Un paiement arrivé après l'échéance reste journalisé « à rembourser ».
 - **Double encaissement (S2)** : le paiement en ligne appliqué garde sa référence dans `orders.payment_online_ref`
   (colonne via `ADDED_COLUMNS`) ; un rejeu n'est muet que si cette référence est celle de la notification.
-  Commande marquée « payée » à la main page ouverte, avant ou après la mise à niveau, puis paiement en ligne :
-  « à rembourser ». **Piège** : pour une commande payée en ligne AVANT la mise à niveau (colonne vide), un rejeu
-  de la notification laisse une erreur de trop (les deux cas sont indiscernables en base ; jamais un encaissement muet).
+  Commande marquée « payée » à la main page ouverte après la mise à niveau, puis paiement en ligne : « à rembourser ».
+  Avant la mise à niveau (colonne vide, même référence, `payment_open_since` = 0) : « à vérifier » depuis le
+  4/12 (rejeu ou deuxième encaissement, indiscernables en base ; jamais un encaissement muet).
 - **Lancement (S3)** : `python -m app [--host] [--port]` depuis `backend/` (`app/__main__.py`), toujours
   `proxy_headers=False`. Le garde-fou `test_lancement.py` retrouve dans les fichiers suivis (`git ls-files`) toute
   commande `uvicorn …` dont les arguments commencent par une option ou une cible et contiennent une cible

@@ -313,9 +313,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 notice = advance(session, order, "paid")
             except TransitionError:
                 # Notification rejouée d'un paiement en ligne déjà appliqué (sa référence est gardée dans
-                # payment_online_ref) : rien à faire. Sinon (commande annulée, payée par une autre session, ou
-                # marquée « payée » à la main par le gérant, même avant la mise à niveau), c'est un deuxième
-                # encaissement : cet argent-là n'est rattaché à rien, le gérant doit le voir.
+                # payment_online_ref) : rien à faire. Commande payée avant la mise à niveau : « à vérifier »
+                # (ci-dessous). Sinon (commande annulée, payée par une autre session, ou marquée « payée » à la
+                # main par le gérant), c'est un deuxième encaissement : argent rattaché à rien, le gérant doit le voir.
                 if (not order.payment_online_ref and order.payment_ref == event.reference
                         and order.payment_open_since == 0):
                     # Commande payée avant la mise à niveau (payment_online_ref n'existait pas, et la date
