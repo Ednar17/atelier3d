@@ -5,7 +5,6 @@ Lancer en local :  python -m app --port 8000   (depuis le dossier backend/ ; voi
 import hmac
 import logging
 import re
-import threading
 import time
 from collections.abc import Iterator
 from dataclasses import asdict
@@ -43,7 +42,7 @@ from .settings import Settings, load_settings
 from .shop import invoice_label
 from .vitrine import MAX_IMAGE_BYTES, PAGES, lead_days, robots, sitemap
 from .slicing import HttpSlicer, SliceQueue, orphan_gcode
-from .tracking import STATUSES, TransitionError, advance, notify, release_held
+from .tracking import STATUSES, TransitionError, advance, notify
 from .workshop import TECHNOLOGIES
 
 log = logging.getLogger("atelier3d")
@@ -121,35 +120,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     purge_unpaid(time.time())
 
     # Plafond global d'e-mails par heure, pour les seules confirmations de commande (déclenchées par un
-    # inconnu) : au-delà, la commande reste acceptée et la confirmation attend son tour (jamais perdue).
+    # inconnu) : au-delà, la commande reste acceptée et la confirmation n'est pas envoyée (« failed »).
     mail_budget = RateLimiter(settings.mail_limit_per_hour, window_seconds=3600)
-    last_base = [settings.public_url]
 
     def schedule_mail(background: BackgroundTasks, event_id: int, request: Request, capped: bool = False) -> None:
         """Après la validation en base : l'e-mail part en tâche de fond, la réponse n'attend pas.
         `capped` : confirmation d'une commande, soumise au plafond global."""
-        base_url = last_base[0] = settings.public_url or str(request.base_url)
+        base_url = settings.public_url or str(request.base_url)
         background.add_task(notify, session_factory, app.state.mailer, event_id, base_url,
                             mail_budget if capped else None)
-
-    def release_mail() -> int:
-        """Confirmations en attente : envoyées dès que le plafond le permet, sans intervention du gérant."""
-        return release_held(session_factory, app.state.mailer, last_base[0], mail_budget)
-
-    app.state.release_mail = release_mail
-    app.state.mail_release_seconds = 60.0
-    stop_release = threading.Event()
-
-    def release_loop() -> None:
-        while not stop_release.wait(app.state.mail_release_seconds):
-            try:
-                app.state.release_mail()
-            except Exception:                # base indisponible un instant : on réessaie au tour suivant
-                log.exception("e-mails en attente : envoi impossible pour l'instant")
-
-    app.router.on_startup.append(lambda: threading.Thread(target=release_loop, name="e-mails-en-attente",
-                                                          daemon=True).start())
-    app.router.on_shutdown.append(stop_release.set)
 
     def get_catalog() -> Catalog:
         return catalog_cache.get()
@@ -225,10 +204,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if app.state.mailer.enabled and not email_limit.allow(mailbox(order.customer_email)):
             raise HTTPException(429, "Trop de commandes pour cette adresse e-mail en une heure : réessayez plus tard "
                                      "ou écrivez à l'atelier.", headers={"Retry-After": "3600"})
-        # « À envoyer » en base dans la même transaction que la commande : un arrêt juste après la réponse
-        # ne perd pas la confirmation (le relevé régulier la reprend).
-        if app.state.mailer.enabled:
-            order.events[0].email_status = "pending"
+
         token = open_uploads(order, time.time())
         created = OrderCreated(id=order.id, status=order.status, upload_token=token, tracking_token=order.tracking_token,
                                **quoted.model_dump())

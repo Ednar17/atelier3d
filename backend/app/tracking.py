@@ -9,12 +9,8 @@ donc visible du gérant ; un échec est aussi journalisé.
 """
 import logging
 import secrets
-import smtplib
-import threading
-import time
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from .mailer import Mailer
@@ -142,22 +138,25 @@ def _euros(amount_cents: int) -> str:
 def notify(session_factory: sessionmaker[Session], mailer: Mailer, event_id: int, base_url: str,
            budget: RateLimiter | None = None) -> None:
     """Tâche de fond : envoie l'e-mail d'un événement et note le résultat. Ne lève jamais.
-    `budget` : plafond global d'e-mails, seulement pour la confirmation d'une commande (déclenchée par un
-    inconnu). Elle est mise « en attente », puis part dans l'ordre dès que le plafond le permet. Les e-mails
-    déclenchés par le gérant ou par un paiement reçu ne sont jamais retenus."""
+    L'envoi est immédiat ou abandonné (« failed »), jamais remis à plus tard. `budget` : plafond global
+    d'e-mails, seulement pour la confirmation d'une commande (déclenchée par un inconnu) ; au-delà, elle n'est
+    pas envoyée. Les e-mails déclenchés par le gérant ou par un paiement reçu ne sont jamais plafonnés.
+    Un événement déjà traité (état noté) n'est jamais renvoyé."""
     try:
         with session_factory() as session:
             event = session.get(OrderEvent, event_id)
             order = event.order
+            if event.email_status:
+                return
             if not mailer.enabled or not order.customer_email:
                 event.email_status = "disabled"
-            elif budget is not None:
-                event.email_status = "pending"
+            elif budget is not None and not budget.allow("tous"):
+                log.warning("plafond global de %d e-mails par heure atteint (MAIL_LIMIT_PER_HOUR) : confirmation de "
+                            "la commande %s non envoyée", budget.max_requests, order.id[:8])
+                event.email_status = "failed"
             else:
                 _send(mailer, order, event, base_url)
             session.commit()
-        if budget is not None:
-            release_held(session_factory, mailer, base_url, budget)
     except Exception:
         log.exception("suivi : impossible de noter le résultat de l'envoi (événement %s)", event_id)
 
@@ -170,98 +169,3 @@ def _send(mailer: Mailer, order: Order, event: OrderEvent, base_url: str) -> Non
     except Exception:
         log.exception("e-mail non envoyé pour la commande %s", order.id[:8])
         event.email_status = "failed"
-
-
-# Un seul relevé à la fois (jamais deux fois le même e-mail) : pris sans attendre. Un fil qui le trouve pris
-# rend la main aussitôt (le relevé en cours, ou le suivant dans 60 s, enverra) : aucun fil n'attend un SMTP.
-_releasing = threading.Lock()
-# Échec propre à une confirmation (destinataire refusé en 4xx, message refusé, autre erreur) : nouvel essai,
-# pas avant MAIL_RETRY_SPACING secondes (les relevés ont lieu toutes les 60 s ET après chaque commande), au
-# plus MAIL_RETRIES fois et MAIL_RETRY_AGE après l'événement ; au-delà, « failed ». Essais comptés en mémoire
-# (remis à zéro au redémarrage) ; la durée, elle, part de l'événement en base.
-MAIL_RETRIES = 20
-MAIL_RETRY_SPACING = 300.0
-MAIL_RETRY_AGE = timedelta(hours=24)
-_attempts: dict[int, tuple[int, float]] = {}
-
-
-def _refused(error: Exception) -> bool:
-    """Refus définitif du destinataire (réponse 5xx à RCPT TO) : seul échec sans nouvel essai."""
-    return (isinstance(error, smtplib.SMTPRecipientsRefused)
-            and any(code >= 500 for code, _ in error.recipients.values()))
-
-
-def _server_down(error: Exception) -> bool:
-    """Panne du serveur pour tous (connexion, délai, authentification, expéditeur, HELO, déconnexion, 4xx
-    générique) : rien n'est imputé aux confirmations. Le destinataire et le message restent à part."""
-    return isinstance(error, OSError) and not isinstance(error, smtplib.SMTPRecipientsRefused | smtplib.SMTPDataError)
-
-
-def release_held(session_factory: sessionmaker[Session], mailer: Mailer, base_url: str, budget: RateLimiter) -> int:
-    """Envoie les confirmations « pending » (en base dès la commande), de la plus ancienne à la plus récente,
-    tant que le plafond global le permet. Renvoie le nombre d'e-mails partis. Appelée après chaque
-    confirmation et toutes les 60 s (y compris après un redémarrage). Une confirmation dont la commande a
-    changé d'état passe « skipped » : l'e-mail du nouvel état fait foi. Un échec ne consomme pas le plafond.
-    Panne du serveur : relevé arrêté, tout reste « pending », rien n'est compté. Échec propre à une
-    confirmation : elle ne retient jamais les suivantes ; destinataire refusé (5xx) → « failed » ; sinon
-    nouvel essai espacé, dans les bornes MAIL_RETRIES et MAIL_RETRY_AGE, puis « failed »."""
-    if not mailer.enabled or not _releasing.acquire(blocking=False):
-        return 0
-    sent, after = 0, 0
-    try:
-        while True:
-            with session_factory() as session:
-                event = session.scalars(select(OrderEvent).where(OrderEvent.email_status == "pending",
-                                                                 OrderEvent.id > after)
-                                        .order_by(OrderEvent.id).limit(1)).first()
-                if event is None:
-                    return sent
-                after = event.id
-                tried = _attempts.get(event.id)
-                if tried and time.monotonic() - tried[1] < MAIL_RETRY_SPACING:
-                    continue
-                try:
-                    order = event.order
-                    current = order.status == event.status
-                    subject, body = compose(order, event.status, base_url) if current else ("", "")
-                except Exception:           # élément illisible : abandonné, jamais en tête de file à vie
-                    log.exception("confirmation (événement %s) illisible : abandon, « failed »", event.id)
-                    event.email_status = "failed"
-                    session.commit()
-                    continue
-                if not current:
-                    _attempts.pop(event.id, None)
-                    event.email_status = "skipped"
-                    session.commit()
-                    continue
-                if budget.full("tous"):
-                    log.warning("plafond global de %d e-mails par heure atteint (MAIL_LIMIT_PER_HOUR) : confirmation(s) "
-                                "en attente, envoyée(s) dès que possible", budget.max_requests)
-                    return sent
-                try:
-                    mailer.send(order.customer_email, subject, body)
-                except Exception as error:
-                    if _server_down(error):
-                        log.exception("serveur d'e-mails indisponible : confirmations en attente, nouvel essai au "
-                                      "relevé suivant")
-                        return sent
-                    tries = (tried or (0, 0.0))[0] + 1
-                    _attempts[event.id] = (tries, time.monotonic())
-                    age = datetime.now(UTC) - event.at.replace(tzinfo=event.at.tzinfo or UTC)
-                    if _refused(error) or tries >= MAIL_RETRIES or age >= MAIL_RETRY_AGE:
-                        log.exception("confirmation de la commande %s non envoyée (essai %d) : abandon, "
-                                      "« failed »", order.id[:8], tries)
-                        _attempts.pop(event.id)
-                        event.email_status = "failed"
-                        session.commit()
-                    else:
-                        log.exception("confirmation de la commande %s non envoyée (essai %d) : nouvel essai "
-                                      "dans %d s au plus tôt", order.id[:8], tries, MAIL_RETRY_SPACING)
-                    continue
-                _attempts.pop(event.id, None)
-                budget.allow("tous")
-                event.email_status = "sent"
-                session.commit()
-                sent += 1
-    finally:
-        _releasing.release()
