@@ -505,9 +505,13 @@ panne, G3 adresse non ASCII sans SMTPUTF8 qui bloque tout, M4 double envoi). Ne 
 - **Bases existantes** : aucune colonne n'avait été ajoutée pour la file (`email_status` existait déjà). Des
   événements restés « pending » ou « skipped » le restent : plus rien ne les lit ni ne les envoie. Le tableau
   de bord du gérant les affiche « e-mail en cours » (libellé par défaut de `mailState`, front non modifié).
-- **Pièges** : une confirmation refusée par le plafond est perdue (choix assumé) ; une tentative en erreur
-  consomme le plafond (le plafond compte les essais, pas les réussites) ; un arrêt du serveur entre la réponse
-  et la tâche de fond laisse l'état vide (« e-mail en cours »), sans envoi. Non vérifié : vrai SMTP, PostgreSQL.
+- **Reprise (revue Fable 6)** : toute exception, composition du message comprise, donne « failed » journalisé ;
+  le plafond ne compte que les envois réussis (`RateLimiter.full` avant, `allow` après) : une panne SMTP ne
+  le consomme pas. Le paiement en ligne reçu hors plafond est testé.
+- **Pièges** : une confirmation refusée par le plafond est perdue (choix assumé) ; deux envois simultanés
+  peuvent dépasser le plafond d'une unité (contrôle puis comptage) ; un arrêt du serveur entre la réponse et
+  la tâche de fond, ou un échec de `session.commit()` après un envoi réussi, laisse l'état vide (« e-mail en
+  cours ») : l'e-mail est parti ou non, sans renvoi, seul le journal le dit. Non vérifié : vrai SMTP, PostgreSQL.
 
 ## 4 decies. La pièce en 3D (1er décembre 2026, même branche, axe 9)
 
