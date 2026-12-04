@@ -280,6 +280,10 @@ LEGITIMES = [
     ("cube.stp", b"  \r\nISO-10303-21;\nEND-ISO-10303-21;\n"),
     ("cube.3mf", ZIP),
     ("cube.stl", binary_stl(100)),                                # plus long que le début examiné
+    # U3 : compteur de triangles faux, taille cohérente (84 + 50 × k) : les trancheurs lisent d'après la taille.
+    ("cube.stl", binary_stl(2)[:80] + struct.pack("<I", 7) + binary_stl(2)[84:]),
+    ("cube.stl", binary_stl(3)[:80] + struct.pack("<I", 0) + binary_stl(3)[84:]),
+    ("cube.stl", binary_stl(100)[:80] + struct.pack("<I", 99) + binary_stl(100)[84:]),
 ]
 
 REFUSES = [
@@ -299,6 +303,8 @@ REFUSES = [
     ("cube.stl", binary_stl(2)[:-1], "STL"),                      # taille incohérente
     ("cube.stl", binary_stl(0), "STL"),                           # aucun triangle
     ("cube.stl", b"x" * 1024, "STL"),
+    ("cube.stl", b"x" * 134, "STL"),                              # U3 : texte quelconque, même à une taille cohérente
+    ("cube.stl", b"\x00" * 133, "STL"),                           # U3 : moins d'un triangle
     ("cube.stl", b"solid x\n\x00\x00\x07 suite binaire", "STL"),
     ("cube.step", b"HEADER;\nDATA;\nENDSEC;\n", "ISO-10303-21"),
     ("cube.obj", b"v 0 0 0\n\x00\x01\x02 binaire", "binaire"),
