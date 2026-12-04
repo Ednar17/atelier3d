@@ -97,3 +97,85 @@ def test_une_panne_de_la_tache_de_fond_est_journalisee_et_elle_continue(caplog):
     with TestClient(app):
         assert twice.wait(5)
     assert "e-mails en attente" in caplog.text
+
+
+# ── U2, suite (revue Fable 4, audit 5) ─────────────────────────────────────
+def retenue(**overrides):
+    """Plafond de 1 : la confirmation de « a » part, celle de « b » est retenue."""
+    client = admin_client(mail_limit_per_hour=1, **overrides)
+    assert client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD}).status_code == 204
+    client.app.state.mailer = mailer = FakeMailer()
+    a = order_for(client, "a@exemple.fr", {"type": "product", "id": "crochet", "color": "noir", "qty": 1}).json()
+    b = order_for(client, "b@exemple.fr", {"type": "product", "id": "crochet", "color": "noir", "qty": 1}).json()
+    assert events(client, b["id"]) == [("pending_payment", "pending")]
+    return client, mailer, a, b
+
+
+def test_g1_une_panne_smtp_ne_perd_pas_la_confirmation_retenue(monkeypatch):
+    client, mailer, _, b = retenue()
+    later(monkeypatch)
+    mailer.fail = True
+    assert client.app.state.release_mail() == 0                       # SMTP en panne : nouvel essai plus tard
+    assert events(client, b["id"]) == [("pending_payment", "pending")]
+    client.app.state.mailer = FakeMailer(enabled=False)               # envoi coupé : rien ne bouge, rien ne se perd
+    assert client.app.state.release_mail() == 0
+    assert events(client, b["id"]) == [("pending_payment", "pending")]
+    client.app.state.mailer = mailer
+    mailer.fail = False
+    assert client.app.state.release_mail() == 1                       # la panne n'a pas consommé le plafond
+    assert events(client, b["id"]) == [("pending_payment", "sent")]
+
+
+def test_m1_l_etat_a_envoyer_est_en_base_des_la_commande(product_item, monkeypatch):
+    """Arrêt juste après le 201 (la tâche de fond ne tourne jamais) : la reprise régulière l'envoie."""
+    import app.main
+
+    monkeypatch.setattr(app.main, "notify", lambda *args: None)
+    client = make_client()
+    client.app.state.mailer = mailer = FakeMailer()
+    placed = order_for(client, "c@exemple.fr", product_item).json()
+    assert events(client, placed["id"]) == [("pending_payment", "pending")]
+    assert client.app.state.release_mail() == 1
+    assert [to for to, _, _ in mailer.sent] == ["c@exemple.fr"]
+    assert client.app.state.release_mail() == 0                       # jamais deux fois
+
+
+def test_m2_confirmation_retenue_non_envoyee_si_la_commande_a_change(monkeypatch):
+    client, mailer, _, b = retenue()
+    assert move(client, b, "paid").status_code == 200                 # le client a payé entre-temps
+    later(monkeypatch)
+    assert client.app.state.release_mail() == 0
+    assert events(client, b["id"]) == [("pending_payment", "skipped"), ("paid", "sent")]
+    assert [s for to, s, _ in mailer.sent if to == "b@exemple.fr" and "attente" in s.lower()] == []
+
+
+def test_fable4_aucun_fil_n_attend_pendant_un_envoi_smtp(product_item, monkeypatch, tmp_path):
+    """Un envoi SMTP lent ne retient aucun autre fil : un deuxième relevé rend la main aussitôt."""
+    import threading
+
+    client = make_client(mail_limit_per_hour=1, database_url=f"sqlite:///{(tmp_path / 'a.db').as_posix()}")
+    client.app.state.mailer = FakeMailer()
+    order_for(client, "a@exemple.fr", product_item)
+    order_for(client, "b@exemple.fr", product_item)                   # retenue
+    later(monkeypatch)
+    entered, go = threading.Event(), threading.Event()
+
+    class Slow(FakeMailer):
+        def send(self, to, subject, body):
+            entered.set()
+            go.wait(10)
+            super().send(to, subject, body)
+
+    client.app.state.mailer = slow = Slow()
+    first = threading.Thread(target=client.app.state.release_mail)
+    first.start()
+    assert entered.wait(5)
+    second = threading.Thread(target=client.app.state.release_mail)
+    second.start()
+    second.join(2)
+    done = not second.is_alive()
+    go.set()
+    first.join(10)
+    second.join(10)
+    assert done                                                       # n'a pas attendu l'envoi SMTP
+    assert [to for to, _, _ in slow.sent] == ["b@exemple.fr"]         # envoyé une seule fois
