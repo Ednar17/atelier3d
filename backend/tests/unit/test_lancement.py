@@ -36,7 +36,7 @@ PROXY_DECLARED = "installation/docker-compose.https.yml"       # Caddy devant : 
 # ── Lecture des fichiers suivis ─────────────────────────────────────────────
 def tracked() -> dict[str, str]:
     """Fichiers texte suivis par git (sauf ce garde-fou, qui cite des commandes fautives exprès)."""
-    names = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True).stdout
+    names = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True).stdout   # noqa: S607
     texts = {}
     for name in names.decode().split("\0"):
         if not name or name == SELF:
@@ -197,8 +197,8 @@ def test_l_image_et_les_fichiers_compose_ne_croient_le_proxy_que_derriere_caddy(
 
 
 def test_le_lancement_a_la_main_ne_croit_jamais_x_forwarded_for():
-    kwargs = launcher_kwargs(["--host", "0.0.0.0", "--port", "8123"])
-    assert kwargs == {"factory": True, "host": "0.0.0.0", "port": 8123, "proxy_headers": False}
+    kwargs = launcher_kwargs(["--host", "192.0.2.10", "--port", "8123"])
+    assert kwargs == {"factory": True, "host": "192.0.2.10", "port": 8123, "proxy_headers": False}
     assert launcher_kwargs([])["host"] == "127.0.0.1" and launcher_kwargs([])["port"] == 8000
     main_doc = TEXTS["backend/app/main.py"].splitlines()[2]
     assert "python -m app" in main_doc and "uvicorn" not in main_doc     # main.py:3 dit le lancement documenté

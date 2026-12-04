@@ -1,6 +1,6 @@
 """Application FastAPI : API de devis/commande + service du front Angular compilé.
 
-Lancer en local :  uvicorn app.main:app --port 8000   (depuis le dossier backend/)
+Lancer en local :  python -m app --port 8000   (depuis le dossier backend/ ; voir app/__main__.py)
 """
 import hmac
 import logging
@@ -467,7 +467,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
 
 def __getattr__(name: str):
-    # `uvicorn app.main:app` construit l'application à la demande ; les tests appellent create_app().
+    # `app.main:app` (cible donnée à uvicorn) construit l'application à la demande ; les tests appellent create_app().
     if name == "app":
         return create_app()
     raise AttributeError(name)

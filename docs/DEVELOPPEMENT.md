@@ -33,7 +33,7 @@ Sans réglage, une base SQLite locale est créée. Variables d'environnement (vo
 | `ADMIN_SESSION_HOURS` | Durée d'une session d'administration | 8 |
 | `CATALOG_TTL_SECONDS` | Durée de vie du catalogue en mémoire et en cache HTTP | 60 |
 | `ALLOWED_HOSTS` | Noms de domaine servis | localhost |
-| `TRUST_PROXY` | `1` derrière un répartiteur de charge HTTPS ; sinon X-Forwarded-* ignorés. uvicorn est toujours lancé avec `--no-proxy-headers` (image, `npm start`, tests e2e) : seule l'application lit ces en-têtes (garde-fou : `backend/tests/unit/test_lancement.py`). Lancement à la main : ajouter `--no-proxy-headers` | 0 |
+| `TRUST_PROXY` | `1` derrière un répartiteur de charge HTTPS ; sinon X-Forwarded-* ignorés. uvicorn est toujours lancé avec `--no-proxy-headers` (image, `npm start`, tests e2e) : seule l'application lit ces en-têtes (garde-fou : `backend/tests/unit/test_lancement.py`). Lancement à la main : `python -m app --port 8000` depuis `backend/` (jamais `uvicorn` seul : il croirait ces en-têtes venant de 127.0.0.1) | 0 |
 | `RATE_LIMIT_PER_MINUTE`, `ORDER_LIMIT_PER_MINUTE`, `ADMIN_LOGIN_LIMIT_PER_MINUTE` | Limites de débit par adresse | 300, 10, 5 |
 
 Développement front avec rechargement à chaud : `npm start` dans un terminal,
