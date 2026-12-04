@@ -11,6 +11,7 @@ import logging
 import secrets
 import smtplib
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
@@ -174,30 +175,36 @@ def _send(mailer: Mailer, order: Order, event: OrderEvent, base_url: str) -> Non
 # Un seul relevé à la fois (jamais deux fois le même e-mail) : pris sans attendre. Un fil qui le trouve pris
 # rend la main aussitôt (le relevé en cours, ou le suivant dans 60 s, enverra) : aucun fil n'attend un SMTP.
 _releasing = threading.Lock()
-# Erreur passagère (connexion, code 4xx) : nouvel essai à chaque relevé (60 s, et après chaque commande),
-# au plus MAIL_RETRIES fois et MAIL_RETRY_AGE après l'événement ; au-delà, « failed ». Essais comptés en
-# mémoire (remis à zéro au redémarrage) ; la durée, elle, part de l'événement en base.
+# Échec propre à une confirmation (destinataire refusé en 4xx, message refusé, autre erreur) : nouvel essai,
+# pas avant MAIL_RETRY_SPACING secondes (les relevés ont lieu toutes les 60 s ET après chaque commande), au
+# plus MAIL_RETRIES fois et MAIL_RETRY_AGE après l'événement ; au-delà, « failed ». Essais comptés en mémoire
+# (remis à zéro au redémarrage) ; la durée, elle, part de l'événement en base.
 MAIL_RETRIES = 20
+MAIL_RETRY_SPACING = 300.0
 MAIL_RETRY_AGE = timedelta(hours=24)
-_attempts: dict[int, int] = {}
+_attempts: dict[int, tuple[int, float]] = {}
 
 
-def _definitive(error: Exception) -> bool:
-    """Refus définitif du serveur d'e-mails : code 5xx, y compris un destinataire refusé."""
-    if isinstance(error, smtplib.SMTPRecipientsRefused):
-        codes = [code for code, _ in error.recipients.values()]
-    else:
-        codes = [getattr(error, "smtp_code", 0)]
-    return any(isinstance(code, int) and code >= 500 for code in codes)
+def _refused(error: Exception) -> bool:
+    """Refus définitif du destinataire (réponse 5xx à RCPT TO) : seul échec sans nouvel essai."""
+    return (isinstance(error, smtplib.SMTPRecipientsRefused)
+            and any(code >= 500 for code, _ in error.recipients.values()))
+
+
+def _server_down(error: Exception) -> bool:
+    """Panne du serveur pour tous (connexion, délai, authentification, expéditeur, HELO, déconnexion, 4xx
+    générique) : rien n'est imputé aux confirmations. Le destinataire et le message restent à part."""
+    return isinstance(error, OSError) and not isinstance(error, smtplib.SMTPRecipientsRefused | smtplib.SMTPDataError)
 
 
 def release_held(session_factory: sessionmaker[Session], mailer: Mailer, base_url: str, budget: RateLimiter) -> int:
     """Envoie les confirmations « pending » (en base dès la commande), de la plus ancienne à la plus récente,
     tant que le plafond global le permet. Renvoie le nombre d'e-mails partis. Appelée après chaque
     confirmation et toutes les 60 s (y compris après un redémarrage). Une confirmation dont la commande a
-    changé d'état passe « skipped » : l'e-mail du nouvel état fait foi. Un échec ne consomme pas le plafond et
-    ne retient jamais les suivantes : refus définitif (5xx) → « failed » ; erreur passagère → « pending »,
-    nouvel essai au relevé suivant, dans les bornes MAIL_RETRIES et MAIL_RETRY_AGE, puis « failed »."""
+    changé d'état passe « skipped » : l'e-mail du nouvel état fait foi. Un échec ne consomme pas le plafond.
+    Panne du serveur : relevé arrêté, tout reste « pending », rien n'est compté. Échec propre à une
+    confirmation : elle ne retient jamais les suivantes ; destinataire refusé (5xx) → « failed » ; sinon
+    nouvel essai espacé, dans les bornes MAIL_RETRIES et MAIL_RETRY_AGE, puis « failed »."""
     if not mailer.enabled or not _releasing.acquire(blocking=False):
         return 0
     sent, after = 0, 0
@@ -209,8 +216,21 @@ def release_held(session_factory: sessionmaker[Session], mailer: Mailer, base_ur
                                         .order_by(OrderEvent.id).limit(1)).first()
                 if event is None:
                     return sent
-                order = event.order
-                if order.status != event.status:
+                after = event.id
+                tried = _attempts.get(event.id)
+                if tried and time.monotonic() - tried[1] < MAIL_RETRY_SPACING:
+                    continue
+                try:
+                    order = event.order
+                    current = order.status == event.status
+                    subject, body = compose(order, event.status, base_url) if current else ("", "")
+                except Exception:           # élément illisible : abandonné, jamais en tête de file à vie
+                    log.exception("confirmation (événement %s) illisible : abandon, « failed »", event.id)
+                    event.email_status = "failed"
+                    session.commit()
+                    continue
+                if not current:
+                    _attempts.pop(event.id, None)
                     event.email_status = "skipped"
                     session.commit()
                     continue
@@ -218,14 +238,17 @@ def release_held(session_factory: sessionmaker[Session], mailer: Mailer, base_ur
                     log.warning("plafond global de %d e-mails par heure atteint (MAIL_LIMIT_PER_HOUR) : confirmation(s) "
                                 "en attente, envoyée(s) dès que possible", budget.max_requests)
                     return sent
-                subject, body = compose(order, event.status, base_url)
-                after = event.id
                 try:
                     mailer.send(order.customer_email, subject, body)
                 except Exception as error:
-                    tries = _attempts[event.id] = _attempts.get(event.id, 0) + 1
+                    if _server_down(error):
+                        log.exception("serveur d'e-mails indisponible : confirmations en attente, nouvel essai au "
+                                      "relevé suivant")
+                        return sent
+                    tries = (tried or (0, 0.0))[0] + 1
+                    _attempts[event.id] = (tries, time.monotonic())
                     age = datetime.now(UTC) - event.at.replace(tzinfo=event.at.tzinfo or UTC)
-                    if _definitive(error) or tries >= MAIL_RETRIES or age >= MAIL_RETRY_AGE:
+                    if _refused(error) or tries >= MAIL_RETRIES or age >= MAIL_RETRY_AGE:
                         log.exception("confirmation de la commande %s non envoyée (essai %d) : abandon, "
                                       "« failed »", order.id[:8], tries)
                         _attempts.pop(event.id)
@@ -233,7 +256,7 @@ def release_held(session_factory: sessionmaker[Session], mailer: Mailer, base_ur
                         session.commit()
                     else:
                         log.exception("confirmation de la commande %s non envoyée (essai %d) : nouvel essai "
-                                      "au relevé suivant", order.id[:8], tries)
+                                      "dans %d s au plus tôt", order.id[:8], tries, MAIL_RETRY_SPACING)
                     continue
                 _attempts.pop(event.id, None)
                 budget.allow("tous")
