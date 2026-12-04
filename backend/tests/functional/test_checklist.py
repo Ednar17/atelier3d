@@ -63,6 +63,7 @@ def test_https_derriere_le_proxy_ou_adresse_publique():
     client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD})
     assert items(client, **{"x-forwarded-proto": "https"})["https"]["ok"] is True
     other = admin_client(public_url="https://atelier.example.fr", trust_proxy=True)
+    other.base_url = "https://testserver"                          # cookie « Secure » : renvoyé en https seulement
     other.post("/api/admin/login", json={"username": "admin", "password": PASSWORD})
     assert items(other)["https"]["ok"] is True
 
@@ -74,6 +75,7 @@ def test_adresse_publique_en_https_sans_proxy_declare_signalee(caplog):
     caplog.set_level(logging.WARNING, logger="atelier3d")
     client = admin_client(public_url="https://atelier.example.fr")
     assert "TRUST_PROXY" in caplog.text and "PUBLIC_URL" in caplog.text
+    client.base_url = "https://testserver"
     client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD})
     check = items(client, **{"x-forwarded-proto": "https"})["https"]
     assert check["ok"] is False and "proxy non déclaré" in check["detail"] and "TRUST_PROXY=1" in check["detail"]

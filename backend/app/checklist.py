@@ -59,7 +59,7 @@ def _slicing_check(payment: str, slicing: bool) -> Check:
 
 
 def checklist(session: Session, *, provisional: bool, https: bool, mail: bool, payment: str,
-              slicing: bool = False, now: datetime | None = None) -> list[Check]:
+              slicing: bool = False, now: datetime | None = None, proxy_missing: bool = False) -> list[Check]:
     now = now or datetime.now(UTC)
     texts = {row.key: row.value.strip() for row in session.scalars(select(SiteContent))}
     missing_pages = [label for key, label in (("legal_mentions", "mentions légales"), ("cgv", "CGV"),
@@ -78,8 +78,9 @@ def checklist(session: Session, *, provisional: bool, https: bool, mail: bool, p
     return [
         Check("identifiants", "Identifiants de départ remplacés", not provisional,
               "Onglet Compte." if provisional else "Identifiants personnels en place."),
-        Check("https", "Site servi en HTTPS", https,
-              "Connexion chiffrée." if https else "Indiquez votre nom de domaine au script d'installation (proxy HTTPS)."),
+        Check("https", "Site servi en HTTPS", https and not proxy_missing,
+              "Adresse publique en https mais proxy non déclaré : ajoutez TRUST_PROXY=1 au fichier .env." if proxy_missing
+              else "Connexion chiffrée." if https else "Indiquez votre nom de domaine au script d'installation (proxy HTTPS)."),
         Check("pages-legales", "Pages légales rédigées", not missing_pages,
               "À rédiger (onglet Vitrine) : " + ", ".join(missing_pages) + "." if missing_pages else "Les trois pages sont rédigées."),
         Check("vendeur", "Coordonnées du vendeur pour les factures", bool(shop.seller_name and shop.seller_siret),

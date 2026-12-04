@@ -458,7 +458,8 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
     def open_session(request: Request, response: Response, password_hash: str) -> None:
         lifetime = int(settings.admin_session_hours * 3600)
         response.set_cookie(COOKIE, sessions.issue(password_hash, lifetime), max_age=lifetime, path="/api/admin",
-                            httponly=True, samesite="strict", secure=is_https(request))
+                            httponly=True, samesite="strict",
+                            secure=is_https(request) or settings.public_url.startswith("https://"))
 
     # ── Session ──
     @router.post("/login", status_code=204, dependencies=[Depends(login_limit), *write_guards])
@@ -611,7 +612,9 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
     @router.get("/checklist", response_model=list[CheckOut])
     def get_checklist(request: Request, account: Credentials = Depends(require_admin), session: Session = Depends(get_session)):
         https = is_https(request) or settings.public_url.startswith("https://")
+        proxy_missing = settings.public_url.startswith("https://") and not settings.trust_proxy
         return [CheckOut(**vars(c)) for c in checklist(session, provisional=account.provisional, https=https,
+                                                        proxy_missing=proxy_missing,
                                                         mail=mail_enabled(), payment=payment_provider(),
                                                         slicing=slicer_enabled())]
 
