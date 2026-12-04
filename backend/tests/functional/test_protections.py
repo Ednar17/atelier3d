@@ -298,3 +298,26 @@ def test_une_page_de_paiement_ouverte_pendant_la_purge_sauve_la_commande(product
     monkeypatch.setattr(app.main, "unpaid_to_purge", selected_then_opened)
     purge_now(client, product_item, monkeypatch)
     assert exists(client, placed["id"])
+
+
+def test_un_deuxieme_encaissement_n_est_jamais_pris_pour_un_rejeu(product_item, caplog):
+    """Le gérant a marqué « payée » à la main une commande dont la page de paiement était ouverte : le
+    paiement en ligne qui arrive ensuite est un deuxième encaissement, à rembourser (référence, montant).
+    La même notification rejouée après un paiement en ligne appliqué reste, elle, sans effet et sans erreur."""
+    from tests.functional.test_admin import PASSWORD, admin_client
+
+    client = admin_client(payment_provider="simulation")
+    by_hand, online = place(client, product_item), place(client, product_item)
+    urls = {placed["id"]: pay(client, placed).json()["url"] for placed in (by_hand, online)}
+    assert client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD}).status_code == 204
+    assert client.put(f"/api/admin/orders/{by_hand['id']}/status", json={"status": "paid"}).status_code == 200
+    assert client.get(urls[online["id"]], follow_redirects=False).status_code == 303    # appliqué
+    caplog.clear()
+    assert client.get(urls[online["id"]], follow_redirects=False).status_code == 303    # rejoué
+    assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
+    assert client.get(urls[by_hand["id"]], follow_redirects=False).status_code == 303   # deuxième encaissement
+    errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    reference = urls[by_hand["id"]].rsplit("/", 1)[-1]
+    assert len(errors) == 1 and reference in errors[0] and str(by_hand["totalCents"]) in errors[0], errors
+    assert "rembourser" in errors[0]
+    assert track(client, by_hand)["status"] == track(client, online)["status"] == "paid"
