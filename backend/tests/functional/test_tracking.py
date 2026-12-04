@@ -193,8 +193,9 @@ def test_un_echec_d_envoi_ne_defait_rien_et_se_voit(admin, product_item, caplog)
     admin.app.state.mailer = FakeMailer(fail=True)
     order = place(admin, product_item)
     assert move(admin, order, "paid").status_code == 200
-    assert events(admin, order["id"]) == [("pending_payment", "failed"), ("paid", "failed")]
-    assert [e["emailStatus"] for e in admin.get("/api/admin/orders").json()["orders"][0]["events"]] == ["failed", "failed"]
+    # La confirmation reste à renvoyer (U2 : jamais perdue) ; l'e-mail du gérant, lui, est « failed ».
+    assert events(admin, order["id"]) == [("pending_payment", "pending"), ("paid", "failed")]
+    assert [e["emailStatus"] for e in admin.get("/api/admin/orders").json()["orders"][0]["events"]] == ["pending", "failed"]
     assert "e-mail non envoyé" in caplog.text
 
 

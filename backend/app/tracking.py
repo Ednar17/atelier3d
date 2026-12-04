@@ -170,22 +170,46 @@ def _send(mailer: Mailer, order: Order, event: OrderEvent, base_url: str) -> Non
         event.email_status = "failed"
 
 
-_releasing = threading.Lock()      # un seul envoi des e-mails en attente à la fois : jamais deux fois le même
+# Un seul relevé à la fois (jamais deux fois le même e-mail) : pris sans attendre. Un fil qui le trouve pris
+# rend la main aussitôt (le relevé en cours, ou le suivant dans 60 s, enverra) : aucun fil n'attend un SMTP.
+_releasing = threading.Lock()
 
 
 def release_held(session_factory: sessionmaker[Session], mailer: Mailer, base_url: str, budget: RateLimiter) -> int:
-    """Envoie les confirmations en attente, de la plus ancienne à la plus récente, tant que le plafond global
-    le permet. Renvoie le nombre d'e-mails partis. Appelée après chaque confirmation et à intervalle régulier."""
+    """Envoie les confirmations « pending » (en base dès la commande), de la plus ancienne à la plus récente,
+    tant que le plafond global le permet. Renvoie le nombre d'e-mails partis. Appelée après chaque
+    confirmation et toutes les 60 s (y compris après un redémarrage). Une confirmation dont la commande a
+    changé d'état passe « skipped » : l'e-mail du nouvel état fait foi. Une erreur SMTP la laisse « pending »
+    (nouvel essai au relevé suivant, sans consommer le plafond) et arrête le relevé : l'ordre est tenu."""
+    if not mailer.enabled or not _releasing.acquire(blocking=False):
+        return 0
     sent = 0
-    with _releasing, session_factory() as session:
-        held = session.scalars(select(OrderEvent).where(OrderEvent.email_status == "pending")
-                               .order_by(OrderEvent.id)).all()
-        for event in held:
-            if not budget.allow("tous"):
-                log.warning("plafond global de %d e-mails par heure atteint (MAIL_LIMIT_PER_HOUR) : %d confirmation(s) "
-                            "en attente, envoyée(s) dès que possible", budget.max_requests, len(held) - sent)
-                break
-            _send(mailer, event.order, event, base_url)
-            session.commit()
-            sent += 1
-    return sent
+    try:
+        while True:
+            with session_factory() as session:
+                event = session.scalars(select(OrderEvent).where(OrderEvent.email_status == "pending")
+                                        .order_by(OrderEvent.id).limit(1)).first()
+                if event is None:
+                    return sent
+                order = event.order
+                if order.status != event.status:
+                    event.email_status = "skipped"
+                    session.commit()
+                    continue
+                if budget.full("tous"):
+                    log.warning("plafond global de %d e-mails par heure atteint (MAIL_LIMIT_PER_HOUR) : confirmation(s) "
+                                "en attente, envoyée(s) dès que possible", budget.max_requests)
+                    return sent
+                subject, body = compose(order, event.status, base_url)
+                try:
+                    mailer.send(order.customer_email, subject, body)
+                except Exception:
+                    log.exception("confirmation de la commande %s non envoyée : nouvel essai au relevé suivant",
+                                  order.id[:8])
+                    return sent
+                budget.allow("tous")
+                event.email_status = "sent"
+                session.commit()
+                sent += 1
+    finally:
+        _releasing.release()

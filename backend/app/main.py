@@ -225,6 +225,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if app.state.mailer.enabled and not email_limit.allow(mailbox(order.customer_email)):
             raise HTTPException(429, "Trop de commandes pour cette adresse e-mail en une heure : réessayez plus tard "
                                      "ou écrivez à l'atelier.", headers={"Retry-After": "3600"})
+        # « À envoyer » en base dans la même transaction que la commande : un arrêt juste après la réponse
+        # ne perd pas la confirmation (le relevé régulier la reprend).
+        if app.state.mailer.enabled:
+            order.events[0].email_status = "pending"
         token = open_uploads(order, time.time())
         created = OrderCreated(id=order.id, status=order.status, upload_token=token, tracking_token=order.tracking_token,
                                **quoted.model_dump())

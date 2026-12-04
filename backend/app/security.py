@@ -158,6 +158,12 @@ class RateLimiter:
             raise HTTPException(429, "Trop de requêtes, réessayez dans une minute.",
                                 headers={"Retry-After": str(int(self.window))})
 
+    def full(self, key: str) -> bool:
+        """Vrai si `key` a atteint la limite, sans compter de passage (on compte après un envoi réussi)."""
+        with self._lock:
+            now = time.monotonic()
+            return sum(1 for hit in self._hits.get(key, ()) if hit > now - self.window) >= self.max_requests
+
     def allow(self, key: str) -> bool:
         """Compte un passage pour `key` (adresse, boîte e-mail…) ; faux si la limite est atteinte."""
         with self._lock:                 # appelé aussi depuis les tâches de fond (plusieurs fils)
