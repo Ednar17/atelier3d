@@ -27,10 +27,12 @@ RUN useradd --system --no-create-home --uid 10001 atelier \
  && mkdir -p /data/fichiers && chown atelier /data/fichiers && chmod 700 /data/fichiers
 USER atelier
 
-ENV PORT=8000 TRUST_PROXY=1 UPLOAD_DIR=/data/fichiers
+# TRUST_PROXY absent (0) : X-Forwarded-* ignorés. À 1 seulement derrière un proxy ou un répartiteur de charge.
+ENV PORT=8000 UPLOAD_DIR=/data/fichiers
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=3s --retries=3 \
   CMD python -c "import os,urllib.request;urllib.request.urlopen(f'http://127.0.0.1:{os.environ[\"PORT\"]}/healthz',timeout=2)"
 
-# --proxy-headers : derrière le répartiteur de charge, l'adresse et le protocole du client sont transmis par en-têtes.
-CMD ["sh", "-c", "exec uvicorn app.main:create_app --factory --app-dir backend --host 0.0.0.0 --port ${PORT} --proxy-headers --forwarded-allow-ips='*'"]
+# --no-proxy-headers : uvicorn ne réécrit jamais l'adresse du client d'après X-Forwarded-For (le client l'écrit
+# lui-même). Seule l'application lit ces en-têtes, et seulement avec TRUST_PROXY=1 (backend/tests/unit/test_lancement.py).
+CMD ["sh", "-c", "exec uvicorn app.main:create_app --factory --app-dir backend --host 0.0.0.0 --port ${PORT} --no-proxy-headers"]

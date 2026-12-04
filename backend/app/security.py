@@ -53,6 +53,10 @@ class SecurityHeadersMiddleware:
             return await self.app(scope, receive, send)
         path = scope["path"]
         https = self.trust_proxy and dict(scope["headers"]).get(b"x-forwarded-proto") == b"https"
+        if https:
+            # Derrière le proxy de confiance, l'application reprend elle-même le protocole qu'il annonce :
+            # uvicorn est lancé avec --no-proxy-headers et ne le fait plus (liens absolus en https).
+            scope = {**scope, "scheme": "https"}
 
         async def send_with_headers(message: Message):
             if message["type"] == "http.response.start":
