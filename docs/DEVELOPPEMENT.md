@@ -54,7 +54,7 @@ npm run test:docker              # système + acceptation contre l'image Linux e
 
 | Niveau | Outil | Nombre | Portée |
 |---|---|---|---|
-| Unitaire et fonctionnel (back) | pytest | 169 | Prix, validation, API, base, transactions, cache, administration, défenses HTTP |
+| Unitaire et fonctionnel (back) | pytest | voir `npm test` | Prix, validation, API, base, transactions, cache, administration, défenses HTTP |
 | Unitaire (front) | Jasmine / Karma | 100 | Géométrie, supports, lecture de fichiers, visionneuse, panier, pages, administration |
 | Système | Playwright | 14 × 4 profils | Navigateur + API + base : ordinateur, mobile, Pixel 7, iPhone 14 |
 | Acceptation | Cucumber (Gherkin, français) | 51 scénarios × 4 profils | Parcours client et gérant : ordinateur, mobile, Pixel 7, iPhone 14 |

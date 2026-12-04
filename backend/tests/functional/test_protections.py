@@ -325,8 +325,8 @@ def test_un_deuxieme_encaissement_n_est_jamais_pris_pour_un_rejeu(product_item, 
 
 def test_paye_avant_la_mise_a_niveau_puis_paiement_en_ligne_a_verifier(tmp_path, caplog):
     """Base de la version précédente : commande marquée « payée » à la main, page de paiement ouverte
-    (payment_ref posé). Après la mise à niveau, le paiement en ligne qui arrive n'a jamais été appliqué :
-    c'est un deuxième encaissement, pas un rejeu (rien ne le déduit de payment_open_since = 0)."""
+    (payment_ref posé), ou payée en ligne (payment_online_ref n'existait pas). Après la mise à niveau, la
+    notification qui arrive peut être un rejeu comme un deuxième encaissement : « à vérifier »."""
     from sqlalchemy import inspect, text
 
     from app.db import make_engine

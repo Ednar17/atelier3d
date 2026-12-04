@@ -152,11 +152,13 @@ def upload_allowed(order: Order | None, token: str, now: float) -> bool:
             and hmac.compare_digest(order.upload_token, _digest(token)))
 
 
-# Une page de paiement ouverte protège la commande de la purge pendant 21 jours : la session vit au plus
-# 24 h chez le prestataire (Stripe Checkout), mais un paiement différé (prélèvement SEPA, virement) peut
-# n'être confirmé que deux à trois semaines plus tard (async_payment_succeeded). Au-delà, plus rien ne
-# peut arriver par cette page ; un paiement qui arriverait quand même est journalisé « à rembourser ».
-PAYMENT_HOLD_SECONDS = 21 * 86400
+# Une page de paiement ouverte protège la commande de la purge pendant 35 jours. Source Stripe
+# (docs.stripe.com/payments/sepa-debit, « Payment confirmation ») : la réussite ou l'échec d'un
+# prélèvement SEPA est notifié jusqu'à 14 jours ouvrés après la confirmation, soit ~20 jours
+# calendaires, plus 24 h de vie de la session Checkout ; 35 jours laissent une marge (jours fériés).
+# Au-delà, plus rien ne peut arriver par cette page ; un paiement qui arriverait quand même est
+# journalisé « à rembourser ».
+PAYMENT_HOLD_SECONDS = 35 * 86400
 
 
 def _purgeable(before: datetime, now: float):

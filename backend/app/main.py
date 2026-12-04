@@ -16,6 +16,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm.exc import StaleDataError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -278,7 +279,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             log.exception("paiement : création de la session impossible")
             raise HTTPException(502, "Paiement momentanément indisponible. Réessayez dans un instant.") from error
         order.payment_ref, order.payment_open_since = checkout.reference, int(time.time())
-        session.commit()
+        try:
+            session.commit()
+        except StaleDataError:          # effacée par la purge pendant la création de la session
+            session.rollback()
+            raise HTTPException(409, "Cette commande n'existe plus : passez une nouvelle commande.") from None
         return PayOut(url=checkout.url)
 
     def settle(event: PaymentEvent, background: BackgroundTasks, request: Request) -> None:
@@ -303,7 +308,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 # payment_online_ref) : rien à faire. Sinon (commande annulée, payée par une autre session, ou
                 # marquée « payée » à la main par le gérant, même avant la mise à niveau), c'est un deuxième
                 # encaissement : cet argent-là n'est rattaché à rien, le gérant doit le voir.
-                if order.payment_online_ref != event.reference:
+                if (not order.payment_online_ref and order.payment_ref == event.reference
+                        and order.payment_open_since == 0):
+                    # Commande payée avant la mise à niveau (payment_online_ref n'existait pas, et la date
+                    # d'ouverture n'est posée qu'aux commandes en attente) : payée à la main, ou rejeu d'un
+                    # paiement en ligne déjà appliqué. Impossible de trancher : le gérant vérifie.
+                    log.error("paiement : %s c reçus (référence %s) pour la commande %s, « %s » : à vérifier "
+                              "(rejeu ou deuxième encaissement)", event.amount_cents, event.reference,
+                              order.id[:8], STATUSES[order.status])
+                elif order.payment_online_ref != event.reference:
                     log.error("paiement : %s c reçus (référence %s) pour la commande %s, « %s » : à rembourser",
                               event.amount_cents, event.reference, order.id[:8], STATUSES[order.status])
                 return
