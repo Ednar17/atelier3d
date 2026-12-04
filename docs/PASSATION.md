@@ -476,6 +476,15 @@ Itération 5 de l'équipe (règles V1 à V3 de Leslie). Remplace, pour les erreu
   rien envoyer ne consomme rien. Preuve par essai : plafond de 2, 4 commandes, la 3e annulée → « skipped » au
   relevé suivant, la 4e reste « pending ».
 - **Non vérifié** : vrai SMTP (codes réels), PostgreSQL, serveur réel.
+- **Reprise V1/V2 (revue Fable 5), remplace le premier point ci-dessus** : seul un destinataire refusé en 5xx
+  (`SMTPRecipientsRefused`) passe « failed ». Panne du serveur (connexion, délai, authentification 535,
+  expéditeur refusé, HELO, déconnexion, 421…) : relevé arrêté et journalisé, tout reste « pending », aucun
+  essai compté, plafond intact (`_server_down`). Autre échec propre à une confirmation (450, message refusé…) :
+  nouvel essai pas avant 5 min (`MAIL_RETRY_SPACING`), « failed » au 20e ou après 24 h. Élément illisible
+  (exception dans `compose` ou `event.order`) : « failed » journalisé, la file continue. V2 : tout blanc
+  Unicode (espace insécable, espace fine, saut de page) compte comme texte. **Piège** : le test
+  `test_les_confirmations_en_attente_partent_seules` échoue parfois (client0 envoyé deux fois, environ 1 fois
+  sur 4 seul, déjà avant cette reprise, essai fait sur 5d3372b) : cause non recherchée.
 
 ## 4 decies. La pièce en 3D (1er décembre 2026, même branche, axe 9)
 
