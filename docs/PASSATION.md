@@ -403,7 +403,7 @@ de commits par règle.
   accepté (un STL binaire qui commence par « solid » passe s'il est cohérent). **Hors règle** : la géométrie.
 - **T2 — e-mails** : `ORDER_EMAIL_LIMIT_PER_HOUR` (5) confirmations par heure et par boîte (`mailbox`,
   `security.py` : casse, « +étiquette », points Gmail) → 429 ; `MAIL_LIMIT_PER_HOUR` (100) e-mails par heure
-  au total (`notify(..., budget)`, `tracking.py`) → commande acceptée, e-mail « failed », erreur « plafond ».
+  au total (`notify(..., budget)`, `tracking.py`) → commande acceptée ; depuis U2 (section 4 quindecies), confirmation « pending », jamais perdue.
   Le nom d'une pièce à imprimer n'est plus recopié (« Pièce sur mesure ») ; le nom du client ne l'était pas.
   **Piège** : compteurs en mémoire, une instance (comme les autres limites).
 - **T3 — sessions admin** (`admin_auth.AdminSessions`) : clé HMAC = secret aléatoire du processus, lié à
@@ -433,12 +433,18 @@ Itération 4 de l'équipe (règles U1 à U4 de Leslie). Tests d'abord, un couple
 - **U2 — plafond d'e-mails** (`tracking.py` : `notify`, `release_held` ; `main.py` : `schedule_mail(capped)`,
   `release_mail`, tâche de fond « e-mails-en-attente » toutes les 60 s lancée au démarrage). Le plafond
   `MAIL_LIMIT_PER_HOUR` ne vise plus que la confirmation de commande ; le gérant et le paiement reçu passent
-  toujours. Une confirmation retenue est « pending » (lisible dans l'historique admin, `email_status`), puis
-  « sent », envoyée dans l'ordre des événements après chaque confirmation et toutes les 60 s.
+  toujours. La confirmation est « pending » en base dès la commande (même transaction, si l'envoi est actif),
+  puis « sent », envoyée dans l'ordre des événements après chaque confirmation et toutes les 60 s (reprise
+  après redémarrage). Erreur SMTP : reste « pending », plafond non consommé, relevé arrêté (ordre tenu),
+  nouvel essai au relevé suivant ; envoi coupé : rien ne bouge. Commande qui a changé d'état entre-temps
+  (payée, annulée…) : « skipped », pas envoyée (choix : l'e-mail du nouvel état fait foi). Un seul relevé à
+  la fois, verrou pris sans attente : aucun fil n'attend un envoi SMTP. **Reste** : e-mail parti puis arrêt
+  avant la validation de « sent » → renvoyé une fois (au moins une fois, jamais perdu) ; le plafond est en
+  mémoire (repart à zéro au redémarrage).
   `ORDER_LIMIT_PER_HOUR` (20 par adresse IP) : une adresse ne prend que 20 % du plafond. La limite par boîte
   (`ORDER_EMAIL_LIMIT_PER_HOUR`) ne joue que si l'envoi d'e-mails est actif. **Pièges** : sans `PUBLIC_URL`,
-  une confirmation retenue d'avant un redémarrage part avec un lien relatif tant qu'aucune requête n'a eu
-  lieu ; front : l'état « pending » n'a pas de libellé dédié (hors périmètre).
+  une confirmation retenue part avec le lien de l'hôte de la dernière requête (relatif avant toute requête
+  après un redémarrage) : régler `PUBLIC_URL` en production (m1 de l'audit 5, non corrigé) ; front : l'état « pending » n'a pas de libellé dédié (hors périmètre).
 - **U3 — STL binaire** (`files.py`, `ContentCheck.finish`) : accepté si taille ≥ 134, (taille − 84) multiple
   de 50 et au moins un octet nul, quel que soit le compteur de triangles. Un texte quelconque n'a pas d'octet
   nul : refusé même à une taille cohérente. **Hypothèse** : un vrai STL binaire contient toujours un octet nul
