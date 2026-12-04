@@ -91,8 +91,9 @@ Les tests Docker (`npm run test:docker`) n'ont pas pu être lancés (moteur Dock
 | Paiement reçu pour une commande effacée ou annulée | Corrigée (4/12) : erreur journalisée (référence, montant, « à rembourser »), y compris un deuxième encaissement après « payée » à la main ; alerte dans l'administration à faire |
 | Réserve de disque franchie par des envois simultanés de commandes différentes | Ouverte (faible) : contrôle au début de chaque envoi seulement |
 | Verrou d'envoi et limites de débit en mémoire | Ouverte : valables pour une seule instance |
-| E-mails de confirmation vers n'importe quelle adresse | Corrigée (4/12) : 5 confirmations par heure et par boîte (429 au-delà), plafond global de 100 e-mails/heure (journalisé), nom de pièce jamais recopié |
-| Fichier déposé dont le contenu contredit le format | Corrigée (4/12) : contrôlé pendant la réception (vide, exécutable ou archive, 3MF non zip, STL incohérent, STEP sans en-tête, binaire sous un format texte) → 422 |
+| E-mails de confirmation vers n'importe quelle adresse | Corrigée (4/12) : 5 confirmations par heure et par boîte si les e-mails sont actifs (429 au-delà), 20 commandes par heure et par adresse IP, plafond global de 100 confirmations/heure : au-delà « en attente », envoyées ensuite dans l'ordre (gérant et paiement jamais retenus), nom de pièce jamais recopié |
+| Fichier déposé dont le contenu contredit le format | Corrigée (4/12) : contrôlé pendant la réception (vide, exécutable ou archive, 3MF non zip, STL de taille incohérente — compteur de triangles non exigé —, STEP sans en-tête, binaire sous un format texte) → 422 |
+| Site bloqué par de nombreux envois de fichiers simultanés (500, envois sans réponse) | Corrigée (4/12) : aucune connexion à la base tenue pendant la réception, base interrogée hors boucle, 503 « réessayez » si la base est saturée |
 | Session admin fabriquée depuis l'empreinte du mot de passe | Corrigée (4/12) : clé tirée au hasard au démarrage, déconnexion qui révoque le jeton |
 | Mot de passe admin deviné depuis de nombreuses machines | Ouverte (faible) : scrypt, 12 caractères minimum, 5 essais par minute et par IP |
 | Saturation réseau massive | À parer chez l'hébergeur (pare-feu, CDN) |

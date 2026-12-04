@@ -396,11 +396,11 @@ de commits par règle.
 
 - **T1 — contenu des fichiers** (`files.py`, `ContentCheck`, appelé dans `FileStore.save`) : contrôlé au fil de
   la réception (4 Ko de début gardés, jamais le fichier entier) ; refus 422 avec la raison, rien sur le disque :
-  fichier vide ; exécutable ou archive sous .obj/.step/.stp ; .3mf qui ne commence pas par une entête zip ;
-  .stl ni binaire cohérent (taille = 84 + 50 × triangles, au moins un) ni texte (« solid » après BOM et blancs,
-  sans octet nul) ; STEP sans « ISO-10303-21 » ; octet nul dans un format texte. Dans le doute, accepté (un STL
-  binaire qui commence par « solid » passe s'il est cohérent ; un exécutable ou une archive (MZ, PK, ELF…) est
-  refusé sous .stl même complété à une taille cohérente : G1 de l'audit 4). **Hors règle** : la géométrie.
+  fichier vide ; exécutable ou archive sous .obj, .step, .stp et .stl (sous .stl même complété à une taille
+  cohérente : G1 de l'audit 4) ; .3mf qui ne commence pas par une entête zip ; .stl ni binaire (voir U3 en
+  section 4 quindecies : taille 84 + 50 × k, k ≥ 1, compteur non exigé) ni texte (« solid » après BOM et
+  blancs, sans octet nul) ; STEP sans « ISO-10303-21 » ; octet nul dans un format texte. Dans le doute,
+  accepté (un STL binaire qui commence par « solid » passe s'il est cohérent). **Hors règle** : la géométrie.
 - **T2 — e-mails** : `ORDER_EMAIL_LIMIT_PER_HOUR` (5) confirmations par heure et par boîte (`mailbox`,
   `security.py` : casse, « +étiquette », points Gmail) → 429 ; `MAIL_LIMIT_PER_HOUR` (100) e-mails par heure
   au total (`notify(..., budget)`, `tracking.py`) → commande acceptée, e-mail « failed », erreur « plafond ».
@@ -414,6 +414,37 @@ de commits par règle.
   journalisé « à vérifier » ; commande purgée pendant l'ouverture du paiement → 409 (plus de 500).
 - **À proposer** : compteur global d'échecs de connexion admin (voir `rendu-dev-3.md`).
 - **Non vérifié** : front (message des 422 et 429 à l'écran), image Docker, vrai SMTP.
+
+## 4 quindecies. Envois simultanés, plafond d'e-mails, STL au compteur faux (4 décembre 2026, même branche)
+
+Itération 4 de l'équipe (règles U1 à U4 de Leslie). Tests d'abord, un couple de commits par règle.
+
+- **U1 — envois simultanés** (`main.py`, `upload_file`, `upload_room`, `record_upload`, `waiting_line`).
+  **Cause** (reproduite par `test_envois_simultanes.py`, sortie rouge : « QueuePool limit of size 5 overflow 10
+  reached ») : chaque envoi gardait sa session, donc une connexion du réservoir, pendant toute la réception ;
+  la route étant `async`, la base était interrogée sur la boucle. Au 16e envoi simultané (SQLite fichier :
+  5 + 10 connexions), l'attente d'une connexion bloquait la boucle, donc tout le site, 30 s, puis 500 ; les
+  envois bloqués ne finissaient jamais (fichiers partiels). Ce n'était pas un verrou SQLite. **Correction** :
+  deux sessions courtes, hors boucle (`run_in_threadpool`) : avant la réception (droits, ligne, reste du
+  quota), après (ligne relue, enregistrement) ; aucune connexion tenue pendant la réception. Réservoir épuisé
+  ou base verrouillée → 503 « réessayez » + Retry-After, fichier effacé. Quota R4 : toujours le verrou par
+  commande (un processus). **PostgreSQL** (lecture du code, non essayé) : réservoir 5 + 5, donc le même
+  blocage dès le 11e envoi avant correction ; après, idem SQLite (connexion rendue pendant la réception).
+- **U2 — plafond d'e-mails** (`tracking.py` : `notify`, `release_held` ; `main.py` : `schedule_mail(capped)`,
+  `release_mail`, tâche de fond « e-mails-en-attente » toutes les 60 s lancée au démarrage). Le plafond
+  `MAIL_LIMIT_PER_HOUR` ne vise plus que la confirmation de commande ; le gérant et le paiement reçu passent
+  toujours. Une confirmation retenue est « pending » (lisible dans l'historique admin, `email_status`), puis
+  « sent », envoyée dans l'ordre des événements après chaque confirmation et toutes les 60 s.
+  `ORDER_LIMIT_PER_HOUR` (20 par adresse IP) : une adresse ne prend que 20 % du plafond. La limite par boîte
+  (`ORDER_EMAIL_LIMIT_PER_HOUR`) ne joue que si l'envoi d'e-mails est actif. **Pièges** : sans `PUBLIC_URL`,
+  une confirmation retenue d'avant un redémarrage part avec un lien relatif tant qu'aucune requête n'a eu
+  lieu ; front : l'état « pending » n'a pas de libellé dédié (hors périmètre).
+- **U3 — STL binaire** (`files.py`, `ContentCheck.finish`) : accepté si taille ≥ 134, (taille − 84) multiple
+  de 50 et au moins un octet nul, quel que soit le compteur de triangles. Un texte quelconque n'a pas d'octet
+  nul : refusé même à une taille cohérente. **Hypothèse** : un vrai STL binaire contient toujours un octet nul
+  (attributs à 0, coordonnées nulles) ; un STL sans aucun serait refusé à tort.
+- **U4** : T1 ci-dessus corrigée (.stl cité avec les autres formats).
+- **Non vérifié** : PostgreSQL, image Docker, serveur réel (uvicorn) sous 24 envois de 3 Mo, vrai SMTP.
 
 ## 4 decies. La pièce en 3D (1er décembre 2026, même branche, axe 9)
 
