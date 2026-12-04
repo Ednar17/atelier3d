@@ -15,7 +15,10 @@ from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Header, HTTPEx
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlalchemy.orm import Session, selectinload
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy.orm.exc import StaleDataError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
@@ -371,21 +374,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ext = extension(name)
         if ext is None:
             raise OrderError("Format refusé : STL, STEP, 3MF ou OBJ.", "name")
+        # Aucune connexion à la base n'est tenue pendant la réception du fichier, et la base n'est jamais
+        # interrogée sur la boucle : avant, chaque envoi gardait sa session ouverte pendant toute la
+        # réception ; au-delà de la taille du réservoir de connexions, l'envoi suivant attendait une
+        # connexion en bloquant la boucle, donc tout le site, et finissait en 500.
+        now = time.time()
         # Un envoi à la fois par commande : le reste du quota est lu après l'enregistrement du précédent.
         async with app.state.upload_locks.hold(order_id):
-            with session_factory() as session:
-                order = session.get(Order, order_id)
-                # Commande inconnue, jeton faux ou périmé : même réponse, rien à apprendre.
-                if not upload_allowed(order, x_upload_token, time.time()):
-                    raise HTTPException(403, "Envoi non autorisé.")
-                lines = sorted(order.lines, key=lambda line: line.id)
-                if index >= len(lines):
-                    raise HTTPException(404, "Introuvable")
-                line = lines[index]
-                if line.type != "print" or line.file_key:
-                    raise HTTPException(409, "Cette ligne n'attend pas de fichier.")
-                # Quota par commande : une seule commande ne peut pas remplir le disque à coups de lignes.
-                left = order_upload_max - sum(other.file_size for other in lines)
+            try:
+                left = await run_in_threadpool(upload_room, order_id, index, x_upload_token, now)
                 try:
                     key, size = await files.save(request.stream(), ext, limit=max(left, 0))
                 except TooLarge:
@@ -396,18 +393,51 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     log.error("envoi refusé : moins de %s Mo libres sur le disque des fichiers", settings.min_free_disk_mb)
                     raise HTTPException(507, "Envoi momentanément impossible : l'atelier vous demandera le fichier.") from None
                 try:
-                    line.file_key, line.file_name, line.file_size = key, clean_name(name), size
-                    if app.state.slicing.enabled:
-                        line.slice_status = "pending"
-                    close_uploads_if_complete(order)
-                    line_id = line.id
-                    session.commit()
+                    line_id = await run_in_threadpool(record_upload, order_id, index, x_upload_token, now,
+                                                      key, clean_name(name), size)
                 except BaseException:
-                    session.rollback()
                     files.delete(key)      # pas de fichier orphelin si l'enregistrement échoue
                     raise
+            except (PoolTimeout, OperationalError):
+                # Base saturée ou verrouillée un instant : refus propre, le client renvoie le fichier.
+                log.warning("envoi refusé : base momentanément indisponible (commande %s)", order_id[:8])
+                raise HTTPException(503, "Atelier très sollicité : réessayez l'envoi dans un instant.",
+                                    headers={"Retry-After": "5"}) from None
         log.info("fichier reçu pour la commande %s (%d octets)", order_id[:8], size)
         app.state.slicing.submit(line_id)          # tranché en tâche de fond : la réponse n'attend pas
+
+    def waiting_line(session: Session, order_id: str, index: int, token: str, now: float):
+        """La ligne qui attend ce fichier, et le reste du quota de la commande ; sinon l'erreur à renvoyer."""
+        order = session.get(Order, order_id)
+        # Commande inconnue, jeton faux ou périmé : même réponse, rien à apprendre.
+        if not upload_allowed(order, token, now):
+            raise HTTPException(403, "Envoi non autorisé.")
+        lines = sorted(order.lines, key=lambda line: line.id)
+        if index >= len(lines):
+            raise HTTPException(404, "Introuvable")
+        line = lines[index]
+        if line.type != "print" or line.file_key:
+            raise HTTPException(409, "Cette ligne n'attend pas de fichier.")
+        # Quota par commande : une seule commande ne peut pas remplir le disque à coups de lignes.
+        return order, line, order_upload_max - sum(other.file_size for other in lines)
+
+    def upload_room(order_id: str, index: int, token: str, now: float) -> int:
+        """Avant la réception (session courte, hors boucle) : envoi permis ? Reste du quota."""
+        with session_factory() as session:
+            return waiting_line(session, order_id, index, token, now)[2]
+
+    def record_upload(order_id: str, index: int, token: str, now: float, key: str, name: str, size: int) -> int:
+        """Après la réception (session courte, hors boucle) : la ligne est relue, puis le fichier enregistré.
+        Toute erreur annule la transaction (fermeture de la session sans validation)."""
+        with session_factory() as session:
+            order, line, _ = waiting_line(session, order_id, index, token, now)
+            line.file_key, line.file_name, line.file_size = key, name, size
+            if app.state.slicing.enabled:
+                line.slice_status = "pending"
+            close_uploads_if_complete(order)
+            line_id = line.id
+            session.commit()
+            return line_id
 
     # Avant la route « attrape-tout » ci-dessous, sinon /api/admin/* répondrait toujours 404.
     api.include_router(build_admin_router(
