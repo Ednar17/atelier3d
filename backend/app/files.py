@@ -58,7 +58,7 @@ def _utf16_text(head: bytes) -> bool:
     de triangles (octets 80 à 83) et ses coordonnées donnent des caractères de contrôle (U+0000…)."""
     for encoding in ("utf-16-le", "utf-16-be"):
         text = head[:len(head) // 2 * 2].decode(encoding, errors="replace").lstrip("﻿")
-        if all(char.isprintable() or char in "\r\n\t" for char in text):
+        if all(char.isprintable() or char.isspace() for char in text):
             return True
     return False
 
