@@ -373,8 +373,11 @@ Suite de l'audit de l'itération 1 (`audit-code-2`, M1 à M3) et de la revue rap
   « à rembourser ». **Piège** : pour une commande payée en ligne AVANT la mise à niveau (colonne vide), un rejeu
   de la notification laisse une erreur de trop (les deux cas sont indiscernables en base ; jamais un encaissement muet).
 - **Lancement (S3)** : `python -m app [--host] [--port]` depuis `backend/` (`app/__main__.py`), toujours
-  `proxy_headers=False`. Le garde-fou `test_lancement.py` retrouve toute commande uvicorn des fichiers suivis
-  (`git ls-files`) et l'interprète par uvicorn ; il lit TRUST_PROXY dans le Dockerfile (ENV/ARG, continuations,
+  `proxy_headers=False`. Le garde-fou `test_lancement.py` retrouve dans les fichiers suivis (`git ls-files`) toute
+  commande `uvicorn …` dont les arguments commencent par une option ou une cible et contiennent une cible
+  `module:objet` (options avant ou après), les tableaux `'uvicorn', …` des scripts Node, et tout appel
+  `uvicorn.run(…)` / `uvicorn.Config(…)` qui ne passe pas `proxy_headers=False` ; il interprète les commandes par
+  uvicorn. Non vus : gunicorn, hypercorn, `docker run -e`, `env_file:`, un `Dockerfile.*` (revue Fable 2, n° 2) ; il lit TRUST_PROXY dans le Dockerfile (ENV/ARG, continuations,
   forme ancienne) et les fichiers compose (`${…:-…}`) comme Docker. **Piège** : `docker-compose.https.yml`
   est le seul fichier où TRUST_PROXY=1 est attendu ; la lecture des compose est un motif, pas un analyseur YAML.
 - **Journal (S4)** : échec de connexion admin « depuis <client> (par le proxy <proxy>) » avec TRUST_PROXY=1

@@ -71,13 +71,17 @@ def trusted(value: str | None) -> bool:
 
 
 # ── Commandes de lancement d'uvicorn ────────────────────────────────────────
-SHELL = re.compile(r"\buvicorn\s+(?=[\w.]+:\w)((?:[^\n\\]|\\\n)*)")
+# Toute occurrence de « uvicorn » suivie d'un espace : c'est une commande si ce qui suit commence par une
+# option ou une cible `module:objet` et contient une cible, quelle que soit la place des options.
+SHELL = re.compile(r"\buvicorn\s+((?:[^\n\\]|\\\n)*)")
+TARGET = re.compile(r"^[\w.]+:\w+$")
+CALL = re.compile(r"\buvicorn\.(?:run|Config)\s*\(")         # lancement depuis Python
 NODE = re.compile(r"""['"]uvicorn['"]\s*,(.*?)\]""", re.S)
 
 
 def shell_args(rest: str) -> list[str]:
     """Arguments d'une commande écrite en texte (shell, Dockerfile, doc), jusqu'à la fin de la commande."""
-    rest = re.split(r"[`\"'|;#()]|&&|\s{3,}", rest.replace("\\\n", " "))[0]
+    rest = re.split(r"[`\"'|;#()]|&&", rest.replace("\\\n", " "))[0]
     return shlex.split(substitute(rest, {"PORT": "8000"}))
 
 
@@ -93,7 +97,23 @@ def commands(texts: dict[str, str]) -> dict[str, list[str]]:
     for name, text in texts.items():
         for pattern, parse in ((SHELL, shell_args), (NODE, node_args)):
             for match in pattern.finditer(text):
-                found[f"{name}:{text.count(chr(10), 0, match.start()) + 1}"] = parse(match.group(1))
+                args = parse(match.group(1))
+                if pattern is NODE or (args and (args[0].startswith("-") or TARGET.match(args[0]))
+                                       and any(TARGET.match(a) for a in args)):
+                    found[f"{name}:{text.count(chr(10), 0, match.start()) + 1}"] = args
+    return found
+
+
+def calls(texts: dict[str, str]) -> dict[str, str]:
+    """Chaque appel uvicorn.run(…) ou uvicorn.Config(…) : « fichier:ligne » → texte de ses arguments."""
+    found = {}
+    for name, text in texts.items():
+        for match in CALL.finditer(text):
+            depth, end = 1, match.end()
+            while depth and end < len(text):
+                depth += {"(": 1, ")": -1}.get(text[end], 0)
+                end += 1
+            found[f"{name}:{text.count(chr(10), 0, match.start()) + 1}"] = text[match.end():end]
     return found
 
 
@@ -108,6 +128,8 @@ def unprotected(texts: dict[str, str]) -> list[str]:
             continue
         if params["proxy_headers"] is not False:
             bad.append(where)
+    bad += [f"{where} (sans proxy_headers=False)" for where, args in calls(texts).items()
+            if not re.search(r"\bproxy_headers\s*=\s*False\b", args)]
     return bad
 
 
