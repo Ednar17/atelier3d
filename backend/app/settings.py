@@ -35,6 +35,11 @@ class Settings:
     order_upload_max_mb: float = 300
     min_free_disk_mb: float = 2048
     unpaid_retention_days: int = 30
+    # Contre l'usage du site pour inonder une boîte : confirmations par heure vers une même adresse
+    # (au-delà, commande refusée en 429), et plafond global d'e-mails par heure (au-delà, la commande
+    # est acceptée mais l'e-mail ne part pas, erreur journalisée). Voir .env.example.
+    order_email_limit_per_hour: int = 5
+    mail_limit_per_hour: int = 100
     # E-mails au client (confirmation, changements d'état). Sans hôte ni expéditeur : désactivés.
     smtp_host: str = ""
     smtp_port: int = 587
@@ -77,6 +82,8 @@ def load_settings() -> Settings:
         order_upload_max_mb=float(env.get("ORDER_UPLOAD_MAX_MB", defaults.order_upload_max_mb)),
         min_free_disk_mb=float(env.get("MIN_FREE_DISK_MB", defaults.min_free_disk_mb)),
         unpaid_retention_days=int(env.get("UNPAID_RETENTION_DAYS", defaults.unpaid_retention_days)),
+        order_email_limit_per_hour=int(env.get("ORDER_EMAIL_LIMIT_PER_HOUR", defaults.order_email_limit_per_hour)),
+        mail_limit_per_hour=int(env.get("MAIL_LIMIT_PER_HOUR", defaults.mail_limit_per_hour)),
         smtp_host=env.get("SMTP_HOST", "").strip(),
         smtp_port=int(env.get("SMTP_PORT", defaults.smtp_port)),
         smtp_user=env.get("SMTP_USER", "").strip(),
