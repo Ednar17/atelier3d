@@ -244,3 +244,57 @@ def test_pas_de_purge_sans_paiement_en_ligne_ou_si_desactivee(product_item, monk
         place(client, product_item)
         assert exists(client, placed["id"])                          # règlement hors ligne : on attend
         monkeypatch.undo()
+
+
+def opened(client, order_id, days_ago):
+    """La page de paiement a été ouverte il y a `days_ago` jours."""
+    with Session(client.app.state.engine) as s:
+        s.get(Order, order_id).payment_open_since = int(time.time() - days_ago * 86400)
+        s.commit()
+
+
+def test_la_protection_du_paiement_ouvert_a_une_echeance(product_item, monkeypatch, caplog):
+    """Une session de paiement vit au plus 24 h chez le prestataire ; un paiement différé (prélèvement,
+    virement) peut encore être confirmé des jours après. Passé 21 jours, plus rien ne peut arriver :
+    la commande redevient purgeable. Un paiement qui arriverait quand même reste tracé (« à rembourser »)."""
+    client = make_client(payment_provider="simulation", unpaid_retention_days=30)
+    expired, waiting = place(client, product_item), place(client, product_item)
+    url = pay(client, expired).json()["url"]
+    pay(client, waiting)
+    for placed in (expired, waiting):
+        age(client, placed["id"], 40)
+    opened(client, expired["id"], 22)
+    opened(client, waiting["id"], 20)
+    purge_now(client, product_item, monkeypatch)
+    assert not exists(client, expired["id"])
+    assert exists(client, waiting["id"])
+    caplog.clear()
+    assert client.get(url, follow_redirects=False).status_code == 303     # l'argent arrive malgré tout
+    reference = url.rsplit("/", 1)[-1]
+    errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert any(reference in e and str(expired["totalCents"]) in e and "rembourser" in e for e in errors), errors
+
+
+def test_une_page_de_paiement_ouverte_pendant_la_purge_sauve_la_commande(product_item, monkeypatch, tmp_path):
+    """La purge recontrôle sa condition au moment d'effacer : un client qui ouvre sa page de paiement entre
+    la sélection et l'effacement garde sa commande."""
+    import app.main
+
+    client = make_client(payment_provider="simulation", unpaid_retention_days=30,
+                         database_url=f"sqlite:///{(tmp_path / 'purge.db').as_posix()}")
+    placed = place(client, product_item)
+    age(client, placed["id"], 40)
+    select_stale = app.main.unpaid_to_purge
+
+    def selected_then_opened(*args, **kwargs):
+        stale = select_stale(*args, **kwargs)
+        assert [o.id for o in stale] == [placed["id"]]
+        with Session(client.app.state.engine) as s:                  # un autre client, une autre connexion
+            order = s.get(Order, placed["id"])
+            order.payment_ref, order.payment_open_since = "cs_test_ouverte", int(time.time())
+            s.commit()
+        return stale
+
+    monkeypatch.setattr(app.main, "unpaid_to_purge", selected_then_opened)
+    purge_now(client, product_item, monkeypatch)
+    assert exists(client, placed["id"])
