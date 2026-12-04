@@ -51,8 +51,11 @@ def _slicing_check(payment: str, slicing: bool) -> Check:
         detail = ("Paiement en ligne actif sans trancheur : les pièces sur mesure ne sont pas payables en ligne, "
                   "l'atelier confirme leur prix (SLICER_URL du fichier .env).")
     else:
-        detail = "Paiement hors ligne : l'atelier confirme le prix des pièces sur mesure."
-    return Check("tranchage", "Prix des pièces sur mesure vérifié avant paiement en ligne", slicing or not payment, detail)
+        detail = ("Sans objet : paiement hors ligne, aucun prix n'est vérifié par le serveur ; l'atelier confirme "
+                  "le prix des pièces sur mesure avec le client.")
+    # Le libellé dit la règle tenue (rien n'est encaissé en ligne sur un prix non vérifié), pas « prix vérifié ».
+    return Check("tranchage", "Pièces sur mesure : rien d'encaissé en ligne sans prix vérifié par le trancheur",
+                 slicing or not payment, detail)
 
 
 def checklist(session: Session, *, provisional: bool, https: bool, mail: bool, payment: str,

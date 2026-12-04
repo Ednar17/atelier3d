@@ -347,15 +347,41 @@ Suite de l'audit de l'itération 0. Tests d'abord (un commit rouge puis un commi
   défaut) et réécrivait l'adresse du client, donc toutes les limites tombaient. Désormais `--no-proxy-headers`
   partout (Dockerfile, `run-server.mjs`, `server.mjs`), l'image ne pose plus `TRUST_PROXY=1` ; avec
   `TRUST_PROXY=1` l'application lit seule la dernière adresse et le protocole (`security.py`). Garde-fou :
-  `tests/unit/test_lancement.py` relit chaque commande de lancement. **Piège** : tout nouveau mode de
-  lancement doit y être ajouté ; un déploiement derrière un répartiteur doit poser `TRUST_PROXY=1` lui-même.
-- **Purge** : jamais une commande avec `payment_ref` (page de paiement ouverte). **settle** : argent reçu pour
+  `tests/unit/test_lancement.py` relit chaque commande de lancement (depuis le 4/12 : retrouvée par
+  `git ls-files`, voir 4 terdecies). **Piège** : un déploiement derrière un répartiteur doit poser `TRUST_PROXY=1` lui-même.
+- **Purge** : jamais une commande avec `payment_ref` (page de paiement ouverte ; échéance de 21 jours depuis, 4 terdecies). **settle** : argent reçu pour
   une commande introuvable, annulée ou payée par une autre session → `log.error` avec référence et montant.
   À faire : une alerte « paiement à rembourser » visible du gérant dans l'administration.
 - **Quota par commande** : un envoi à la fois par commande (`KeyedLock`, `files.py`), test déterministe.
   Non couvert : réserve de disque sous envois simultanés de commandes différentes ; plusieurs instances.
 - **Non vérifié** : image Docker réelle, scénarios Gherkin et Playwright (pas de navigateur). Pas de scénario
   Gherkin pour « pièce sur mesure non payable sans trancheur » : le serveur e2e tourne avec un trancheur.
+
+## 4 terdecies. Échéance de la purge, double encaissement, lancement à la main (4 décembre 2026, même branche)
+
+Suite de l'audit de l'itération 1 (`audit-code-2`, M1 à M3) et de la revue rapide. Tests d'abord.
+
+- **Purge (S1)** : une page de paiement ouverte protège la commande 21 jours (`PAYMENT_HOLD_SECONDS`,
+  `orders.py`) : session Stripe de 24 h au plus + paiements différés (SEPA, virement) confirmés jusqu'à deux
+  à trois semaines plus tard. Colonne `orders.payment_open_since` (heure d'ouverture, via `ADDED_COLUMNS`) ;
+  à la mise à niveau, une commande en attente déjà ouverte est protégée à partir de la mise à niveau. La purge
+  recontrôle chaque commande au moment d'effacer (`still_purgeable` : UPDATE conditionnel qui prend le verrou
+  de la ligne). Un paiement arrivé après l'échéance reste journalisé « à rembourser ».
+- **Double encaissement (S2)** : le paiement en ligne appliqué remet `payment_open_since` à 0 ; un rejeu n'est
+  muet que dans ce cas. Commande marquée « payée » à la main page ouverte, puis paiement en ligne : « à rembourser ».
+- **Lancement (S3)** : `python -m app [--host] [--port]` depuis `backend/` (`app/__main__.py`), toujours
+  `proxy_headers=False`. Le garde-fou `test_lancement.py` retrouve toute commande uvicorn des fichiers suivis
+  (`git ls-files`) et l'interprète par uvicorn ; il lit TRUST_PROXY dans le Dockerfile (ENV/ARG, continuations,
+  forme ancienne) et les fichiers compose (`${…:-…}`) comme Docker. **Piège** : `docker-compose.https.yml`
+  est le seul fichier où TRUST_PROXY=1 est attendu ; la lecture des compose est un motif, pas un analyseur YAML.
+- **Journal (S4)** : échec de connexion admin « depuis <client> (par le proxy <proxy>) » avec TRUST_PROXY=1
+  (`client_address`, `security.py`, partagée avec le limiteur).
+- **Docs (S5)** : README, LISEZMOI, REVUE, DEVELOPPEMENT ; point « tranchage » renommé (« rien d'encaissé en
+  ligne sans prix vérifié ») et « Sans objet » en paiement hors ligne.
+- **S6** : jeton admin arrondi à la seconde supérieure (`admin_auth.py`), test à horloge fixée.
+- **Non fait** : bouton « Payer » encore proposé par le front quand le paiement est retenu (409 affiché) ;
+  alerte « à rembourser » dans l'administration ; cookie `Secure` quand TRUST_PROXY est oublié derrière HTTPS ;
+  `event.order_id` absent dans settle (TypeError, revue n° 7). **Non vérifié** : image Docker, Caddy, front.
 
 ## 4 decies. La pièce en 3D (1er décembre 2026, même branche, axe 9)
 

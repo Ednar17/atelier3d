@@ -68,7 +68,9 @@ def test_https_derriere_le_proxy_ou_adresse_publique():
 
 
 def test_paiement_en_ligne_sans_trancheur_signale(admin):
-    assert items(admin)["tranchage"]["ok"] is True                    # paiement hors ligne : rien à signaler
+    offline = items(admin)["tranchage"]                                # paiement hors ligne : rien à signaler
+    assert offline["ok"] is True and offline["detail"].startswith("Sans objet") and "aucun prix" in offline["detail"]
+    assert "sans prix vérifié" in offline["label"]                    # ne se lit pas « prix vérifié »
     admin.app.state.payments = type("P", (), {"name": "stripe"})()
     check = items(admin)["tranchage"]
     assert check["ok"] is False and "Paiement en ligne actif sans trancheur" in check["detail"]

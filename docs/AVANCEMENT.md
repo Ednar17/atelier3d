@@ -86,9 +86,9 @@ Les tests Docker (`npm run test:docker`) n'ont pas pu être lancés (moteur Dock
 | Faille | Statut |
 |---|---|
 | Payer une pièce au prix déclaré par le navigateur (mesures falsifiables) | Corrigée (4/12) : paiement en ligne seulement quand CHAQUE pièce a son prix ferme, trancheur ou pas (sans trancheur : l'atelier confirme le prix, règlement hors ligne) ; jamais si « prix à confirmer » ; la liste de mise en ligne signale le paiement actif sans trancheur |
-| Remplir le disque avec des commandes jamais payées | Corrigée : quota par commande (tenu aussi sous envois simultanés, 4/12), réserve de place libre, commandes impayées effacées après 30 jours (paiement en ligne actif seulement, jamais avec une page de paiement ouverte) |
-| Échapper aux limites en changeant X-Forwarded-For | Corrigée (4/12) : uvicorn ne croit jamais ces en-têtes ; l'application seulement avec TRUST_PROXY=1 |
-| Paiement reçu pour une commande effacée ou annulée | Corrigée (4/12) : erreur journalisée (référence, montant, « à rembourser ») ; alerte dans l'administration à faire |
+| Remplir le disque avec des commandes jamais payées | Corrigée : quota par commande (tenu aussi sous envois simultanés, 4/12), réserve de place libre, commandes impayées effacées après 30 jours (paiement en ligne actif seulement ; une page de paiement ouverte protège 21 jours, recontrôlé au moment d'effacer) |
+| Échapper aux limites en changeant X-Forwarded-For | Corrigée (4/12) : uvicorn ne croit jamais ces en-têtes (lancement à la main : `python -m app`) ; l'application seulement avec TRUST_PROXY=1 ; garde-fou sur toutes les commandes des fichiers suivis |
+| Paiement reçu pour une commande effacée ou annulée | Corrigée (4/12) : erreur journalisée (référence, montant, « à rembourser »), y compris un deuxième encaissement après « payée » à la main ; alerte dans l'administration à faire |
 | Réserve de disque franchie par des envois simultanés de commandes différentes | Ouverte (faible) : contrôle au début de chaque envoi seulement |
 | Verrou d'envoi et limites de débit en mémoire | Ouverte : valables pour une seule instance |
 | E-mails de confirmation vers n'importe quelle adresse | Ouverte (moyenne) |

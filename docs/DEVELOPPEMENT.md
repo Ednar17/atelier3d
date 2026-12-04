@@ -118,7 +118,7 @@ Le déploiement est **manuel** : onglet *Actions* → *CI/CD* → *Run workflow*
 Le job se connecte au serveur, récupère l'image qui vient d'être publiée et relance le site
 (`docker compose pull web && docker compose up -d`). Sur le serveur, `.env` contient
 `POSTGRES_PASSWORD`, `ADMIN_PASSWORD_HASH` et, derrière un proxy HTTPS, `ALLOWED_HOSTS` et
-`TRUST_PROXY=1` (à ajouter dans `docker-compose.yml`). Ajoutez des approbateurs à
+`TRUST_PROXY=1` (relayé par `docker-compose.yml` ; avec le proxy Caddy, `docker-compose.https.yml` le pose déjà). Ajoutez des approbateurs à
 l'environnement « production » pour qu'une personne valide chaque mise en production.
 
 ### Tickets de cas d'usage

@@ -74,7 +74,10 @@ Ajoutez ces lignes au fichier `.env` de ce dossier, puis relancez `docker compos
   `PUBLIC_URL` (l'adresse de votre site, pour les liens de suivi).
 - **Paiement par carte (Stripe)** : `STRIPE_SECRET_KEY` et `STRIPE_WEBHOOK_SECRET`, pris dans votre
   compte Stripe ; déclarez chez Stripe l'adresse `https://VOTRE-DOMAINE/api/payments/webhook`.
-  Commencez par les clés de test et une commande d'essai.
+  Commencez par les clés de test et une commande d'essai. Une **pièce sur mesure** n'est payable en
+  ligne que si le service de tranchage (`SLICER_URL`) a vérifié son prix : sans lui, seuls les produits
+  du catalogue se paient en ligne, et vous confirmez le prix des pièces sur mesure avec le client
+  (règlement hors ligne). L'onglet **Mise en ligne** le signale.
 
 Sans ces lignes, le site fonctionne : pas d'e-mail, et les commandes se règlent hors ligne.
 TVA, frais d'envoi et coordonnées pour les factures se règlent dans l'administration, onglet **Vente**.
