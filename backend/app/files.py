@@ -8,12 +8,14 @@ commande enregistrée, pour que l'atelier ait la pièce à imprimer. Règles :
   protégée de l'administration ;
 - un fichier trop gros est refusé pendant la réception, et le morceau déjà écrit est effacé.
 """
+import asyncio
 import logging
 import os
 import re
 import shutil
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 log = logging.getLogger("atelier3d.files")
@@ -40,6 +42,35 @@ def extension(name: str) -> str | None:
 def clean_name(name: str) -> str:
     """Nom proposé au téléchargement : sans chemin ni caractère spécial, longueur bornée."""
     return _UNSAFE.sub("_", name).strip(" .")[-120:] or "piece"
+
+
+class KeyedLock:
+    """Un verrou par clé (ici : la commande), oublié dès que personne ne le tient ni ne l'attend.
+    Les envois d'une même commande passent l'un après l'autre : chacun lit le reste du quota après
+    l'enregistrement du précédent. Valable pour un processus (une instance, comme la limite de débit)."""
+
+    def __init__(self):
+        self._locks: dict[str, tuple[asyncio.Lock, int]] = {}
+
+    def waiting(self, key: str) -> bool:
+        """Vrai si quelqu'un attend son tour pour cette clé (pour les tests)."""
+        entry = self._locks.get(key)
+        return entry is not None and entry[1] > 1
+
+    @asynccontextmanager
+    async def hold(self, key: str):
+        lock, users = self._locks.get(key, (None, 0))
+        lock = lock or asyncio.Lock()
+        self._locks[key] = (lock, users + 1)
+        try:
+            async with lock:
+                yield
+        finally:
+            lock, users = self._locks[key]
+            if users == 1:
+                del self._locks[key]
+            else:
+                self._locks[key] = (lock, users - 1)
 
 
 class FileStore:

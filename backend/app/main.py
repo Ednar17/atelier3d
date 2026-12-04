@@ -24,7 +24,7 @@ from starlette.staticfiles import StaticFiles
 from .admin import build_admin_router
 from .catalog import Catalog, CatalogCache
 from .db import init_db, make_engine
-from .files import DiskFull, FileStore, TooLarge, clean_name, extension
+from .files import DiskFull, FileStore, KeyedLock, TooLarge, clean_name, extension
 from .mailer import Mailer
 from .payments import PaymentError, PaymentEvent, SimulatedProvider, make_provider
 from .models import Order
@@ -75,6 +75,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     files = FileStore(settings.upload_dir, upload_max, int(settings.min_free_disk_mb * 1024 * 1024))
     order_upload_max = int(settings.order_upload_max_mb * 1024 * 1024)
     app.state.files = files
+    app.state.upload_locks = KeyedLock()       # un envoi à la fois par commande : le quota tient
     app.state.mailer = Mailer(settings)
     # Prestataire de paiement (None : paiement en ligne désactivé, règlement hors ligne).
     app.state.payments = make_provider(settings.payment_provider, settings.stripe_secret_key, settings.stripe_webhook_secret)
@@ -346,37 +347,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ext = extension(name)
         if ext is None:
             raise OrderError("Format refusé : STL, STEP, 3MF ou OBJ.", "name")
-        with session_factory() as session:
-            order = session.get(Order, order_id)
-            # Commande inconnue, jeton faux ou périmé : même réponse, rien à apprendre.
-            if not upload_allowed(order, x_upload_token, time.time()):
-                raise HTTPException(403, "Envoi non autorisé.")
-            lines = sorted(order.lines, key=lambda line: line.id)
-            if index >= len(lines):
-                raise HTTPException(404, "Introuvable")
-            line = lines[index]
-            if line.type != "print" or line.file_key:
-                raise HTTPException(409, "Cette ligne n'attend pas de fichier.")
-            # Quota par commande : une seule commande ne peut pas remplir le disque à coups de lignes.
-            left = order_upload_max - sum(other.file_size for other in lines)
-            try:
-                key, size = await files.save(request.stream(), ext, limit=max(left, 0))
-            except TooLarge:
-                raise HTTPException(413, "Fichier trop volumineux.") from None
-            except DiskFull:
-                log.error("envoi refusé : moins de %s Mo libres sur le disque des fichiers", settings.min_free_disk_mb)
-                raise HTTPException(507, "Envoi momentanément impossible : l'atelier vous demandera le fichier.") from None
-            try:
-                line.file_key, line.file_name, line.file_size = key, clean_name(name), size
-                if app.state.slicing.enabled:
-                    line.slice_status = "pending"
-                close_uploads_if_complete(order)
-                line_id = line.id
-                session.commit()
-            except BaseException:
-                session.rollback()
-                files.delete(key)      # pas de fichier orphelin si l'enregistrement échoue
-                raise
+        # Un envoi à la fois par commande : le reste du quota est lu après l'enregistrement du précédent.
+        async with app.state.upload_locks.hold(order_id):
+            with session_factory() as session:
+                order = session.get(Order, order_id)
+                # Commande inconnue, jeton faux ou périmé : même réponse, rien à apprendre.
+                if not upload_allowed(order, x_upload_token, time.time()):
+                    raise HTTPException(403, "Envoi non autorisé.")
+                lines = sorted(order.lines, key=lambda line: line.id)
+                if index >= len(lines):
+                    raise HTTPException(404, "Introuvable")
+                line = lines[index]
+                if line.type != "print" or line.file_key:
+                    raise HTTPException(409, "Cette ligne n'attend pas de fichier.")
+                # Quota par commande : une seule commande ne peut pas remplir le disque à coups de lignes.
+                left = order_upload_max - sum(other.file_size for other in lines)
+                try:
+                    key, size = await files.save(request.stream(), ext, limit=max(left, 0))
+                except TooLarge:
+                    raise HTTPException(413, "Fichier trop volumineux.") from None
+                except DiskFull:
+                    log.error("envoi refusé : moins de %s Mo libres sur le disque des fichiers", settings.min_free_disk_mb)
+                    raise HTTPException(507, "Envoi momentanément impossible : l'atelier vous demandera le fichier.") from None
+                try:
+                    line.file_key, line.file_name, line.file_size = key, clean_name(name), size
+                    if app.state.slicing.enabled:
+                        line.slice_status = "pending"
+                    close_uploads_if_complete(order)
+                    line_id = line.id
+                    session.commit()
+                except BaseException:
+                    session.rollback()
+                    files.delete(key)      # pas de fichier orphelin si l'enregistrement échoue
+                    raise
         log.info("fichier reçu pour la commande %s (%d octets)", order_id[:8], size)
         app.state.slicing.submit(line_id)          # tranché en tâche de fond : la réponse n'attend pas
 
