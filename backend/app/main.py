@@ -89,7 +89,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.slicing.resume()
     if isinstance(app.state.payments, SimulatedProvider):
         log.warning("PAIEMENT SIMULÉ ACTIF : réservé aux tests, ne jamais l'utiliser en production.")
-    if settings.public_url.startswith("https://") and not settings.trust_proxy:
+    if settings.public_https and not settings.trust_proxy:
         log.warning("PUBLIC_URL est en https mais le proxy n'est pas déclaré (TRUST_PROXY=1 absent) : ni HSTS ni "
                     "adresse réelle des visiteurs ; le cookie d'administration reste « Secure ».")
 

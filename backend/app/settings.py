@@ -14,6 +14,11 @@ class Settings:
     # À activer uniquement derrière un répartiteur de charge qui pose X-Forwarded-*.
     trust_proxy: bool = False
     allowed_hosts: tuple[str, ...] = ("localhost", "127.0.0.1", "testserver")
+
+    @property
+    def public_https(self) -> bool:
+        """Adresse publique déclarée en https (casse et espaces autour ignorés)."""
+        return self.public_url.strip().lower().startswith("https://")
     static_dir: Path | None = field(default=ROOT / "frontend" / "dist" / "frontend" / "browser")
     rate_limit_per_minute: int = 300
     order_limit_per_minute: int = 10

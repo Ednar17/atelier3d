@@ -14,7 +14,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from fastapi.responses import FileResponse
 from pydantic.alias_generators import to_camel
 from pydantic import Field, StrictBool, StrictInt, StrictStr, field_validator, model_validator
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from .account import AccountError, Credentials, change_credentials, check_login, current_credentials
@@ -455,11 +455,14 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
     # Une suppression n'a pas de corps JSON : session + contrôle de l'origine suffisent.
     deletes = [Depends(require_admin), Depends(same_origin)]
 
+    def secure_cookie(request: Request) -> bool:
+        return is_https(request) or settings.public_https
+
     def open_session(request: Request, response: Response, password_hash: str) -> None:
         lifetime = int(settings.admin_session_hours * 3600)
         response.set_cookie(COOKIE, sessions.issue(password_hash, lifetime), max_age=lifetime, path="/api/admin",
                             httponly=True, samesite="strict",
-                            secure=is_https(request) or settings.public_url.startswith("https://"))
+                            secure=secure_cookie(request))
 
     # ── Session ──
     @router.post("/login", status_code=204, dependencies=[Depends(login_limit), *write_guards])
@@ -476,7 +479,7 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
     @router.post("/logout", status_code=204, dependencies=[Depends(same_origin)])
     def logout(request: Request, response: Response, account: Credentials = Depends(credentials)):
         sessions.revoke(request.cookies.get(COOKIE), account.password_hash)     # un jeton volé ne sert plus
-        response.delete_cookie(COOKIE, path="/api/admin", httponly=True, samesite="strict")
+        response.delete_cookie(COOKIE, path="/api/admin", httponly=True, samesite="strict", secure=secure_cookie(request))
 
     @router.get("/session", response_model=AccountOut)
     def session_status(account: Credentials = Depends(require_admin)):
@@ -560,7 +563,12 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
         order = session.get(Order, order_id)
         if order is None:
             raise HTTPException(404, "Introuvable")
-        if order.invoice_number is not None:      # rien n'est effacé : ni commande, ni facture, ni fichiers
+        # Verrou d'écriture pris par un UPDATE conditionnel, évalué au moment même (quel que soit le niveau
+        # d'isolation) : une facture validée depuis la lecture fait échouer la suppression, et une facture
+        # en cours d'émission attend la fin de celle-ci. Refus : rien n'est effacé (commande, facture, fichiers).
+        claimed = session.execute(update(Order).where(Order.id == order_id, Order.invoice_number.is_(None))
+                                  .values(note=Order.note).execution_options(synchronize_session=False))
+        if claimed.rowcount != 1:
             raise HTTPException(409, "Commande facturée : elle ne peut pas être supprimée, la suite des numéros "
                                      "de facture doit rester sans trou. Vous pouvez l'annuler.")
         keys = [line.file_key for line in order.lines if line.file_key]
@@ -614,8 +622,8 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
     # ── Mise en ligne : liste de contrôle calculée ──
     @router.get("/checklist", response_model=list[CheckOut])
     def get_checklist(request: Request, account: Credentials = Depends(require_admin), session: Session = Depends(get_session)):
-        https = is_https(request) or settings.public_url.startswith("https://")
-        proxy_missing = settings.public_url.startswith("https://") and not settings.trust_proxy
+        https = secure_cookie(request)
+        proxy_missing = settings.public_https and not settings.trust_proxy
         return [CheckOut(**vars(c)) for c in checklist(session, provisional=account.provisional, https=https,
                                                         proxy_missing=proxy_missing,
                                                         mail=mail_enabled(), payment=payment_provider(),
