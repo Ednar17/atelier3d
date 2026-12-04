@@ -5,7 +5,7 @@ import secrets
 from dataclasses import asdict
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session
 
 from .catalog import Catalog
@@ -152,13 +152,33 @@ def upload_allowed(order: Order | None, token: str, now: float) -> bool:
             and hmac.compare_digest(order.upload_token, _digest(token)))
 
 
-def unpaid_to_purge(session: Session, before: datetime) -> list[Order]:
+# Une page de paiement ouverte protège la commande de la purge pendant 21 jours : la session vit au plus
+# 24 h chez le prestataire (Stripe Checkout), mais un paiement différé (prélèvement SEPA, virement) peut
+# n'être confirmé que deux à trois semaines plus tard (async_payment_succeeded). Au-delà, plus rien ne
+# peut arriver par cette page ; un paiement qui arriverait quand même est journalisé « à rembourser ».
+PAYMENT_HOLD_SECONDS = 21 * 86400
+
+
+def _purgeable(before: datetime, now: float):
+    return and_(Order.status == "pending_payment", Order.created_at < before, Order.note == "",
+                or_(Order.payment_ref == "", Order.payment_open_since < int(now) - PAYMENT_HOLD_SECONDS))
+
+
+def unpaid_to_purge(session: Session, before: datetime, now: float) -> list[Order]:
     """Commandes jamais payées, plus anciennes que `before`, auxquelles le gérant n'a pas touché (aucune
     note) : elles ne servent qu'à occuper le disque. Celles qu'il a annotées restent, il les traite.
-    Celles dont le client a ouvert une page de paiement (payment_ref) restent aussi : l'argent peut
-    encore arriver (paiement différé), il ne doit jamais tomber sur une commande effacée."""
-    return list(session.scalars(select(Order).where(Order.status == "pending_payment", Order.created_at < before,
-                                                    Order.note == "", Order.payment_ref == "")))
+    Celles dont le client a ouvert une page de paiement depuis moins de PAYMENT_HOLD_SECONDS restent
+    aussi : l'argent peut encore arriver (paiement différé), il ne doit pas tomber sur une commande effacée."""
+    return list(session.scalars(select(Order).where(_purgeable(before, now))))
+
+
+def still_purgeable(session: Session, order: Order, before: datetime, now: float) -> bool:
+    """Recontrôle, au moment d'effacer, que la commande est toujours purgeable, en prenant le verrou
+    d'écriture sur sa ligne (UPDATE conditionnel) : une page de paiement ouverte depuis la sélection la
+    sauve, et une ouverture concurrente attend la fin de la purge (puis ne trouve plus la commande)."""
+    claimed = session.execute(update(Order).where(Order.id == order.id, _purgeable(before, now))
+                              .values(note=Order.note).execution_options(synchronize_session=False))
+    return claimed.rowcount == 1
 
 
 def payment_hold(order: Order, slicing: bool) -> str:

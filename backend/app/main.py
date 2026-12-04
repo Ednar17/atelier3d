@@ -29,7 +29,7 @@ from .mailer import Mailer
 from .payments import PaymentError, PaymentEvent, SimulatedProvider, make_provider
 from .models import Order
 from .orders import (OrderError, close_uploads_if_complete, create_order, estimate_print, open_uploads, payment_hold,
-                     quote_order, unpaid_to_purge, upload_allowed)
+                     quote_order, still_purgeable, unpaid_to_purge, upload_allowed)
 from .schemas import (MAX_LINES, ConfigOut, InvoiceOut, OrderCreated, OrderCreateRequest, OrderLineOut, OrderQuote,
                       OrderRequest, PageOut, Party, PayIn, PayOut, PhotoOut, PrintEstimate, PrintQuoteRequest, SaleOut,
                       SiteOut, TrackingEvent, TrackingOut, VatOut)
@@ -98,7 +98,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return
         last_purge[0] = now
         with session_factory() as session:
-            stale = unpaid_to_purge(session, datetime.fromtimestamp(now - days * 86400, UTC))
+            before = datetime.fromtimestamp(now - days * 86400, UTC)
+            stale = [order for order in unpaid_to_purge(session, before, now)
+                     if still_purgeable(session, order, before, now)]
             keys = [line.file_key for order in stale for line in order.lines if line.file_key]
             gcodes = [line.gcode_key for order in stale for line in order.lines if line.gcode_key]
             for order in stale:
@@ -275,7 +277,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except PaymentError as error:
             log.exception("paiement : création de la session impossible")
             raise HTTPException(502, "Paiement momentanément indisponible. Réessayez dans un instant.") from error
-        order.payment_ref = checkout.reference
+        order.payment_ref, order.payment_open_since = checkout.reference, int(time.time())
         session.commit()
         return PayOut(url=checkout.url)
 

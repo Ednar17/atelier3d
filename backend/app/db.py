@@ -1,4 +1,6 @@
 """Connexion à la base, création du schéma et données de départ."""
+import time
+
 from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -112,7 +114,15 @@ ADDED_COLUMNS = (
     ("order_lines", "engine_version", text("ALTER TABLE order_lines ADD COLUMN engine_version VARCHAR(120) NOT NULL DEFAULT ''")),
     ("order_lines", "gcode_key", text("ALTER TABLE order_lines ADD COLUMN gcode_key VARCHAR(64) NOT NULL DEFAULT ''")),
     ("order_lines", "file_size", text("ALTER TABLE order_lines ADD COLUMN file_size INTEGER NOT NULL DEFAULT 0")),
+    ("orders", "payment_open_since", text("ALTER TABLE orders ADD COLUMN payment_open_since INTEGER NOT NULL DEFAULT 0")),
 )
+# Valeur à donner aux lignes existantes quand la colonne vient d'être ajoutée (:now = heure de la mise à niveau).
+# Une commande en attente dont la page de paiement était déjà ouverte est protégée à partir de la mise à
+# niveau : la date d'ouverture n'était pas gardée, on ne la devine pas.
+ADDED_COLUMN_FILLS = {
+    "orders.payment_open_since": text("UPDATE orders SET payment_open_since = :now "
+                                      "WHERE status = 'pending_payment' AND payment_ref <> ''"),
+}
 ADDED_INDEXES = (
     text("CREATE INDEX IF NOT EXISTS ix_orders_created_at ON orders (created_at)"),
     text("CREATE INDEX IF NOT EXISTS ix_orders_tracking_token ON orders (tracking_token)"),
@@ -130,6 +140,8 @@ def upgrade_schema(engine: Engine) -> list[str]:
             if column not in existing:
                 connection.execute(statement)
                 done.append(f"{table}.{column}")
+                if f"{table}.{column}" in ADDED_COLUMN_FILLS:
+                    connection.execute(ADDED_COLUMN_FILLS[f"{table}.{column}"], {"now": int(time.time())})
         for statement in ADDED_INDEXES:
             connection.execute(statement)
     return done
