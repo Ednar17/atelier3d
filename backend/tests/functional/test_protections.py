@@ -321,3 +321,36 @@ def test_un_deuxieme_encaissement_n_est_jamais_pris_pour_un_rejeu(product_item, 
     assert len(errors) == 1 and reference in errors[0] and str(by_hand["totalCents"]) in errors[0], errors
     assert "rembourser" in errors[0]
     assert track(client, by_hand)["status"] == track(client, online)["status"] == "paid"
+
+
+def test_paye_a_la_main_avant_la_mise_a_niveau_puis_paiement_en_ligne_a_rembourser(tmp_path, caplog):
+    """Base de la version précédente : commande marquée « payée » à la main, page de paiement ouverte
+    (payment_ref posé). Après la mise à niveau, le paiement en ligne qui arrive n'a jamais été appliqué :
+    c'est un deuxième encaissement, pas un rejeu (rien ne le déduit de payment_open_since = 0)."""
+    from sqlalchemy import inspect, text
+
+    from app.db import make_engine
+    from app.models import Base
+
+    url = f"sqlite:///{(tmp_path / 'precedente.db').as_posix()}"
+    engine = make_engine(url)
+    Base.metadata.create_all(engine)
+    with engine.begin() as connection:                               # colonnes ajoutées depuis : retirées
+        for column, drop in (("payment_open_since", "ALTER TABLE orders DROP COLUMN payment_open_since"),
+                             ("payment_online_ref", "ALTER TABLE orders DROP COLUMN payment_online_ref")):
+            if column in {c["name"] for c in inspect(connection).get_columns("orders")}:
+                connection.execute(text(drop))
+    reference, order_id = "sim_" + "a" * 24, "0a1b2c3d-0000-4000-8000-000000000001"
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO orders (id, status, total_cents, currency, needs_review, created_at, payment_ref) "
+            "VALUES (:id, 'paid', 980, 'EUR', 0, '2026-11-01', :ref)"), {"id": order_id, "ref": reference})
+        connection.execute(text("INSERT INTO order_events (order_id, status, at, email_status) "
+                                "VALUES (:id, 'paid', '2026-11-02', 'sent')"), {"id": order_id})
+    engine.dispose()
+    client = make_client(payment_provider="simulation", database_url=url)    # mise à niveau au démarrage
+    client.app.state.payments.sessions[reference] = (order_id, 980, "/")
+    caplog.clear()
+    assert client.get(f"/api/payments/simulation/{reference}", follow_redirects=False).status_code == 303
+    errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert len(errors) == 1 and reference in errors[0] and "980" in errors[0] and "rembourser" in errors[0], errors
