@@ -46,7 +46,7 @@ Les tests Docker (`npm run test:docker`) n'ont pas pu être lancés (moteur Dock
 | Demande | Statut |
 |---|---|
 | Frais de livraison, TVA (HT / TVA / TTC) | Fait |
-| Facture à numérotation continue | Fait |
+| Facture à numérotation continue | Fait ; depuis le 4/12, une commande facturée ne se supprime plus (409, l'annuler reste possible) |
 | Paiement Stripe derrière une interface remplaçable, webhook signé | Fait (prestataire simulé) |
 | Paiement réel | **Aucun paiement réel n'a été vérifié** : aucune clé, aucun compte créé |
 
@@ -77,7 +77,7 @@ Les tests Docker (`npm run test:docker`) n'ont pas pu être lancés (moteur Dock
 | HTTPS par Caddy, activé par le nom de domaine (question dans l'installateur) | Fait — **non vérifié avec un vrai certificat** |
 | Sauvegardes nocturnes avec rotation, restauration | Fait — non vérifié en réel (Docker arrêté) |
 | Contrôles de santé, limites mémoire, journaux bornés | Fait |
-| Onglet « Mise en ligne » calculé sur l'état réel du site | Fait |
+| Onglet « Mise en ligne » calculé sur l'état réel du site | Fait ; signale PUBLIC_URL en https sans TRUST_PROXY (4/12) |
 | Migrations (Alembic) | Pas nécessaire à ce jour (seulement des ajouts) |
 | Job CI de déploiement | Prêt, sans cible |
 

@@ -486,6 +486,25 @@ Itération 5 de l'équipe (règles V1 à V3 de Leslie). Remplace, pour les erreu
   `test_les_confirmations_en_attente_partent_seules` échoue parfois (client0 envoyé deux fois, environ 1 fois
   sur 4 seul, déjà avant cette reprise, essai fait sur 5d3372b) : cause non recherchée.
 
+## 4 octodecies. Cookie Secure par PUBLIC_URL, commandes facturées protégées (4 décembre 2026, même branche)
+
+Itération 7, décisions de Sami (« Oui, les deux »).
+
+- **X1** : `PUBLIC_URL` en `https://` → cookie de session admin « Secure » quelle que soit la requête, même sans
+  `TRUST_PROXY` (`admin.open_session`). Sinon inchangé. Si `PUBLIC_URL` est en https sans `TRUST_PROXY=1` : point
+  « https » de la liste de mise en ligne en échec (« proxy non déclaré ») et avertissement au démarrage
+  (`main.create_app`). **Contrepartie** : avec une adresse publique en https, une connexion admin en http simple ne
+  garde pas de session. Les tests relisent la session avec `client.base_url = "https://testserver"`.
+- **X2** : une commande avec numéro de facture ne se supprime pas. Voies de suppression trouvées : route
+  `DELETE /api/admin/orders/{id}` (qui sert aussi à l'effacement des données d'un client) → 409 « Commande
+  facturée : … sans trou. Vous pouvez l'annuler. », rien effacé ; purge des impayées (`orders._purgeable`) →
+  `invoice_number IS NULL` exigé (garde-fou : une facture n'est posée qu'au passage à « payée »). Aucune autre
+  suppression de commande dans `backend/app` (la suppression du catalogue ne touche pas les commandes).
+  Annuler une commande facturée reste possible et garde la facture.
+- **Non fait** : facture d'avoir ; sort d'une demande d'effacement d'un client facturé (anonymisation) ; X4
+  (plafond global d'e-mails dépassable par des envois simultanés : contrôle `full` puis `allow` après l'envoi,
+  limite toujours telle quelle) ; front (le message du 409 n'a pas été vu dans l'interface).
+
 ## 4 septdecies. File d'attente des confirmations retirée (4 décembre 2026, même branche)
 
 Itération 6 (règle W1, décision de Leslie). **Remplace U2 (4 quindecies) et toute la section 4 sexdecies pour
