@@ -163,12 +163,14 @@ def payment_hold(order: Order, slicing: bool) -> str:
     """Raison de refuser le paiement en ligne pour l'instant ("" : rien ne s'y oppose).
 
     Le prix d'une pièce sur mesure est calculé d'après les mesures que le navigateur déclare : un
-    tricheur peut les fausser. Quand le tranchage est actif, on n'encaisse donc qu'une fois chaque pièce
-    tranchée par le serveur, et jamais une commande dont le prix ferme s'écarte de l'estimation : le
-    gérant la confirme d'abord avec le client."""
-    if order.price_to_confirm:
+    tricheur peut les fausser. On n'encaisse donc en ligne qu'une fois CHAQUE pièce tranchée par le
+    serveur, et jamais une commande dont le prix ferme s'écarte de l'estimation : le gérant la confirme
+    d'abord avec le client. Sans trancheur, aucune pièce ne peut être vérifiée : l'atelier confirme le
+    prix et le règlement se fait hors ligne. Les produits du catalogue ont un prix connu du serveur."""
+    unverified = not all(line.verified for line in order.lines if line.type == "print")
+    if order.price_to_confirm or (unverified and not slicing):
         return "L'atelier doit confirmer le prix de votre pièce : il vous contacte avant tout paiement."
-    if slicing and not all(line.verified for line in order.lines if line.type == "print"):
+    if unverified:
         return "Le prix de votre pièce est en cours de vérification : vous pourrez payer dans un instant, depuis votre page de suivi."
     return ""
 

@@ -607,7 +607,8 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
     def get_checklist(request: Request, account: Credentials = Depends(require_admin), session: Session = Depends(get_session)):
         https = is_https(request) or settings.public_url.startswith("https://")
         return [CheckOut(**vars(c)) for c in checklist(session, provisional=account.provisional, https=https,
-                                                        mail=mail_enabled(), payment=payment_provider())]
+                                                        mail=mail_enabled(), payment=payment_provider(),
+                                                        slicing=slicer_enabled())]
 
     # ── Vitrine : textes de l'atelier, réalisations ──
     def content_of(session: Session) -> dict[str, str]:
