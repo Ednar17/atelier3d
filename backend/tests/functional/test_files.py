@@ -317,6 +317,9 @@ REFUSES = [
     ("cube.stl", utf16_text("utf-16-le", b"\xff\xfe"), "STL"),
     ("cube.stl", utf16_text("utf-16-be", b"\xfe\xff", triangles=100), "STL"),   # plus long que le début examiné
     ("cube.stl", utf16_text("utf-16-le", triangles=100), "STL"),
+    # Texte français courant : espace insécable, espace fine, saut de page, séparateur de ligne.
+    ("cube.stl", ("Prix : 20 € « devis »\f " * 300).encode("utf-16-le")[:84 + 50 * 40], "STL"),
+    ("cube.stl", ("Prix : 20 € « devis »\f " * 300).encode("utf-16")[:84 + 50 * 40], "STL"),
     ("cube.stl", b"solid x\n\x00\x00\x07 suite binaire", "STL"),
     ("cube.step", b"HEADER;\nDATA;\nENDSEC;\n", "ISO-10303-21"),
     ("cube.obj", b"v 0 0 0\n\x00\x01\x02 binaire", "binaire"),
