@@ -1,5 +1,4 @@
 """Administration : authentification, droits, modification des tarifs et du catalogue."""
-import time
 
 import pytest
 from sqlalchemy import event
@@ -362,12 +361,20 @@ def test_une_panne_pendant_l_enregistrement_ne_laisse_rien(admin, monkeypatch):
     assert state["printer"]["timeFactor"] == 1.0
 
 
-def test_session_expiree_apres_la_duree_configuree():
-    client = admin_client(admin_session_hours=1 / 3600)             # une seconde
-    client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD})
-    assert client.get("/api/admin/session").status_code == 200
-    time.sleep(1.2)
-    assert client.get("/api/admin/session").status_code == 401
+def test_session_expiree_apres_la_duree_configuree(monkeypatch):
+    """Horloge du jeton fixée (aucune attente) : connexion à une fraction de seconde près de la seconde
+    suivante. La session vit au moins la durée configurée, et pas une seconde entière de plus."""
+    import types
+
+    import app.admin_auth
+
+    clock = [1_000_000.9]
+    monkeypatch.setattr(app.admin_auth, "time", types.SimpleNamespace(time=lambda: clock[0]))
+    client = admin_client(admin_session_hours=1)                     # une heure
+    assert client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD}).status_code == 204
+    for elapsed, code in ((0, 200), (3599.5, 200), (3600.95, 401)):
+        clock[0] = 1_000_000.9 + elapsed
+        assert client.get("/api/admin/session").status_code == code, elapsed
 
 
 # ── Commandes : coordonnées du client et droit à l'effacement ──────────────
