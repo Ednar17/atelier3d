@@ -9,8 +9,10 @@ donc visible du gérant ; un échec est aussi journalisé.
 """
 import logging
 import secrets
+import threading
 from datetime import UTC, datetime
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from .mailer import Mailer
@@ -138,25 +140,52 @@ def _euros(amount_cents: int) -> str:
 def notify(session_factory: sessionmaker[Session], mailer: Mailer, event_id: int, base_url: str,
            budget: RateLimiter | None = None) -> None:
     """Tâche de fond : envoie l'e-mail d'un événement et note le résultat. Ne lève jamais.
-    `budget` : plafond global d'e-mails ; atteint, l'e-mail ne part pas et une erreur est journalisée."""
+    `budget` : plafond global d'e-mails, seulement pour la confirmation d'une commande (déclenchée par un
+    inconnu). Elle est mise « en attente », puis part dans l'ordre dès que le plafond le permet. Les e-mails
+    déclenchés par le gérant ou par un paiement reçu ne sont jamais retenus."""
     try:
         with session_factory() as session:
             event = session.get(OrderEvent, event_id)
             order = event.order
             if not mailer.enabled or not order.customer_email:
                 event.email_status = "disabled"
-            elif budget is not None and not budget.allow("tous"):
-                log.error("e-mail non envoyé pour la commande %s : plafond global de %d e-mails par heure atteint "
-                          "(MAIL_LIMIT_PER_HOUR)", order.id[:8], budget.max_requests)
-                event.email_status = "failed"
+            elif budget is not None:
+                event.email_status = "pending"
             else:
-                subject, body = compose(order, event.status, base_url)
-                try:
-                    mailer.send(order.customer_email, subject, body)
-                    event.email_status = "sent"
-                except Exception:
-                    log.exception("e-mail non envoyé pour la commande %s", order.id[:8])
-                    event.email_status = "failed"
+                _send(mailer, order, event, base_url)
             session.commit()
+        if budget is not None:
+            release_held(session_factory, mailer, base_url, budget)
     except Exception:
         log.exception("suivi : impossible de noter le résultat de l'envoi (événement %s)", event_id)
+
+
+def _send(mailer: Mailer, order: Order, event: OrderEvent, base_url: str) -> None:
+    subject, body = compose(order, event.status, base_url)
+    try:
+        mailer.send(order.customer_email, subject, body)
+        event.email_status = "sent"
+    except Exception:
+        log.exception("e-mail non envoyé pour la commande %s", order.id[:8])
+        event.email_status = "failed"
+
+
+_releasing = threading.Lock()      # un seul envoi des e-mails en attente à la fois : jamais deux fois le même
+
+
+def release_held(session_factory: sessionmaker[Session], mailer: Mailer, base_url: str, budget: RateLimiter) -> int:
+    """Envoie les confirmations en attente, de la plus ancienne à la plus récente, tant que le plafond global
+    le permet. Renvoie le nombre d'e-mails partis. Appelée après chaque confirmation et à intervalle régulier."""
+    sent = 0
+    with _releasing, session_factory() as session:
+        held = session.scalars(select(OrderEvent).where(OrderEvent.email_status == "pending")
+                               .order_by(OrderEvent.id)).all()
+        for event in held:
+            if not budget.allow("tous"):
+                log.warning("plafond global de %d e-mails par heure atteint (MAIL_LIMIT_PER_HOUR) : %d confirmation(s) "
+                            "en attente, envoyée(s) dès que possible", budget.max_requests, len(held) - sent)
+                break
+            _send(mailer, event.order, event, base_url)
+            session.commit()
+            sent += 1
+    return sent

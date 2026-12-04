@@ -41,9 +41,11 @@ def test_confirmation_retenue_part_ensuite_dans_l_ordre(product_item, monkeypatc
     assert events(client, placed[4]["id"]) == [("pending_payment", "pending")]
 
 
-def test_les_confirmations_en_attente_partent_seules(product_item, monkeypatch):
-    """Sans aucune requête : la tâche de fond du site les envoie dès que le plafond le permet."""
-    app = make_client(mail_limit_per_hour=1, public_url="https://atelier.example").app
+def test_les_confirmations_en_attente_partent_seules(product_item, monkeypatch, tmp_path):
+    """Sans aucune requête : la tâche de fond du site les envoie dès que le plafond le permet. Base dans un
+    fichier : la tâche de fond a sa propre connexion, comme en production."""
+    app = make_client(mail_limit_per_hour=1, public_url="https://atelier.example",
+                      database_url=f"sqlite:///{(tmp_path / 'a.db').as_posix()}").app
     app.state.mail_release_seconds = 0.01
     with TestClient(app) as client:
         app.state.mailer = mailer = FakeMailer()
@@ -75,3 +77,23 @@ def test_limite_par_boite_seulement_si_les_e_mails_sont_actifs(product_item):
 def test_limite_par_heure_reglable(monkeypatch):
     monkeypatch.setenv("ORDER_LIMIT_PER_HOUR", "7")
     assert load_settings().order_limit_per_hour == 7
+
+
+def test_une_panne_de_la_tache_de_fond_est_journalisee_et_elle_continue(caplog):
+    import threading
+
+    app = make_client().app
+    app.state.mail_release_seconds = 0.01
+    calls = []
+    twice = threading.Event()
+
+    def failing():
+        calls.append(1)
+        if len(calls) >= 2:
+            twice.set()
+        raise RuntimeError("base indisponible")
+
+    app.state.release_mail = failing
+    with TestClient(app):
+        assert twice.wait(5)
+    assert "e-mails en attente" in caplog.text

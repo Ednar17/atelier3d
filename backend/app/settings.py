@@ -17,6 +17,9 @@ class Settings:
     static_dir: Path | None = field(default=ROOT / "frontend" / "dist" / "frontend" / "browser")
     rate_limit_per_minute: int = 300
     order_limit_per_minute: int = 10
+    # Commandes par heure et par adresse IP : une seule adresse ne consomme pas à elle seule le plafond
+    # global d'e-mails (20 sur 100 par défaut). Voir .env.example.
+    order_limit_per_hour: int = 20
     # Durée de vie du catalogue en mémoire (et en cache HTTP). 0 : relu en base à chaque requête.
     catalog_ttl_seconds: float = 60
     # Empreinte du mot de passe administrateur (python -m app.admin_password). Vide : /admin désactivé.
@@ -71,6 +74,7 @@ def load_settings() -> Settings:
         static_dir=Path(env["STATIC_DIR"]) if env.get("STATIC_DIR") else defaults.static_dir,
         rate_limit_per_minute=int(env.get("RATE_LIMIT_PER_MINUTE", defaults.rate_limit_per_minute)),
         order_limit_per_minute=int(env.get("ORDER_LIMIT_PER_MINUTE", defaults.order_limit_per_minute)),
+        order_limit_per_hour=int(env.get("ORDER_LIMIT_PER_HOUR", defaults.order_limit_per_hour)),
         catalog_ttl_seconds=max(0.0, float(env.get("CATALOG_TTL_SECONDS", defaults.catalog_ttl_seconds))),
         admin_password_hash=env.get("ADMIN_PASSWORD_HASH", "").strip(),
         admin_username=env.get("ADMIN_USERNAME", "").strip() or defaults.admin_username,
