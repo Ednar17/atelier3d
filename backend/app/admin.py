@@ -26,7 +26,7 @@ from .slicing import orphan_gcode
 from .models import (Color, GalleryPhoto, Material, Order, OrderLine, PricingRules, PrinterSettings, Product, Quality,
                      ShopSettings, SiteContent)
 from .schemas import MAX_BED, MAX_QTY, OrderLineOut, Ref, _In, _Out
-from .security import RateLimiter, same_origin
+from .security import RateLimiter, client_address, same_origin
 from .settings import Settings
 from .tracking import STATUSES, TRANSITIONS, TransitionError, advance
 from .vitrine import CONTENT_KEYS, IMAGE_TYPES, MAX_IMAGE_BYTES, image_type
@@ -463,7 +463,10 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
     @router.post("/login", status_code=204, dependencies=[Depends(login_limit), *write_guards])
     def login(body: LoginIn, request: Request, response: Response, account: Credentials = Depends(credentials)):
         if not check_login(account, body.username, body.password):
-            log.warning("administration : échec de connexion depuis %s", request.client.host if request.client else "inconnu")
+            peer = request.client.host if request.client else "inconnu"
+            client = client_address(request, settings.trust_proxy)      # celle que retient le limiteur
+            log.warning("administration : échec de connexion depuis %s", client if client == peer
+                        else f"{client} (par le proxy {peer})")
             raise HTTPException(401, "Identifiant ou mot de passe incorrect.")    # sans dire lequel
         open_session(request, response, account.password_hash)
         log.info("administration : connexion")

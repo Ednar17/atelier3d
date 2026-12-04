@@ -125,6 +125,18 @@ class BodyLimitMiddleware:
         await send({"type": "http.response.body", "body": body})
 
 
+def client_address(request: Request, trust_proxy: bool) -> str:
+    """Adresse du client retenue par les limites (et le journal).
+    X-Forwarded-For n'est cru que derrière un proxy de confiance, sinon il est falsifiable.
+    On lit la DERNIÈRE adresse : c'est celle qu'a ajoutée notre proxy. Les précédentes
+    viennent du client lui-même, qui peut y écrire ce qu'il veut pour échapper à la limite."""
+    if trust_proxy:
+        forwarded = request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
+        if forwarded:
+            return forwarded
+    return request.client.host if request.client else "inconnu"
+
+
 class RateLimiter:
     """Fenêtre glissante par adresse, en mémoire.
 
@@ -137,14 +149,7 @@ class RateLimiter:
         self._hits: dict[str, deque[float]] = defaultdict(deque)
 
     def _client(self, request: Request) -> str:
-        # X-Forwarded-For n'est cru que derrière un proxy de confiance, sinon il est falsifiable.
-        # On lit la DERNIÈRE adresse : c'est celle qu'a ajoutée notre proxy. Les précédentes
-        # viennent du client lui-même, qui peut y écrire ce qu'il veut pour échapper à la limite.
-        if self.trust_proxy:
-            forwarded = request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
-            if forwarded:
-                return forwarded
-        return request.client.host if request.client else "inconnu"
+        return client_address(request, self.trust_proxy)
 
     def __call__(self, request: Request) -> None:
         now = time.monotonic()
