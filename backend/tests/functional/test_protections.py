@@ -1,9 +1,11 @@
 """Protections contre un client malveillant : payer au prix qu'il a lui-même déclaré, remplir le disque
 avec des commandes jamais payées."""
+import asyncio
 import logging
 import time
 from datetime import UTC, datetime, timedelta
 
+import httpx
 from sqlalchemy.orm import Session
 
 from app.models import Order
@@ -99,6 +101,47 @@ def test_quota_de_fichiers_par_commande(print_item):
     assert send(client, placed, 0).status_code == 204                # 100 octets
     assert send(client, placed, 1).status_code == 413                # il n'en reste que 50
     assert list(client.app.state.files.directory.iterdir()) != []    # le premier est gardé
+
+
+def test_quota_tenu_sous_envois_simultanes(print_item):
+    """Deux envois simultanés sur deux lignes de la même commande : le second ne doit pas lire le reste du
+    quota avant que le premier ne soit enregistré. Ordre des événements imposé, sans dépendre du hasard :
+    le premier envoi est retenu au milieu de son fichier tant que le second n'a pas fini ou n'attend pas."""
+    client = make_client(order_upload_max_mb=150 / 1024 / 1024)      # 150 octets pour toute la commande
+    placed = place(client, print_item, {**print_item, "name": "autre.stl"})
+    app = client.app
+
+    async def scenario():
+        first_half, release = asyncio.Event(), asyncio.Event()
+
+        async def held_body():
+            yield STL[:50]
+            first_half.set()
+            await release.wait()
+            yield STL[50:]
+
+        async def body():
+            yield STL
+
+        def put(index, content):
+            return http.put(f"/api/orders/{placed['id']}/files/{index}", params={"name": "cube.stl"}, content=content(),
+                            headers={"content-type": "application/octet-stream", "x-upload-token": placed["uploadToken"]})
+
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as http:
+            first = asyncio.create_task(put(0, held_body))
+            await asyncio.wait_for(first_half.wait(), 10)
+            second = asyncio.create_task(put(1, body))
+            locks = getattr(app.state, "upload_locks", None)
+            for _ in range(1000):                    # le second a fini, ou il attend son tour
+                if second.done() or (locks is not None and locks.waiting(placed["id"])):
+                    break
+                await asyncio.sleep(0.01)
+            release.set()
+            return (await first).status_code, (await second).status_code
+
+    codes = asyncio.run(scenario())
+    stored = sum(f.stat().st_size for f in app.state.files.directory.iterdir())
+    assert stored <= 150 and codes == (204, 413), (codes, stored)
 
 
 def test_disque_presque_plein_envoi_refuse_sans_rien_ecrire(print_item, caplog):
