@@ -1,5 +1,6 @@
 """Défenses transverses : en-têtes, taille des requêtes, débit, origine."""
 import re
+import threading
 import time
 from collections import defaultdict, deque
 
@@ -147,22 +148,40 @@ class RateLimiter:
     def __init__(self, max_requests: int, window_seconds: float = 60, trust_proxy: bool = False):
         self.max_requests, self.window, self.trust_proxy = max_requests, window_seconds, trust_proxy
         self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self._lock = threading.Lock()
 
     def _client(self, request: Request) -> str:
         return client_address(request, self.trust_proxy)
 
     def __call__(self, request: Request) -> None:
-        now = time.monotonic()
-        hits = self._hits[self._client(request)]
-        while hits and hits[0] <= now - self.window:
-            hits.popleft()
-        if len(hits) >= self.max_requests:
+        if not self.allow(self._client(request)):
             raise HTTPException(429, "Trop de requêtes, réessayez dans une minute.",
                                 headers={"Retry-After": str(int(self.window))})
-        hits.append(now)
-        if len(self._hits) > 10_000:  # borne mémoire : on oublie les adresses inactives
-            for key in [k for k, v in self._hits.items() if not v or v[-1] <= now - self.window]:
-                del self._hits[key]
+
+    def allow(self, key: str) -> bool:
+        """Compte un passage pour `key` (adresse, boîte e-mail…) ; faux si la limite est atteinte."""
+        with self._lock:                 # appelé aussi depuis les tâches de fond (plusieurs fils)
+            now = time.monotonic()
+            hits = self._hits[key]
+            while hits and hits[0] <= now - self.window:
+                hits.popleft()
+            if len(hits) >= self.max_requests:
+                return False
+            hits.append(now)
+            if len(self._hits) > 10_000:  # borne mémoire : on oublie les clés inactives
+                for old in [k for k, v in self._hits.items() if not v or v[-1] <= now - self.window]:
+                    del self._hits[old]
+            return True
+
+
+def mailbox(email: str) -> str:
+    """Boîte de réception visée par une adresse : sans « +étiquette », ni points chez Gmail (mêmes
+    boîtes). Sert à compter les e-mails envoyés à une même personne."""
+    local, _, domain = email.strip().lower().rpartition("@")
+    local = local.split("+", 1)[0]
+    if domain in ("gmail.com", "googlemail.com"):
+        local, domain = local.replace(".", ""), "gmail.com"
+    return f"{local}@{domain}"
 
 
 def same_origin(request: Request) -> None:

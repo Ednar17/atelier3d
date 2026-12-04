@@ -34,7 +34,7 @@ from .orders import (OrderError, close_uploads_if_complete, create_order, estima
 from .schemas import (MAX_LINES, ConfigOut, InvoiceOut, OrderCreated, OrderCreateRequest, OrderLineOut, OrderQuote,
                       OrderRequest, PageOut, Party, PayIn, PayOut, PhotoOut, PrintEstimate, PrintQuoteRequest, SaleOut,
                       SiteOut, TrackingEvent, TrackingOut, VatOut)
-from .security import BodyLimitMiddleware, RateLimiter, SecurityHeadersMiddleware, json_only, same_origin
+from .security import BodyLimitMiddleware, RateLimiter, SecurityHeadersMiddleware, json_only, mailbox, same_origin
 from .settings import Settings, load_settings
 from .shop import invoice_label
 from .vitrine import MAX_IMAGE_BYTES, PAGES, lead_days, robots, sitemap
@@ -116,10 +116,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     purge_unpaid(time.time())
 
+    # Plafond global d'e-mails par heure : au-delà, la commande reste acceptée, l'e-mail ne part pas.
+    mail_budget = RateLimiter(settings.mail_limit_per_hour, window_seconds=3600)
+
     def schedule_mail(background: BackgroundTasks, event_id: int, request: Request) -> None:
         """Après la validation en base : l'e-mail part en tâche de fond, la réponse n'attend pas."""
         base_url = settings.public_url or str(request.base_url)
-        background.add_task(notify, session_factory, app.state.mailer, event_id, base_url)
+        background.add_task(notify, session_factory, app.state.mailer, event_id, base_url, mail_budget)
 
     def get_catalog() -> Catalog:
         return catalog_cache.get()
@@ -138,6 +141,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     order_limit = RateLimiter(settings.order_limit_per_minute, trust_proxy=settings.trust_proxy)
     upload_limit = RateLimiter(settings.upload_limit_per_minute, trust_proxy=settings.trust_proxy)
     track_limit = RateLimiter(settings.track_limit_per_minute, trust_proxy=settings.trust_proxy)
+    # Confirmations vers une même boîte, quelle que soit l'adresse IP du client : pas d'inondation.
+    email_limit = RateLimiter(settings.order_email_limit_per_hour, window_seconds=3600)
     write_guards = [Depends(same_origin), Depends(json_only)]
 
     api = APIRouter(prefix="/api")
@@ -188,6 +193,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     session: Session = Depends(get_session), catalog: Catalog = Depends(get_catalog)):
         purge_unpaid(time.time())
         order, quoted = create_order(session, catalog, body)
+        if not email_limit.allow(mailbox(order.customer_email)):
+            raise HTTPException(429, "Trop de commandes pour cette adresse e-mail en une heure : réessayez plus tard "
+                                     "ou écrivez à l'atelier.", headers={"Retry-After": "3600"})
         token = open_uploads(order, time.time())
         created = OrderCreated(id=order.id, status=order.status, upload_token=token, tracking_token=order.tracking_token,
                                **quoted.model_dump())

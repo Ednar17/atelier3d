@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from .mailer import Mailer
 from .models import Order, OrderEvent, ShopSettings
+from .security import RateLimiter
 
 log = logging.getLogger("atelier3d.tracking")
 
@@ -100,7 +101,10 @@ def compose(order: Order, status: str, base_url: str) -> tuple[str, str]:
     (hexadécimal) : rien de ce que le client a saisi ne peut atteindre un en-tête."""
     short = order.id[:8].upper()
     subject = f"Atelier 3D - commande {short} : {STATUSES[status].lower()}"
-    lines = [f"  - {line.qty} x {line.name} ({line.details}) : {_euros(line.total_cents)}"
+    # Le nom d'une pièce à imprimer est saisi par le client : jamais recopié (un inconnu ferait partir son
+    # texte ou son lien depuis le domaine de l'atelier). Les produits portent le nom du catalogue.
+    lines = [f"  - {line.qty} x {line.name if line.type == 'product' else 'Pièce sur mesure'} ({line.details}) : "
+             f"{_euros(line.total_cents)}"
              for line in sorted(order.lines, key=lambda line: line.id)]
     body = [
         "Bonjour,",
@@ -131,14 +135,20 @@ def _euros(amount_cents: int) -> str:
     return f"{amount_cents // 100},{amount_cents % 100:02d} EUR"
 
 
-def notify(session_factory: sessionmaker[Session], mailer: Mailer, event_id: int, base_url: str) -> None:
-    """Tâche de fond : envoie l'e-mail d'un événement et note le résultat. Ne lève jamais."""
+def notify(session_factory: sessionmaker[Session], mailer: Mailer, event_id: int, base_url: str,
+           budget: RateLimiter | None = None) -> None:
+    """Tâche de fond : envoie l'e-mail d'un événement et note le résultat. Ne lève jamais.
+    `budget` : plafond global d'e-mails ; atteint, l'e-mail ne part pas et une erreur est journalisée."""
     try:
         with session_factory() as session:
             event = session.get(OrderEvent, event_id)
             order = event.order
             if not mailer.enabled or not order.customer_email:
                 event.email_status = "disabled"
+            elif budget is not None and not budget.allow("tous"):
+                log.error("e-mail non envoyé pour la commande %s : plafond global de %d e-mails par heure atteint "
+                          "(MAIL_LIMIT_PER_HOUR)", order.id[:8], budget.max_requests)
+                event.email_status = "failed"
             else:
                 subject, body = compose(order, event.status, base_url)
                 try:
