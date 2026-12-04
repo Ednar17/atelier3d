@@ -291,7 +291,11 @@ REFUSES = [
     ("cube.obj", b"\x7fELF\x02\x01\x01" + b"\x00" * 64, "exécutable"),
     ("cube.stl", ZIP, "STL"),
     ("cube.3mf", STL, "zip"),
-    ("cube.3mf", STL * 30, "zip"),                                # refusé avant la fin de la réception
+    ("cube.3mf", STL * 30, "zip"),
+    # Exécutables et archives complétés à la taille d'un STL binaire cohérent (84 + 50 × n) : refusés.
+    ("cube.stl", binary_stl(2, header=b"MZ\x90\x00\x03\x00"), "exécutable"),
+    ("cube.stl", binary_stl(3, header=b"PK\x03\x04\x14\x00"), "archive"),
+    ("cube.stl", binary_stl(1, header=b"\x7fELF\x02\x01\x01"), "exécutable"),
     ("cube.stl", binary_stl(2)[:-1], "STL"),                      # taille incohérente
     ("cube.stl", binary_stl(0), "STL"),                           # aucun triangle
     ("cube.stl", b"x" * 1024, "STL"),
