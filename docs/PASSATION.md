@@ -334,6 +334,29 @@ Revue du code du point de vue d'un attaquant (lecture seule). Deux failles impor
 - **Tests** : `backend/tests/functional/test_protections.py`, test Karma de la page de suivi.
   Scénarios Gherkin non relancés en local (machine ménagée) : laissés à la CI.
 
+## 4 duodecies. Quatre failles graves fermées (4 décembre 2026, branche `equipe-agents-decembre`)
+
+Suite de l'audit de l'itération 0. Tests d'abord (un commit rouge puis un commit de correction par règle).
+
+- **Prix ferme avant tout paiement en ligne, trancheur ou pas** (`payment_hold`, `orders.py`). Remplace
+  le « Sans tranchage, le risque reste » de la section 4 undecies : sans trancheur, une commande avec une
+  pièce sur mesure n'est plus payable en ligne (409 « L'atelier doit confirmer le prix… », règlement hors
+  ligne) ; les produits du catalogue seuls le restent. Nouveau point « tranchage » de la liste de mise en
+  ligne. Test « deux pièces, une seule tranchée » : détecte le défaut volontaire `any` au lieu de `all`.
+- **X-Forwarded-For** : uvicorn le croyait (image : `--forwarded-allow-ips='*'` ; local : 127.0.0.1 par
+  défaut) et réécrivait l'adresse du client, donc toutes les limites tombaient. Désormais `--no-proxy-headers`
+  partout (Dockerfile, `run-server.mjs`, `server.mjs`), l'image ne pose plus `TRUST_PROXY=1` ; avec
+  `TRUST_PROXY=1` l'application lit seule la dernière adresse et le protocole (`security.py`). Garde-fou :
+  `tests/unit/test_lancement.py` relit chaque commande de lancement. **Piège** : tout nouveau mode de
+  lancement doit y être ajouté ; un déploiement derrière un répartiteur doit poser `TRUST_PROXY=1` lui-même.
+- **Purge** : jamais une commande avec `payment_ref` (page de paiement ouverte). **settle** : argent reçu pour
+  une commande introuvable, annulée ou payée par une autre session → `log.error` avec référence et montant.
+  À faire : une alerte « paiement à rembourser » visible du gérant dans l'administration.
+- **Quota par commande** : un envoi à la fois par commande (`KeyedLock`, `files.py`), test déterministe.
+  Non couvert : réserve de disque sous envois simultanés de commandes différentes ; plusieurs instances.
+- **Non vérifié** : image Docker réelle, scénarios Gherkin et Playwright (pas de navigateur). Pas de scénario
+  Gherkin pour « pièce sur mesure non payable sans trancheur » : le serveur e2e tourne avec un trancheur.
+
 ## 4 decies. La pièce en 3D (1er décembre 2026, même branche, axe 9)
 
 Tout se passe dans le navigateur (`core/geometry.ts`, `core/viewer.ts`, page de devis) ; les prix
