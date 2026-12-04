@@ -62,9 +62,25 @@ def test_https_derriere_le_proxy_ou_adresse_publique():
     client = admin_client(trust_proxy=True)
     client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD})
     assert items(client, **{"x-forwarded-proto": "https"})["https"]["ok"] is True
-    other = admin_client(public_url="https://atelier.example.fr")
+    other = admin_client(public_url="https://atelier.example.fr", trust_proxy=True)
     other.post("/api/admin/login", json={"username": "admin", "password": PASSWORD})
     assert items(other)["https"]["ok"] is True
+
+
+def test_adresse_publique_en_https_sans_proxy_declare_signalee(caplog):
+    """PUBLIC_URL en https sans TRUST_PROXY : le cookie est quand même « Secure », mais le site ne voit ni le
+    https (pas de HSTS) ni l'adresse des visiteurs (limites partagées) : la liste le dit, le démarrage aussi."""
+    import logging
+    caplog.set_level(logging.WARNING, logger="atelier3d")
+    client = admin_client(public_url="https://atelier.example.fr")
+    assert "TRUST_PROXY" in caplog.text and "PUBLIC_URL" in caplog.text
+    client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD})
+    check = items(client, **{"x-forwarded-proto": "https"})["https"]
+    assert check["ok"] is False and "proxy non déclaré" in check["detail"] and "TRUST_PROXY=1" in check["detail"]
+    caplog.clear()
+    admin_client(public_url="https://atelier.example.fr", trust_proxy=True)
+    admin_client(public_url="http://atelier.example.fr")
+    assert "TRUST_PROXY" not in caplog.text
 
 
 def test_paiement_en_ligne_sans_trancheur_signale(admin):

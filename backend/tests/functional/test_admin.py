@@ -112,6 +112,17 @@ def test_cookie_secure_derriere_un_proxy_https():
     assert "Secure" in r.headers["set-cookie"]
 
 
+def test_cookie_secure_des_que_l_adresse_publique_est_en_https():
+    """Décision du 4/12 : PUBLIC_URL en https suffit, même si TRUST_PROXY est oublié et la requête en http.
+    Contrepartie : une connexion en http simple ne garde pas sa session (le navigateur ignore le cookie)."""
+    for public_url in ("https://atelier.example.fr", "https://atelier.example.fr/"):
+        r = admin_client(public_url=public_url).post("/api/admin/login", json={"username": "admin", "password": PASSWORD})
+        assert r.status_code == 204 and "Secure" in r.headers["set-cookie"]
+    for public_url in ("http://atelier.example.fr", ""):                       # sinon : comportement inchangé
+        r = admin_client(public_url=public_url).post("/api/admin/login", json={"username": "admin", "password": PASSWORD})
+        assert r.status_code == 204 and "Secure" not in r.headers["set-cookie"]
+
+
 def test_les_tentatives_de_connexion_sont_limitees():
     client = admin_client(admin_login_limit_per_minute=3)
     codes = [client.post("/api/admin/login", json={"username": "admin", "password": f"essai-numero-{i}"}).status_code for i in range(5)]
