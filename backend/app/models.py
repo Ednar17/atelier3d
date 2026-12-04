@@ -145,6 +145,9 @@ class Order(Base):
     # Heure (secondes depuis 1970) d'ouverture de la dernière page de paiement, remise à 0 quand le paiement
     # en ligne est appliqué : non nulle, de l'argent peut encore arriver par cette page (purge, rejeu).
     payment_open_since: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # Référence du paiement EN LIGNE appliqué à la commande ("" : aucun, même si le gérant l'a marquée
+    # « payée » à la main). Seule preuve qu'une notification identique est un rejeu.
+    payment_online_ref: Mapped[str] = mapped_column(String(255), default="", server_default="")
     # Le prix ferme du tranchage s'écarte trop de l'estimation : le gérant doit confirmer avec le client.
     price_to_confirm: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     lead_days: Mapped[int] = mapped_column(Integer, default=0, server_default="0")   # délai estimé à la commande

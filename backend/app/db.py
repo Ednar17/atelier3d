@@ -115,6 +115,9 @@ ADDED_COLUMNS = (
     ("order_lines", "gcode_key", text("ALTER TABLE order_lines ADD COLUMN gcode_key VARCHAR(64) NOT NULL DEFAULT ''")),
     ("order_lines", "file_size", text("ALTER TABLE order_lines ADD COLUMN file_size INTEGER NOT NULL DEFAULT 0")),
     ("orders", "payment_open_since", text("ALTER TABLE orders ADD COLUMN payment_open_since INTEGER NOT NULL DEFAULT 0")),
+    # Vide pour les commandes d'avant : payées en ligne ou à la main, on ne sait pas. Un rejeu d'un ancien
+    # paiement en ligne laissera au pire une erreur de trop, jamais un double encaissement muet.
+    ("orders", "payment_online_ref", text("ALTER TABLE orders ADD COLUMN payment_online_ref VARCHAR(255) NOT NULL DEFAULT ''")),
 )
 # Valeur à donner aux lignes existantes quand la colonne vient d'être ajoutée (:now = heure de la mise à niveau).
 # Une commande en attente dont la page de paiement était déjà ouverte est protégée à partir de la mise à

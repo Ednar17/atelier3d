@@ -367,8 +367,11 @@ Suite de l'audit de l'itération 1 (`audit-code-2`, M1 à M3) et de la revue rap
   à la mise à niveau, une commande en attente déjà ouverte est protégée à partir de la mise à niveau. La purge
   recontrôle chaque commande au moment d'effacer (`still_purgeable` : UPDATE conditionnel qui prend le verrou
   de la ligne). Un paiement arrivé après l'échéance reste journalisé « à rembourser ».
-- **Double encaissement (S2)** : le paiement en ligne appliqué remet `payment_open_since` à 0 ; un rejeu n'est
-  muet que dans ce cas. Commande marquée « payée » à la main page ouverte, puis paiement en ligne : « à rembourser ».
+- **Double encaissement (S2)** : le paiement en ligne appliqué garde sa référence dans `orders.payment_online_ref`
+  (colonne via `ADDED_COLUMNS`) ; un rejeu n'est muet que si cette référence est celle de la notification.
+  Commande marquée « payée » à la main page ouverte, avant ou après la mise à niveau, puis paiement en ligne :
+  « à rembourser ». **Piège** : pour une commande payée en ligne AVANT la mise à niveau (colonne vide), un rejeu
+  de la notification laisse une erreur de trop (les deux cas sont indiscernables en base ; jamais un encaissement muet).
 - **Lancement (S3)** : `python -m app [--host] [--port]` depuis `backend/` (`app/__main__.py`), toujours
   `proxy_headers=False`. Le garde-fou `test_lancement.py` retrouve toute commande uvicorn des fichiers suivis
   (`git ls-files`) et l'interprète par uvicorn ; il lit TRUST_PROXY dans le Dockerfile (ENV/ARG, continuations,
