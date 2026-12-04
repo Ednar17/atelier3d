@@ -53,6 +53,16 @@ def _start(head: bytes) -> bytes:
     return head.removeprefix(b"\xef\xbb\xbf").lstrip()
 
 
+def _utf16_text(head: bytes) -> bool:
+    """Début lisible comme un texte UTF-16 (avec ou sans BOM). Un STL binaire ne l'est jamais : son compteur
+    de triangles (octets 80 à 83) et ses coordonnées donnent des caractères de contrôle (U+0000…)."""
+    for encoding in ("utf-16-le", "utf-16-be"):
+        text = head[:len(head) // 2 * 2].decode(encoding, errors="replace").lstrip("﻿")
+        if all(char.isprintable() or char in "\r\n\t" for char in text):
+            return True
+    return False
+
+
 class ContentCheck:
     """Contrôle, au fil de la réception, que le contenu ne contredit pas son extension. Dans le doute, on
     accepte : un vrai client ne doit jamais être refusé à tort. La géométrie n'est pas mesurée ici."""
@@ -90,8 +100,10 @@ class ContentCheck:
         if self.ext == "stl":
             # Binaire : 84 octets d'en-tête puis 50 par triangle, au moins un. Le compteur de triangles
             # (octets 80 à 83) n'est pas exigé : des exportateurs l'écrivent faux, et les trancheurs lisent
-            # d'après la taille. Un octet nul au moins : un texte quelconque n'en contient pas.
-            binary = self.nul and self.size >= 134 and (self.size - 84) % 50 == 0
+            # d'après la taille. Un octet nul au moins : un texte quelconque n'en contient pas, sauf en UTF-16,
+            # reconnu à son début (V2).
+            binary = (self.nul and self.size >= 134 and (self.size - 84) % 50 == 0
+                      and not _utf16_text(self.head))
             text = not self.nul and _start(self.head)[:5].lower() == b"solid"
             if not (binary or text):
                 raise BadContent("Ce fichier .stl n'est ni un STL binaire cohérent ni un STL texte.")
