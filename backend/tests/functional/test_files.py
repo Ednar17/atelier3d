@@ -1,6 +1,7 @@
 """Envoi du fichier 3D d'origine à la commande, téléchargement et effacement par le gérant."""
 import asyncio
 import os
+import struct
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,18 @@ from tests.conftest import CONTACT, make_client
 from tests.functional.test_admin import PASSWORD, admin_client
 
 STL = b"solid cube\nendsolid cube\n" * 10
+ZIP = b"PK\x03\x04\x14\x00" + b"\x00" * 60                  # début d'une archive zip (3MF)
+
+
+def stl_text(size: int) -> bytes:
+    """STL texte de `size` octets exactement."""
+    return (b"solid x\n" + b"x" * size)[:size]
+
+
+def binary_stl(triangles: int, header: bytes = b"export binaire") -> bytes:
+    return header.ljust(80, b"\x00") + struct.pack("<I", triangles) + b"\x01" * 50 * triangles
+
+
 OCTETS = {"content-type": "application/octet-stream"}
 
 
@@ -73,7 +86,7 @@ def test_plusieurs_lignes_chacune_son_fichier(client, print_item):
     order = order_with(client, print_item, other)
     assert send(client, order, index=1, name="support.obj", body=b"v 0 0 0\n").status_code == 204
     assert send(client, order, index=1, name="support.obj").status_code == 409  # déjà reçu
-    assert send(client, order, index=0, name="cube.3mf").status_code == 204
+    assert send(client, order, index=0, name="cube.3mf", body=ZIP).status_code == 204
     assert len(stored(client)) == 2
 
 
@@ -120,10 +133,10 @@ def test_seul_le_contenu_brut_est_accepte_depuis_le_site(client, print_item):
 def test_fichier_trop_volumineux_refuse_sans_rien_laisser(print_item):
     client = make_client(upload_max_mb=1 / 1024)                                  # 1 Ko
     order = order_with(client, print_item)
-    assert send(client, order, index=0, body=b"x" * 2048).status_code == 413     # mesuré à la réception
-    assert send(client, order, index=0, body=b"x" * 80_000).status_code == 413   # refusé dès l'annonce
+    assert send(client, order, index=0, body=stl_text(2048)).status_code == 413  # mesuré à la réception
+    assert send(client, order, index=0, body=stl_text(80_000)).status_code == 413  # refusé dès l'annonce
     assert stored(client) == []
-    assert send(client, order, index=0, body=b"x" * 1024).status_code == 204     # la limite elle-même passe
+    assert send(client, order, index=0, body=stl_text(1024)).status_code == 204  # la limite elle-même passe
 
 
 def test_les_autres_routes_gardent_la_petite_limite(client, product_item):
@@ -254,3 +267,68 @@ def test_un_effacement_impossible_est_journalise(tmp_path, caplog):
     store.delete(key)
     assert "impossible à effacer" in caplog.text
     assert Path(tmp_path / key).exists()
+
+
+# ── Contenu conforme au format (T1) ────────────────────────────────────────
+LEGITIMES = [
+    ("cube.stl", binary_stl(2)),
+    ("cube.stl", binary_stl(1, header=b"solid exporte par un logiciel de CAO")),   # binaire commençant par « solid »
+    ("cube.stl", b"\xef\xbb\xbf  solid cube\r\nendsolid cube\r\n"),                 # BOM, espaces, fins Windows
+    ("cube.stl", b"\r\n\t SOLID cube\nendsolid\n"),
+    ("cube.obj", b"# export\r\nv 0 0 0\r\nv 1 0 0\r\nf 1 2 1\r\n"),
+    ("cube.step", b"\xef\xbb\xbfISO-10303-21;\r\nHEADER;\r\nENDSEC;\r\n"),
+    ("cube.stp", b"  \r\nISO-10303-21;\nEND-ISO-10303-21;\n"),
+    ("cube.3mf", ZIP),
+]
+
+REFUSES = [
+    ("cube.stl", b"", "vide"),
+    ("cube.obj", b"", "vide"),
+    ("cube.stl", b"MZ\x90\x00" + b"\x00" * 200, "STL"),
+    ("cube.obj", b"MZ\x90\x00\x03\x00" + b"\x00" * 200, "exécutable"),
+    ("cube.step", ZIP, "archive"),
+    ("cube.obj", b"\x7fELF\x02\x01\x01" + b"\x00" * 64, "exécutable"),
+    ("cube.stl", ZIP, "STL"),
+    ("cube.3mf", STL, "zip"),
+    ("cube.stl", binary_stl(2)[:-1], "STL"),                      # taille incohérente
+    ("cube.stl", binary_stl(0), "STL"),                           # aucun triangle
+    ("cube.stl", b"x" * 1024, "STL"),
+    ("cube.stl", b"solid x\n\x00\x00\x07 suite binaire", "STL"),
+    ("cube.step", b"HEADER;\nDATA;\nENDSEC;\n", "ISO-10303-21"),
+    ("cube.obj", b"v 0 0 0\n\x00\x01\x02 binaire", "binaire"),
+    ("cube.step", b"ISO-10303-21;\n\x00\x00", "binaire"),
+]
+
+
+@pytest.mark.parametrize(("name", "body"), LEGITIMES)
+def test_un_fichier_legitime_est_toujours_accepte(client, print_item, name, body):
+    order = order_with(client, print_item)
+    assert send(client, order, index=0, name=name, body=body).status_code == 204
+    assert len(stored(client)) == 1
+
+
+@pytest.mark.parametrize(("name", "body", "reason"), REFUSES)
+def test_un_contenu_qui_contredit_son_format_est_refuse(client, print_item, name, body, reason):
+    order = order_with(client, print_item)
+    r = send(client, order, index=0, name=name, body=body)
+    assert r.status_code == 422, (name, body[:16], r.text)
+    assert reason in r.json()["error"], r.json()
+    assert stored(client) == []                                   # rien ne reste sur le disque
+    assert lines_of(client, order["id"])[0][3] == ""
+    assert send(client, order, index=0, name="cube.stl").status_code == 204   # le client peut renvoyer
+
+
+def test_le_contenu_est_controle_pendant_la_reception(tmp_path):
+    """Du binaire sous un format texte est refusé dès le morceau fautif : la suite n'est pas lue."""
+    from app.files import BadContent
+
+    store, read = FileStore(tmp_path, 10 ** 9), []
+
+    async def chunks():
+        yield b"v 0 0 0\n\x00\x00"
+        read.append("suite")
+        yield b"v 1 1 1\n"
+
+    with pytest.raises(BadContent):
+        asyncio.run(store.save(chunks(), "obj"))
+    assert read == [] and list(tmp_path.iterdir()) == []
