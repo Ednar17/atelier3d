@@ -116,6 +116,38 @@ def test_deconnexion(admin):
     assert admin.get("/api/admin/state").status_code == 401
 
 
+def forged_from_hash(stored_hash: str) -> str:
+    """Jeton signé avec une clé déduite de la seule empreinte (ce que peut faire qui lit .env ou la base)."""
+    import hashlib
+    import hmac
+    key = hashlib.sha256(b"atelier3d-admin-session:" + stored_hash.encode()).digest()
+    payload = "9999999999." + "ab" * 16
+    return f"{payload}.{hmac.new(key, payload.encode(), hashlib.sha256).hexdigest()}"
+
+
+def test_l_empreinte_seule_ne_fabrique_pas_de_session(anonymous):
+    """Qui lit l'empreinte (.env, base, sauvegarde) ne peut pas fabriquer un jeton accepté."""
+    anonymous.cookies.set(COOKIE, forged_from_hash(HASH), path="/api/admin")
+    assert anonymous.get("/api/admin/session").status_code == 401
+
+
+def test_apres_deconnexion_l_ancien_jeton_est_refuse(admin):
+    """Un jeton volé avant la déconnexion ne rouvre pas la session."""
+    token = admin.cookies.get(COOKIE)
+    assert token and admin.get("/api/admin/session").status_code == 200
+    assert admin.post("/api/admin/logout", json={}).status_code == 204
+    admin.cookies.set(COOKIE, token, path="/api/admin")
+    assert admin.get("/api/admin/session").status_code == 401
+
+
+def test_un_redemarrage_ferme_les_sessions(admin):
+    """Coût du mécanisme : la clé des sessions ne vit qu'en mémoire, un redémarrage déconnecte le gérant."""
+    token = admin.cookies.get(COOKIE)
+    restarted = admin_client()
+    restarted.cookies.set(COOKIE, token, path="/api/admin")
+    assert restarted.get("/api/admin/session").status_code == 401
+
+
 def test_jeton_falsifie_ou_expire_refuse(anonymous):
     anonymous.cookies.set(COOKIE, "9999999999.abcd.0000", path="/api/admin")
     assert anonymous.get("/api/admin/state").status_code == 401
