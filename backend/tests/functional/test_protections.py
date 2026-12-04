@@ -55,6 +55,35 @@ def test_prix_ferme_trop_eloigne_le_gerant_confirme_avant_tout_paiement(print_it
     assert "confirmer le prix" in track(client, placed)["payNote"]
 
 
+def test_deux_pieces_une_seule_verifiee_paiement_refuse(print_item):
+    """Chaque pièce doit avoir son prix ferme : une seule pièce tranchée ne rend pas la commande payable."""
+    client = make_client(payment_provider="simulation")
+    est = client.post("/api/quotes/print", json={k: print_item[k] for k in ("geometry", "options", "qty")}).json()
+    with_slicer(client, FakeSlicer(seconds=est["seconds"], part=est["grams"], support=est["supportGrams"]))
+    placed = place(client, print_item, {**print_item, "name": "autre.stl"})
+    assert send(client, placed, 0).status_code == 204          # la première est tranchée, pas la seconde
+    r = pay(client, placed)
+    assert r.status_code == 409 and "en cours de vérification" in r.json()["error"]
+    assert track(client, placed)["canPay"] is False
+    assert send(client, placed, 1).status_code == 204
+    assert pay(client, placed).status_code == 200
+
+
+def test_sans_trancheur_une_piece_sur_mesure_n_est_pas_payable_en_ligne(print_item, product_item):
+    """Sans trancheur, le prix d'une pièce ne repose que sur les mesures déclarées : jamais encaissé en ligne,
+    l'atelier le confirme. Les produits du catalogue, eux, ont un prix connu du serveur."""
+    client = make_client(payment_provider="simulation")
+    for items in ((print_item,), (product_item, print_item)):
+        placed = place(client, *items)
+        r = pay(client, placed)
+        assert r.status_code == 409 and "confirmer le prix" in r.json()["error"]
+        assert client.post(f"/api/track/{placed['trackingToken']}/pay", json={}).status_code == 409
+        tracked = track(client, placed)
+        assert tracked["canPay"] is False and "confirmer le prix" in tracked["payNote"]
+    placed = place(client, product_item)
+    assert track(client, placed)["canPay"] is True and pay(client, placed).status_code == 200
+
+
 def test_sans_paiement_en_ligne_aucune_note(print_item):
     client = make_client()
     with_slicer(client, FakeSlicer())
