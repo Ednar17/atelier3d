@@ -154,9 +154,11 @@ def upload_allowed(order: Order | None, token: str, now: float) -> bool:
 
 def unpaid_to_purge(session: Session, before: datetime) -> list[Order]:
     """Commandes jamais payées, plus anciennes que `before`, auxquelles le gérant n'a pas touché (aucune
-    note) : elles ne servent qu'à occuper le disque. Celles qu'il a annotées restent, il les traite."""
+    note) : elles ne servent qu'à occuper le disque. Celles qu'il a annotées restent, il les traite.
+    Celles dont le client a ouvert une page de paiement (payment_ref) restent aussi : l'argent peut
+    encore arriver (paiement différé), il ne doit jamais tomber sur une commande effacée."""
     return list(session.scalars(select(Order).where(Order.status == "pending_payment", Order.created_at < before,
-                                                    Order.note == "")))
+                                                    Order.note == "", Order.payment_ref == "")))
 
 
 def payment_hold(order: Order, slicing: bool) -> str:

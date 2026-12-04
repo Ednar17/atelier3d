@@ -282,8 +282,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Applique une notification de paiement vérifiée. Rejouée, elle ne change rien."""
         with session_factory() as session:
             order = session.get(Order, event.order_id)
-            if order is None or not event.paid:
-                log.warning("paiement : notification sans commande payée correspondante (%s)", event.reference)
+            if not event.paid:
+                log.warning("paiement : notification sans paiement (%s)", event.reference)
+                return
+            if order is None:
+                log.error("paiement : %s c reçus (référence %s) pour la commande %s, introuvable : à rembourser",
+                          event.amount_cents, event.reference, event.order_id[:8])
                 return
             if event.amount_cents != order.total_cents:
                 log.error("paiement : montant reçu %s ≠ montant dû %s pour %s : commande laissée en attente",
@@ -292,7 +296,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             try:
                 notice = advance(session, order, "paid")
             except TransitionError:
-                return                     # déjà payée (notification rejouée) ou close : rien à faire
+                # Notification rejouée d'un paiement déjà appliqué : rien à faire. Sinon (commande annulée,
+                # ou payée par une autre session), cet argent-là n'est rattaché à rien : le gérant doit le voir.
+                applied = order.payment_ref == event.reference and any(e.status == "paid" for e in order.events)
+                if not applied:
+                    log.error("paiement : %s c reçus (référence %s) pour la commande %s, « %s » : à rembourser",
+                              event.amount_cents, event.reference, order.id[:8], STATUSES[order.status])
+                return
             order.payment_ref = event.reference
             session.commit()
             schedule_mail(background, notice.id, request)
