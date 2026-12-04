@@ -486,6 +486,29 @@ Itération 5 de l'équipe (règles V1 à V3 de Leslie). Remplace, pour les erreu
   `test_les_confirmations_en_attente_partent_seules` échoue parfois (client0 envoyé deux fois, environ 1 fois
   sur 4 seul, déjà avant cette reprise, essai fait sur 5d3372b) : cause non recherchée.
 
+## 4 septdecies. File d'attente des confirmations retirée (4 décembre 2026, même branche)
+
+Itération 6 (règle W1, décision de Leslie). **Remplace U2 (4 quindecies) et toute la section 4 sexdecies pour
+les e-mails** : la file a produit un défaut grave à chaque version (adresse refusée en tête, file vidée par une
+panne, G3 adresse non ASCII sans SMTPUTF8 qui bloque tout, M4 double envoi). Ne pas la remettre.
+
+- **Un e-mail part tout de suite ou il est abandonné, jamais remis à plus tard** (`tracking.notify`, tâche de
+  fond après la validation). Plafond global atteint → confirmation « failed », avertissement au journal
+  (« plafond global … non envoyée »). Envoi refusé ou en erreur (toute exception : adresse refusée, non ASCII,
+  panne, 554…) → « failed » pour cet e-mail seul, erreur au journal ; rien d'autre n'est touché.
+- **Retirés** : `release_held`, `_refused`, `_server_down`, `_attempts`, `MAIL_RETRIES`, `MAIL_RETRY_SPACING`,
+  `MAIL_RETRY_AGE`, le fil « e-mails-en-attente » (relevé de 60 s), `app.state.release_mail`, l'état « pending »
+  écrit avec la commande, l'état « skipped ». Le test instable a disparu avec la file.
+- **Gardés** : gérant et paiement hors plafond, 20 commandes/h par IP, 5 confirmations/h par boîte (seulement
+  si les e-mails sont actifs), plafond de 100/h (`MAIL_LIMIT_PER_HOUR`), aucun texte libre d'un inconnu.
+- **M4** : `notify` ne fait rien si l'événement a déjà un état noté ; une confirmation ne part jamais deux fois.
+- **Bases existantes** : aucune colonne n'avait été ajoutée pour la file (`email_status` existait déjà). Des
+  événements restés « pending » ou « skipped » le restent : plus rien ne les lit ni ne les envoie. Le tableau
+  de bord du gérant les affiche « e-mail en cours » (libellé par défaut de `mailState`, front non modifié).
+- **Pièges** : une confirmation refusée par le plafond est perdue (choix assumé) ; une tentative en erreur
+  consomme le plafond (le plafond compte les essais, pas les réussites) ; un arrêt du serveur entre la réponse
+  et la tâche de fond laisse l'état vide (« e-mail en cours »), sans envoi. Non vérifié : vrai SMTP, PostgreSQL.
+
 ## 4 decies. La pièce en 3D (1er décembre 2026, même branche, axe 9)
 
 Tout se passe dans le navigateur (`core/geometry.ts`, `core/viewer.ts`, page de devis) ; les prix
