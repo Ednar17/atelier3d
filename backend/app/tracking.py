@@ -141,7 +141,11 @@ def notify(session_factory: sessionmaker[Session], mailer: Mailer, event_id: int
     L'envoi est immédiat ou abandonné (« failed »), jamais remis à plus tard. `budget` : plafond global
     d'e-mails, seulement pour la confirmation d'une commande (déclenchée par un inconnu) ; au-delà, elle n'est
     pas envoyée. Les e-mails déclenchés par le gérant ou par un paiement reçu ne sont jamais plafonnés.
+    La place est réservée sous le verrou du plafond AVANT l'envoi (jamais plus de N envois, même simultanés), le
+    verrou est rendu pendant l'envoi ; un envoi qui n'est pas parti rend sa place (« failed » ne consomme rien),
+    quel que soit l'échec (composition, SMTP, base). Un e-mail parti garde la sienne, même si la base échoue ensuite.
     Un événement déjà traité (état noté) n'est jamais renvoyé."""
+    slot, sent = None, False
     try:
         with session_factory() as session:
             event = session.get(OrderEvent, event_id)
@@ -150,15 +154,18 @@ def notify(session_factory: sessionmaker[Session], mailer: Mailer, event_id: int
                 return
             if not mailer.enabled or not order.customer_email:
                 event.email_status = "disabled"
-            elif budget is not None and budget.full("tous"):
+            elif budget is not None and (slot := budget.reserve("tous")) is None:
                 log.warning("plafond global de %d e-mails par heure atteint (MAIL_LIMIT_PER_HOUR) : confirmation de "
                             "la commande %s non envoyée", budget.max_requests, order.id[:8])
                 event.email_status = "failed"
-            elif _send(mailer, order, event, base_url) and budget is not None:
-                budget.allow("tous")            # le plafond ne compte que les envois réussis
+            else:
+                sent = _send(mailer, order, event, base_url)
             session.commit()
     except Exception:
         log.exception("suivi : impossible de noter le résultat de l'envoi (événement %s)", event_id)
+    finally:
+        if slot is not None and not sent:
+            budget.release("tous", slot)        # pas parti : la place est rendue
 
 
 def _send(mailer: Mailer, order: Order, event: OrderEvent, base_url: str) -> bool:

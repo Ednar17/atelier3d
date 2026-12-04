@@ -116,11 +116,11 @@ def test_serie_cote_client_les_envois_lents_se_chevauchent_5_pour_3(boutique):
     fils = lancer(factory, mailer, ids, budget)
     for n, f in enumerate(fils, start=1):
         f.start()
-        attendre(lambda: mailer.en_cours + sum(not g.is_alive() for g in fils[:n]) == n, "fil bloqué")
+        attendre(lambda n=n: mailer.en_cours + sum(not g.is_alive() for g in fils[:n]) == n, "fil bloqué")
     assert mailer.en_cours == 3
     mailer.porte.set()
     finir(fils)
-    assert [to for to, _, _ in mailer.sent] == ["c00@exemple.fr", "c01@exemple.fr", "c02@exemple.fr"]
+    assert sorted(to for to, _, _ in mailer.sent) == ["c00@exemple.fr", "c01@exemple.fr", "c02@exemple.fr"]
     assert statuts(client, placed) == ["sent"] * 3 + ["failed"] * 2
 
 

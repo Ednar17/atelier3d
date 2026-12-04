@@ -158,26 +158,32 @@ class RateLimiter:
             raise HTTPException(429, "Trop de requêtes, réessayez dans une minute.",
                                 headers={"Retry-After": str(int(self.window))})
 
-    def full(self, key: str) -> bool:
-        """Vrai si `key` a atteint la limite, sans compter de passage (on compte après un envoi réussi)."""
-        with self._lock:
-            now = time.monotonic()
-            return sum(1 for hit in self._hits.get(key, ()) if hit > now - self.window) >= self.max_requests
-
     def allow(self, key: str) -> bool:
         """Compte un passage pour `key` (adresse, boîte e-mail…) ; faux si la limite est atteinte."""
+        return self.reserve(key) is not None
+
+    def release(self, key: str, slot: float) -> None:
+        """Rend une place prise par `reserve` (envoi en échec). Place déjà expirée ou oubliée : rien."""
+        with self._lock:
+            hits = self._hits.get(key, ())
+            if slot in hits:
+                hits.remove(slot)
+
+    def reserve(self, key: str) -> float | None:
+        """Prend une place pour `key`, sous le verrou ; None si la limite est atteinte. Le contrôle et le comptage
+        sont un seul geste : deux fils ne peuvent pas prendre la dernière place. Rendre la place : `release`."""
         with self._lock:                 # appelé aussi depuis les tâches de fond (plusieurs fils)
             now = time.monotonic()
             hits = self._hits[key]
             while hits and hits[0] <= now - self.window:
                 hits.popleft()
             if len(hits) >= self.max_requests:
-                return False
+                return None
             hits.append(now)
             if len(self._hits) > 10_000:  # borne mémoire : on oublie les clés inactives
                 for old in [k for k, v in self._hits.items() if not v or v[-1] <= now - self.window]:
                     del self._hits[old]
-            return True
+            return now
 
 
 def mailbox(email: str) -> str:
