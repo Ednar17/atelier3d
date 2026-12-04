@@ -152,3 +152,48 @@ def test_une_ancienne_confirmation_en_attente_n_est_jamais_envoyee(product_item)
         assert order_for(started, "nouveau@exemple.fr", product_item).status_code == 201
     assert [to for to, _, _ in mailer.sent] == ["nouveau@exemple.fr"]
     assert events(client, old["id"]) == [("pending_payment", "pending")]
+
+
+# ── Revue Fable 6 ──────────────────────────────────────────────────────────
+def test_paiement_en_ligne_recu_hors_plafond(product_item):
+    """L'e-mail « payée » d'un paiement en ligne reçu part même quand le plafond des confirmations est atteint."""
+    client = admin_client(payment_provider="simulation", mail_limit_per_hour=1)
+    client.app.state.mailer = mailer = FakeMailer()
+    order_for(client, "a@exemple.fr", product_item)                    # remplit le plafond
+    b = order_for(client, "b@exemple.fr", product_item).json()
+    assert events(client, b["id"]) == [("pending_payment", "failed")]
+    url = client.post(f"/api/orders/{b['id']}/pay", json={"token": b["trackingToken"]}).json()["url"]
+    assert client.get(url, follow_redirects=False).status_code == 303
+    assert events(client, b["id"]) == [("pending_payment", "failed"), ("paid", "sent")]
+    assert [to for to, _, _ in mailer.sent] == ["a@exemple.fr", "b@exemple.fr"]
+
+
+def test_les_echecs_d_envoi_ne_consomment_pas_le_plafond(product_item):
+    """N échecs (SMTP en panne) puis le serveur revient : les confirmations suivantes partent sous le plafond."""
+    client = make_client(mail_limit_per_hour=2)
+    client.app.state.mailer = mailer = FakeMailer(fail=True)
+    failed = [order_for(client, f"panne{i}@exemple.fr", product_item).json() for i in range(3)]
+    assert [events(client, p["id"]) for p in failed] == [[("pending_payment", "failed")]] * 3
+    mailer.fail = False
+    placed = [order_for(client, f"c{i}@exemple.fr", product_item).json() for i in range(3)]
+    assert [events(client, p["id"]) for p in placed] == [[("pending_payment", "sent")]] * 2 + \
+        [[("pending_payment", "failed")]]                                # le plafond compte les envois réussis
+    assert [to for to, _, _ in mailer.sent] == ["c0@exemple.fr", "c1@exemple.fr"]
+
+
+def test_une_erreur_de_composition_donne_failed(product_item, monkeypatch, caplog):
+    """Toute exception, composition du message comprise : « failed » + journal, plafond intact."""
+    client = make_client(mail_limit_per_hour=1)
+    client.app.state.mailer = mailer = FakeMailer()
+
+    def casse(*args):
+        raise KeyError("statut sans message")
+
+    monkeypatch.setattr(tracking, "compose", casse)
+    first = order_for(client, "a@exemple.fr", product_item).json()
+    assert events(client, first["id"]) == [("pending_payment", "failed")]
+    assert "e-mail non envoyé" in caplog.text
+    monkeypatch.undo()
+    second = order_for(client, "b@exemple.fr", product_item).json()
+    assert events(client, second["id"]) == [("pending_payment", "sent")]
+    assert [to for to, _, _ in mailer.sent] == ["b@exemple.fr"]
