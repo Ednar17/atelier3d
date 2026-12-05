@@ -332,6 +332,32 @@ describe('visionneuse 3D', () => {
     expect(render).toHaveBeenCalled();
   });
 
+  it('dessine une seule fois par image, même après plusieurs changements à la suite', async () => {
+    await wait(100);                                  // laisse passer le premier dimensionnement
+    const draw = spyOn(internals().renderer, 'render').and.callThrough();
+    viewer.setModel(cubePositions(40), new Uint8Array(12), LOOK);
+    viewer.setBedAlert(true);
+    viewer.setMeasure([]);
+    viewer.setSupports([0, 0, 0, 10], 2);
+    viewer.fit([40, 40, 40]);
+    expect(draw).withContext('rien de dessiné pendant les changements').not.toHaveBeenCalled();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    expect(draw).toHaveBeenCalledTimes(1);
+  });
+
+  it('n’essaie plus de dessiner une fois détruite', async () => {
+    const other = document.createElement('div');
+    other.style.cssText = 'width:100px;height:100px';
+    document.body.appendChild(other);
+    const second = new Viewer(other, [100, 100, 100]);
+    const draw = spyOn((second as unknown as { renderer: THREE.WebGLRenderer }).renderer, 'render');
+    second.fit([10, 10, 10]);                         // rendu demandé…
+    second.dispose();                                 // …puis visionneuse détruite avant l'image suivante
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    expect(draw).not.toHaveBeenCalled();
+    other.remove();
+  });
+
   it('libère le canevas et la mémoire graphique à la destruction', () => {
     viewer.setModel(cubePositions(10), new Uint8Array(12), LOOK);
     viewer.setSupports([0, 0, 0, 5], 2);

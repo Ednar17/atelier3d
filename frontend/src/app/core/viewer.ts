@@ -35,6 +35,8 @@ export class Viewer {
   private measureMat = new THREE.LineBasicMaterial({ color: 0xffd23f, depthTest: false });
   private markerGeo = new THREE.SphereGeometry(1, 12, 8);
   private markerMat = new THREE.MeshBasicMaterial({ color: 0xffd23f, depthTest: false });
+  /** Rendu demandé pour la prochaine image (0 : aucun). */
+  private frame = 0;
 
   constructor(private container: HTMLElement, private bed: Vec3) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -156,8 +158,18 @@ export class Viewer {
     });
   }
 
+  /**
+   * Demande un rendu : un seul par image affichée, quel que soit le nombre de changements. Un réglage
+   * touche la pièce, le cadre, la mesure et les supports à la suite ; dessiner à chaque fois coûtait
+   * 4 à 5 rendus complets d'affilée, que le navigateur devait finir avant l'image suivante
+   * (près d'une seconde par réglage sans carte graphique, en rendu logiciel).
+   */
   render(): void {
-    this.renderer.render(this.scene, this.camera);
+    if (this.frame) return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = 0;
+      this.renderer.render(this.scene, this.camera);
+    });
   }
 
   /** positions : maillage déjà orienté ; marks : une valeur de MARK par triangle (0 = couleur du filament). */
@@ -219,6 +231,7 @@ export class Viewer {
 
   /** À appeler quand le composant est détruit : libère le contexte WebGL et les écouteurs. */
   dispose(): void {
+    cancelAnimationFrame(this.frame);
     this.observer.disconnect();
     this.controls.dispose();
     this.mesh?.geometry.dispose();
