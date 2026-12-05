@@ -137,7 +137,9 @@ export class Viewer {
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.render();
+    // setSize vient d'effacer le canevas : on redessine tout de suite, sinon le navigateur
+    // peindrait une image vide (clignotement pendant qu'on redimensionne la fenêtre).
+    this.draw();
   }
 
   private initPicking(): void {
@@ -166,10 +168,14 @@ export class Viewer {
    */
   render(): void {
     if (this.frame) return;
-    this.frame = requestAnimationFrame(() => {
-      this.frame = 0;
-      this.renderer.render(this.scene, this.camera);
-    });
+    this.frame = requestAnimationFrame(() => this.draw());
+  }
+
+  /** Dessine maintenant ; un rendu demandé pour la prochaine image devient inutile. */
+  private draw(): void {
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
+    this.renderer.render(this.scene, this.camera);
   }
 
   /** positions : maillage déjà orienté ; marks : une valeur de MARK par triangle (0 = couleur du filament). */

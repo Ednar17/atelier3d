@@ -312,14 +312,20 @@ describe('visionneuse 3D', () => {
   });
 
   it('ne redessine pas dans un conteneur masqué et suit les redimensionnements', async () => {
-    const render = spyOn(viewer, 'render').and.callThrough();
+    const draw = spyOn(internals().renderer, 'render').and.callThrough();
     host.style.display = 'none';
     internals().resize();
-    expect(render).not.toHaveBeenCalled();
+    expect(draw).not.toHaveBeenCalled();
     host.style.display = '';
     host.style.width = '400px';
     await wait(500);                                  // ResizeObserver
-    expect(render).toHaveBeenCalled();
+    expect(draw).toHaveBeenCalled();
+    draw.calls.reset();
+    viewer.fit([20, 20, 20]);                         // rendu demandé pour la prochaine image…
+    internals().resize();                             // …mais setSize efface le canevas : dessin immédiat, sans clignotement
+    expect(draw).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    expect(draw).withContext('le rendu en attente est devenu inutile').toHaveBeenCalledTimes(1);
     expect(internals().camera.aspect).toBeCloseTo(400 / 240, 2);
   });
 
