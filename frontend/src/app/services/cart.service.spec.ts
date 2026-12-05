@@ -1,7 +1,7 @@
 import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed, fakeAsync, tick } from '@angular/core/testing';
-import { NEVER } from 'rxjs';
+import { NEVER, throwError } from 'rxjs';
 import { CONFIG, wait } from '../testing';
 import { ApiService } from './api.service';
 import { CartItem, CartService, MAX_QTY, NAVIGATE, mergeItem, sanitizeItems } from './cart.service';
@@ -102,6 +102,16 @@ describe('CartService', () => {
     const req = http.expectOne('api/orders/quote');
     expect(req.request.body.items[0].qty).toBe(6);
     req.flush({ lines: [], totalCents: 0, currency: 'EUR', needsReview: false });
+  }));
+
+  it('affiche « Serveur injoignable » quand le calcul du prix échoue sans réponse du serveur', fakeAsync(() => {
+    start();
+    spyOn(TestBed.inject(ApiService), 'quoteOrder').and.returnValue(throwError(() => new Error('réseau coupé')));
+    cart.add(item());
+    TestBed.flushEffects();
+    tick(200);
+    expect(cart.error()).toBe('Serveur injoignable. Réessayez dans un instant.');
+    expect(cart.quote()).toBeNull();
   }));
 
   // Un minuteur qui survit à l'application finit par tourner sous l'horloge d'un autre test : en
