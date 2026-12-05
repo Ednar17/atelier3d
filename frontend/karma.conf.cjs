@@ -58,7 +58,12 @@ module.exports = function (config) {
       { 'reporter:resume-des-echecs': ['type', ResumeDesEchecs] },
     ],
     // 30 s par test : sans carte graphique (intégration continue), le rendu 3D est logiciel et lent.
-    client: { jasmine: { random: true, timeoutInterval: 30000 }, clearContext: false },
+    // journalDesTests : graine, test en cours et blocages du navigateur (src/journal-des-tests.spec.ts).
+    client: {
+      jasmine: { random: true, timeoutInterval: 30000 },
+      clearContext: false,
+      journalDesTests: !!(process.env.CI || process.env.JOURNAL_DES_TESTS),
+    },
     reporters: [process.env.CI ? 'dots' : 'progress', 'resume-des-echecs'],
     coverageReporter: {
       dir: require('path').join(__dirname, '..', 'reports', 'couverture-front'),
