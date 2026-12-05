@@ -74,8 +74,9 @@ jobs:
       - run: pip install -q scancode-toolkit==32.5.0 "pluggy<1.6"
       - run: |
           mkdir -p reports sources
+          # --timeout 600 : ScanCode échouait sur la plus grosse pièce d'exemple (31 Mo), vraisemblablement au-delà des 120 s accordées par défaut à un fichier.
           cp -r backend/app frontend/src e2e docs example Dockerfile docker-compose.yml README.md sources/
-          scancode --license --copyright --info --processes 4 --json-pp reports/scancode.json --html reports/scancode.html sources
+          scancode --license --copyright --info --processes 4 --timeout 600 --json-pp reports/scancode.json --html reports/scancode.html sources
           python ci/check_licences.py scancode reports/scancode.json
       - if: always()
         uses: actions/upload-artifact@v4
