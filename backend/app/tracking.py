@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from .mailer import Mailer
 from .models import Order, OrderEvent, ShopSettings
+from .security import RateLimiter
 
 log = logging.getLogger("atelier3d.tracking")
 
@@ -100,7 +101,10 @@ def compose(order: Order, status: str, base_url: str) -> tuple[str, str]:
     (hexadécimal) : rien de ce que le client a saisi ne peut atteindre un en-tête."""
     short = order.id[:8].upper()
     subject = f"Atelier 3D - commande {short} : {STATUSES[status].lower()}"
-    lines = [f"  - {line.qty} x {line.name} ({line.details}) : {_euros(line.total_cents)}"
+    # Le nom d'une pièce à imprimer est saisi par le client : jamais recopié (un inconnu ferait partir son
+    # texte ou son lien depuis le domaine de l'atelier). Les produits portent le nom du catalogue.
+    lines = [f"  - {line.qty} x {line.name if line.type == 'product' else 'Pièce sur mesure'} ({line.details}) : "
+             f"{_euros(line.total_cents)}"
              for line in sorted(order.lines, key=lambda line: line.id)]
     body = [
         "Bonjour,",
@@ -131,22 +135,47 @@ def _euros(amount_cents: int) -> str:
     return f"{amount_cents // 100},{amount_cents % 100:02d} EUR"
 
 
-def notify(session_factory: sessionmaker[Session], mailer: Mailer, event_id: int, base_url: str) -> None:
-    """Tâche de fond : envoie l'e-mail d'un événement et note le résultat. Ne lève jamais."""
+def notify(session_factory: sessionmaker[Session], mailer: Mailer, event_id: int, base_url: str,
+           budget: RateLimiter | None = None) -> None:
+    """Tâche de fond : envoie l'e-mail d'un événement et note le résultat. Ne lève jamais.
+    L'envoi est immédiat ou abandonné (« failed »), jamais remis à plus tard. `budget` : plafond global
+    d'e-mails, seulement pour la confirmation d'une commande (déclenchée par un inconnu) ; au-delà, elle n'est
+    pas envoyée. Les e-mails déclenchés par le gérant ou par un paiement reçu ne sont jamais plafonnés.
+    La place est réservée sous le verrou du plafond AVANT l'envoi (jamais plus de N envois, même simultanés), le
+    verrou est rendu pendant l'envoi ; un envoi qui n'est pas parti rend sa place (« failed » ne consomme rien),
+    quel que soit l'échec (composition, SMTP, base). Un e-mail parti garde la sienne, même si la base échoue ensuite.
+    Un événement déjà traité (état noté) n'est jamais renvoyé."""
+    slot, sent = None, False
     try:
         with session_factory() as session:
             event = session.get(OrderEvent, event_id)
             order = event.order
+            if event.email_status:
+                return
             if not mailer.enabled or not order.customer_email:
                 event.email_status = "disabled"
+            elif budget is not None and (slot := budget.reserve("tous")) is None:
+                log.warning("plafond global de %d e-mails par heure atteint (MAIL_LIMIT_PER_HOUR) : confirmation de "
+                            "la commande %s non envoyée", budget.max_requests, order.id[:8])
+                event.email_status = "failed"
             else:
-                subject, body = compose(order, event.status, base_url)
-                try:
-                    mailer.send(order.customer_email, subject, body)
-                    event.email_status = "sent"
-                except Exception:
-                    log.exception("e-mail non envoyé pour la commande %s", order.id[:8])
-                    event.email_status = "failed"
+                sent = _send(mailer, order, event, base_url)
             session.commit()
     except Exception:
         log.exception("suivi : impossible de noter le résultat de l'envoi (événement %s)", event_id)
+    finally:
+        if slot is not None and not sent:
+            budget.release("tous", slot)        # pas parti : la place est rendue
+
+
+def _send(mailer: Mailer, order: Order, event: OrderEvent, base_url: str) -> bool:
+    """Compose et envoie ; toute exception (composition comprise) → « failed » journalisé. Vrai si parti."""
+    try:
+        subject, body = compose(order, event.status, base_url)
+        mailer.send(order.customer_email, subject, body)
+    except Exception:
+        log.exception("e-mail non envoyé pour la commande %s", order.id[:8])
+        event.email_status = "failed"
+        return False
+    event.email_status = "sent"
+    return True

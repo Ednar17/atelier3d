@@ -7,7 +7,10 @@ import { ROOT, pythonPath } from './python.mjs';
 const port = process.env.PORT ?? '8000';
 const child = spawn(
   pythonPath(),
-  ['-m', 'uvicorn', 'app.main:create_app', '--factory', '--app-dir', path.join(ROOT, 'backend'), '--port', port],
+  // --no-proxy-headers : uvicorn ne réécrit pas l'adresse du client d'après X-Forwarded-For, que le client
+  // écrit lui-même (sinon il échappe aux limites de débit). Voir backend/tests/unit/test_lancement.py.
+  ['-m', 'uvicorn', 'app.main:create_app', '--factory', '--app-dir', path.join(ROOT, 'backend'), '--port', port,
+   '--no-proxy-headers'],
   { cwd: ROOT, stdio: 'inherit' },
 );
 child.on('exit', (code) => process.exit(code ?? 0));

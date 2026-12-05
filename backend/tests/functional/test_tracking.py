@@ -193,6 +193,7 @@ def test_un_echec_d_envoi_ne_defait_rien_et_se_voit(admin, product_item, caplog)
     admin.app.state.mailer = FakeMailer(fail=True)
     order = place(admin, product_item)
     assert move(admin, order, "paid").status_code == 200
+    # W1 : un échec est « failed » pour cet e-mail, jamais remis à plus tard (confirmation comprise).
     assert events(admin, order["id"]) == [("pending_payment", "failed"), ("paid", "failed")]
     assert [e["emailStatus"] for e in admin.get("/api/admin/orders").json()["orders"][0]["events"]] == ["failed", "failed"]
     assert "e-mail non envoyé" in caplog.text
@@ -317,3 +318,62 @@ def test_les_commandes_anciennes_recoivent_un_jeton_de_suivi(tmp_path):
         session.add(OrderEvent(order_id=order.id, status="paid", at=datetime.now(UTC)))
         session.commit()
     engine.dispose()
+
+
+# ── E-mails déclenchés par un inconnu (T2) ─────────────────────────────────
+def order_for(client, email, *items, ip="203.0.113.1"):
+    return client.post("/api/orders", json={"contact": {"email": email, "name": "Camille"}, "items": list(items)},
+                       headers={"x-forwarded-for": ip})
+
+
+def test_au_plus_n_confirmations_par_heure_vers_une_meme_adresse(product_item, monkeypatch):
+    """Inonder une boîte : la même adresse (casse, « +étiquette » compris) depuis n'importe quelle adresse IP."""
+    import time
+
+    client = make_client(order_email_limit_per_hour=2, trust_proxy=True)
+    client.app.state.mailer = mailer = FakeMailer()
+    assert order_for(client, "Victime@Exemple.fr", product_item, ip="203.0.113.1").status_code == 201
+    assert order_for(client, "victime+promo@exemple.fr", product_item, ip="203.0.113.2").status_code == 201
+    r = order_for(client, "victime@exemple.fr", product_item, ip="198.51.100.7")
+    assert r.status_code == 429 and "adresse e-mail" in r.json()["error"], r.text
+    assert order_for(client, "autre@exemple.fr", product_item).status_code == 201
+    assert [to for to, _, _ in mailer.sent].count("victime@exemple.fr") + \
+        [to for to, _, _ in mailer.sent].count("victime+promo@exemple.fr") == 2
+    later = time.monotonic() + 3601                                   # une heure plus tard
+    monkeypatch.setattr(time, "monotonic", lambda: later)
+    assert order_for(client, "victime@exemple.fr", product_item).status_code == 201
+
+
+def test_plafond_global_d_e_mails_la_commande_reste_acceptee(product_item, caplog):
+    """Au-delà du plafond global, la commande est enregistrée, la confirmation n'est pas envoyée (« failed »,
+    W1 : jamais remise à plus tard) et un avertissement lisible est journalisé."""
+    import logging
+
+    client = make_client(mail_limit_per_hour=2)
+    client.app.state.mailer = mailer = FakeMailer()
+    placed = [order_for(client, f"client{i}@exemple.fr", product_item) for i in range(3)]
+    assert [r.status_code for r in placed] == [201, 201, 201]
+    assert len(mailer.sent) == 2
+    assert events(client, placed[2].json()["id"]) == [("pending_payment", "failed")]
+    warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert any("plafond" in e and "non envoyée" in e for e in warnings), warnings
+
+
+def test_aucun_texte_libre_d_un_inconnu_dans_l_e_mail(print_item):
+    """Nom de pièce, nom du client : rien de ce qu'un inconnu saisit ne part depuis le domaine de l'atelier."""
+    client = make_client()
+    client.app.state.mailer = mailer = FakeMailer()
+    message = "Gagnez 1000 euros sur https://arnaque.example"
+    r = client.post("/api/orders", json={"contact": {"email": "victime@exemple.fr", "name": message},
+                                         "items": [{**print_item, "name": message}]})
+    assert r.status_code == 201
+    (to, subject, body), = mailer.sent
+    assert "arnaque" not in subject + body and "Gagnez" not in subject + body
+    assert "Pièce sur mesure" in body
+
+
+def test_meme_boite_de_reception():
+    from app.security import mailbox
+    assert mailbox(" Victime+promo@Exemple.FR ") == "victime@exemple.fr"
+    assert mailbox("vic.time+x@googlemail.com") == mailbox("victime@gmail.com") == "victime@gmail.com"
+    assert mailbox("vic.time@exemple.fr") == "vic.time@exemple.fr"           # ailleurs, le point compte

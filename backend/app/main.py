@@ -1,6 +1,6 @@
 """Application FastAPI : API de devis/commande + service du front Angular compilé.
 
-Lancer en local :  uvicorn app.main:app --port 8000   (depuis le dossier backend/)
+Lancer en local :  python -m app --port 8000   (depuis le dossier backend/ ; voir app/__main__.py)
 """
 import hmac
 import logging
@@ -15,7 +15,11 @@ from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Header, HTTPEx
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlalchemy.orm import Session, selectinload
+from starlette.concurrency import run_in_threadpool
+from sqlalchemy.orm.exc import StaleDataError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -24,16 +28,16 @@ from starlette.staticfiles import StaticFiles
 from .admin import build_admin_router
 from .catalog import Catalog, CatalogCache
 from .db import init_db, make_engine
-from .files import DiskFull, FileStore, TooLarge, clean_name, extension
+from .files import BadContent, DiskFull, FileStore, KeyedLock, TooLarge, clean_name, extension
 from .mailer import Mailer
 from .payments import PaymentError, PaymentEvent, SimulatedProvider, make_provider
 from .models import Order
 from .orders import (OrderError, close_uploads_if_complete, create_order, estimate_print, open_uploads, payment_hold,
-                     quote_order, unpaid_to_purge, upload_allowed)
+                     quote_order, still_purgeable, unpaid_to_purge, upload_allowed)
 from .schemas import (MAX_LINES, ConfigOut, InvoiceOut, OrderCreated, OrderCreateRequest, OrderLineOut, OrderQuote,
                       OrderRequest, PageOut, Party, PayIn, PayOut, PhotoOut, PrintEstimate, PrintQuoteRequest, SaleOut,
                       SiteOut, TrackingEvent, TrackingOut, VatOut)
-from .security import BodyLimitMiddleware, RateLimiter, SecurityHeadersMiddleware, json_only, same_origin
+from .security import BodyLimitMiddleware, RateLimiter, SecurityHeadersMiddleware, json_only, mailbox, same_origin
 from .settings import Settings, load_settings
 from .shop import invoice_label
 from .vitrine import MAX_IMAGE_BYTES, PAGES, lead_days, robots, sitemap
@@ -75,6 +79,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     files = FileStore(settings.upload_dir, upload_max, int(settings.min_free_disk_mb * 1024 * 1024))
     order_upload_max = int(settings.order_upload_max_mb * 1024 * 1024)
     app.state.files = files
+    app.state.upload_locks = KeyedLock()       # un envoi à la fois par commande : le quota tient
     app.state.mailer = Mailer(settings)
     # Prestataire de paiement (None : paiement en ligne désactivé, règlement hors ligne).
     app.state.payments = make_provider(settings.payment_provider, settings.stripe_secret_key, settings.stripe_webhook_secret)
@@ -84,6 +89,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.slicing.resume()
     if isinstance(app.state.payments, SimulatedProvider):
         log.warning("PAIEMENT SIMULÉ ACTIF : réservé aux tests, ne jamais l'utiliser en production.")
+    if settings.public_https and not settings.trust_proxy:
+        log.warning("PUBLIC_URL est en https mais le proxy n'est pas déclaré (TRUST_PROXY=1 absent) : ni HSTS ni "
+                    "adresse réelle des visiteurs ; le cookie d'administration reste « Secure ».")
 
     last_purge = [0.0]
 
@@ -97,7 +105,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return
         last_purge[0] = now
         with session_factory() as session:
-            stale = unpaid_to_purge(session, datetime.fromtimestamp(now - days * 86400, UTC))
+            before = datetime.fromtimestamp(now - days * 86400, UTC)
+            stale = [order for order in unpaid_to_purge(session, before, now)
+                     if still_purgeable(session, order, before, now)]
             keys = [line.file_key for order in stale for line in order.lines if line.file_key]
             gcodes = [line.gcode_key for order in stale for line in order.lines if line.gcode_key]
             for order in stale:
@@ -112,10 +122,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     purge_unpaid(time.time())
 
-    def schedule_mail(background: BackgroundTasks, event_id: int, request: Request) -> None:
-        """Après la validation en base : l'e-mail part en tâche de fond, la réponse n'attend pas."""
+    # Plafond global d'e-mails par heure, pour les seules confirmations de commande (déclenchées par un
+    # inconnu) : au-delà, la commande reste acceptée et la confirmation n'est pas envoyée (« failed »).
+    mail_budget = RateLimiter(settings.mail_limit_per_hour, window_seconds=3600)
+
+    def schedule_mail(background: BackgroundTasks, event_id: int, request: Request, capped: bool = False) -> None:
+        """Après la validation en base : l'e-mail part en tâche de fond, la réponse n'attend pas.
+        `capped` : confirmation d'une commande, soumise au plafond global."""
         base_url = settings.public_url or str(request.base_url)
-        background.add_task(notify, session_factory, app.state.mailer, event_id, base_url)
+        background.add_task(notify, session_factory, app.state.mailer, event_id, base_url,
+                            mail_budget if capped else None)
 
     def get_catalog() -> Catalog:
         return catalog_cache.get()
@@ -132,8 +148,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     read_limit = RateLimiter(settings.rate_limit_per_minute, trust_proxy=settings.trust_proxy)
     order_limit = RateLimiter(settings.order_limit_per_minute, trust_proxy=settings.trust_proxy)
+    order_hour_limit = RateLimiter(settings.order_limit_per_hour, window_seconds=3600, trust_proxy=settings.trust_proxy)
     upload_limit = RateLimiter(settings.upload_limit_per_minute, trust_proxy=settings.trust_proxy)
     track_limit = RateLimiter(settings.track_limit_per_minute, trust_proxy=settings.trust_proxy)
+    # Confirmations vers une même boîte, quelle que soit l'adresse IP du client : pas d'inondation.
+    email_limit = RateLimiter(settings.order_email_limit_per_hour, window_seconds=3600)
     write_guards = [Depends(same_origin), Depends(json_only)]
 
     api = APIRouter(prefix="/api")
@@ -179,18 +198,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def quote(body: OrderRequest, catalog: Catalog = Depends(get_catalog)):
         return quote_order(catalog, body)
 
-    @api.post("/orders", response_model=OrderCreated, status_code=201, dependencies=[Depends(order_limit), *write_guards])
+    @api.post("/orders", response_model=OrderCreated, status_code=201, dependencies=[Depends(order_limit), Depends(order_hour_limit), *write_guards])
     def place_order(body: OrderCreateRequest, request: Request, background: BackgroundTasks,
                     session: Session = Depends(get_session), catalog: Catalog = Depends(get_catalog)):
         purge_unpaid(time.time())
         order, quoted = create_order(session, catalog, body)
+        # Limite par boîte : seulement si des e-mails partent (sinon, rien à inonder).
+        if app.state.mailer.enabled and not email_limit.allow(mailbox(order.customer_email)):
+            raise HTTPException(429, "Trop de commandes pour cette adresse e-mail en une heure : réessayez plus tard "
+                                     "ou écrivez à l'atelier.", headers={"Retry-After": "3600"})
+
         token = open_uploads(order, time.time())
         created = OrderCreated(id=order.id, status=order.status, upload_token=token, tracking_token=order.tracking_token,
                                **quoted.model_dump())
         # Validation AVANT de répondre : si l'enregistrement échoue, le client reçoit une
         # erreur et rien n'est conservé. Une commande et ses lignes sont écrites ensemble ou pas du tout.
         session.commit()
-        schedule_mail(background, order.events[0].id, request)     # confirmation au client
+        schedule_mail(background, order.events[0].id, request, capped=True)     # confirmation au client
         return created
 
     @api.get("/track/{token}", response_model=TrackingOut, dependencies=[Depends(track_limit)])
@@ -274,16 +298,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except PaymentError as error:
             log.exception("paiement : création de la session impossible")
             raise HTTPException(502, "Paiement momentanément indisponible. Réessayez dans un instant.") from error
-        order.payment_ref = checkout.reference
-        session.commit()
+        order.payment_ref, order.payment_open_since = checkout.reference, int(time.time())
+        try:
+            session.commit()
+        except StaleDataError:          # effacée par la purge pendant la création de la session
+            session.rollback()
+            raise HTTPException(409, "Cette commande n'existe plus : passez une nouvelle commande.") from None
         return PayOut(url=checkout.url)
 
     def settle(event: PaymentEvent, background: BackgroundTasks, request: Request) -> None:
         """Applique une notification de paiement vérifiée. Rejouée, elle ne change rien."""
         with session_factory() as session:
             order = session.get(Order, event.order_id)
-            if order is None or not event.paid:
-                log.warning("paiement : notification sans commande payée correspondante (%s)", event.reference)
+            if not event.paid:
+                log.warning("paiement : notification sans paiement (%s)", event.reference)
+                return
+            if order is None:
+                log.error("paiement : %s c reçus (référence %s) pour la commande %s, introuvable : à rembourser",
+                          event.amount_cents, event.reference, event.order_id[:8])
                 return
             if event.amount_cents != order.total_cents:
                 log.error("paiement : montant reçu %s ≠ montant dû %s pour %s : commande laissée en attente",
@@ -292,8 +324,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             try:
                 notice = advance(session, order, "paid")
             except TransitionError:
-                return                     # déjà payée (notification rejouée) ou close : rien à faire
-            order.payment_ref = event.reference
+                # Notification rejouée d'un paiement en ligne déjà appliqué (sa référence est gardée dans
+                # payment_online_ref) : rien à faire. Commande payée avant la mise à niveau : « à vérifier »
+                # (ci-dessous). Sinon (commande annulée, payée par une autre session, ou marquée « payée » à la
+                # main par le gérant), c'est un deuxième encaissement : argent rattaché à rien, le gérant doit le voir.
+                if (not order.payment_online_ref and order.payment_ref == event.reference
+                        and order.payment_open_since == 0):
+                    # Commande payée avant la mise à niveau (payment_online_ref n'existait pas, et la date
+                    # d'ouverture n'est posée qu'aux commandes en attente) : payée à la main, ou rejeu d'un
+                    # paiement en ligne déjà appliqué. Impossible de trancher : le gérant vérifie.
+                    log.error("paiement : %s c reçus (référence %s) pour la commande %s, « %s » : à vérifier "
+                              "(rejeu ou deuxième encaissement)", event.amount_cents, event.reference,
+                              order.id[:8], STATUSES[order.status])
+                elif order.payment_online_ref != event.reference:
+                    log.error("paiement : %s c reçus (référence %s) pour la commande %s, « %s » : à rembourser",
+                              event.amount_cents, event.reference, order.id[:8], STATUSES[order.status])
+                return
+            order.payment_ref, order.payment_open_since, order.payment_online_ref = event.reference, 0, event.reference
             session.commit()
             schedule_mail(background, notice.id, request)
             log.info("paiement : commande %s payée", order.id[:8])
@@ -336,39 +383,70 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ext = extension(name)
         if ext is None:
             raise OrderError("Format refusé : STL, STEP, 3MF ou OBJ.", "name")
-        with session_factory() as session:
-            order = session.get(Order, order_id)
-            # Commande inconnue, jeton faux ou périmé : même réponse, rien à apprendre.
-            if not upload_allowed(order, x_upload_token, time.time()):
-                raise HTTPException(403, "Envoi non autorisé.")
-            lines = sorted(order.lines, key=lambda line: line.id)
-            if index >= len(lines):
-                raise HTTPException(404, "Introuvable")
-            line = lines[index]
-            if line.type != "print" or line.file_key:
-                raise HTTPException(409, "Cette ligne n'attend pas de fichier.")
-            # Quota par commande : une seule commande ne peut pas remplir le disque à coups de lignes.
-            left = order_upload_max - sum(other.file_size for other in lines)
+        # Aucune connexion à la base n'est tenue pendant la réception du fichier, et la base n'est jamais
+        # interrogée sur la boucle : avant, chaque envoi gardait sa session ouverte pendant toute la
+        # réception ; au-delà de la taille du réservoir de connexions, l'envoi suivant attendait une
+        # connexion en bloquant la boucle, donc tout le site, et finissait en 500.
+        now = time.time()
+        # Un envoi à la fois par commande : le reste du quota est lu après l'enregistrement du précédent.
+        async with app.state.upload_locks.hold(order_id):
             try:
-                key, size = await files.save(request.stream(), ext, limit=max(left, 0))
-            except TooLarge:
-                raise HTTPException(413, "Fichier trop volumineux.") from None
-            except DiskFull:
-                log.error("envoi refusé : moins de %s Mo libres sur le disque des fichiers", settings.min_free_disk_mb)
-                raise HTTPException(507, "Envoi momentanément impossible : l'atelier vous demandera le fichier.") from None
-            try:
-                line.file_key, line.file_name, line.file_size = key, clean_name(name), size
-                if app.state.slicing.enabled:
-                    line.slice_status = "pending"
-                close_uploads_if_complete(order)
-                line_id = line.id
-                session.commit()
-            except BaseException:
-                session.rollback()
-                files.delete(key)      # pas de fichier orphelin si l'enregistrement échoue
-                raise
+                left = await run_in_threadpool(upload_room, order_id, index, x_upload_token, now)
+                try:
+                    key, size = await files.save(request.stream(), ext, limit=max(left, 0))
+                except TooLarge:
+                    raise HTTPException(413, "Fichier trop volumineux.") from None
+                except BadContent as error:      # rien n'est gardé : le client peut renvoyer le bon fichier
+                    raise HTTPException(422, error.reason) from None
+                except DiskFull:
+                    log.error("envoi refusé : moins de %s Mo libres sur le disque des fichiers", settings.min_free_disk_mb)
+                    raise HTTPException(507, "Envoi momentanément impossible : l'atelier vous demandera le fichier.") from None
+                try:
+                    line_id = await run_in_threadpool(record_upload, order_id, index, x_upload_token, now,
+                                                      key, clean_name(name), size)
+                except BaseException:
+                    files.delete(key)      # pas de fichier orphelin si l'enregistrement échoue
+                    raise
+            except (PoolTimeout, OperationalError):
+                # Base saturée ou verrouillée un instant : refus propre, le client renvoie le fichier.
+                log.warning("envoi refusé : base momentanément indisponible (commande %s)", order_id[:8])
+                raise HTTPException(503, "Atelier très sollicité : réessayez l'envoi dans un instant.",
+                                    headers={"Retry-After": "5"}) from None
         log.info("fichier reçu pour la commande %s (%d octets)", order_id[:8], size)
         app.state.slicing.submit(line_id)          # tranché en tâche de fond : la réponse n'attend pas
+
+    def waiting_line(session: Session, order_id: str, index: int, token: str, now: float):
+        """La ligne qui attend ce fichier, et le reste du quota de la commande ; sinon l'erreur à renvoyer."""
+        order = session.get(Order, order_id)
+        # Commande inconnue, jeton faux ou périmé : même réponse, rien à apprendre.
+        if not upload_allowed(order, token, now):
+            raise HTTPException(403, "Envoi non autorisé.")
+        lines = sorted(order.lines, key=lambda line: line.id)
+        if index >= len(lines):
+            raise HTTPException(404, "Introuvable")
+        line = lines[index]
+        if line.type != "print" or line.file_key:
+            raise HTTPException(409, "Cette ligne n'attend pas de fichier.")
+        # Quota par commande : une seule commande ne peut pas remplir le disque à coups de lignes.
+        return order, line, order_upload_max - sum(other.file_size for other in lines)
+
+    def upload_room(order_id: str, index: int, token: str, now: float) -> int:
+        """Avant la réception (session courte, hors boucle) : envoi permis ? Reste du quota."""
+        with session_factory() as session:
+            return waiting_line(session, order_id, index, token, now)[2]
+
+    def record_upload(order_id: str, index: int, token: str, now: float, key: str, name: str, size: int) -> int:
+        """Après la réception (session courte, hors boucle) : la ligne est relue, puis le fichier enregistré.
+        Toute erreur annule la transaction (fermeture de la session sans validation)."""
+        with session_factory() as session:
+            order, line, _ = waiting_line(session, order_id, index, token, now)
+            line.file_key, line.file_name, line.file_size = key, name, size
+            if app.state.slicing.enabled:
+                line.slice_status = "pending"
+            close_uploads_if_complete(order)
+            line_id = line.id
+            session.commit()
+            return line_id
 
     # Avant la route « attrape-tout » ci-dessous, sinon /api/admin/* répondrait toujours 404.
     api.include_router(build_admin_router(
@@ -449,7 +527,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
 
 def __getattr__(name: str):
-    # `uvicorn app.main:app` construit l'application à la demande ; les tests appellent create_app().
+    # `app.main:app` (cible donnée à uvicorn) construit l'application à la demande ; les tests appellent create_app().
     if name == "app":
         return create_app()
     raise AttributeError(name)

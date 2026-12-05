@@ -14,9 +14,17 @@ class Settings:
     # À activer uniquement derrière un répartiteur de charge qui pose X-Forwarded-*.
     trust_proxy: bool = False
     allowed_hosts: tuple[str, ...] = ("localhost", "127.0.0.1", "testserver")
+
+    @property
+    def public_https(self) -> bool:
+        """Adresse publique déclarée en https (casse et espaces autour ignorés)."""
+        return self.public_url.strip().lower().startswith("https://")
     static_dir: Path | None = field(default=ROOT / "frontend" / "dist" / "frontend" / "browser")
     rate_limit_per_minute: int = 300
     order_limit_per_minute: int = 10
+    # Commandes par heure et par adresse IP : une seule adresse ne consomme pas à elle seule le plafond
+    # global d'e-mails (20 sur 100 par défaut). Voir .env.example.
+    order_limit_per_hour: int = 20
     # Durée de vie du catalogue en mémoire (et en cache HTTP). 0 : relu en base à chaque requête.
     catalog_ttl_seconds: float = 60
     # Empreinte du mot de passe administrateur (python -m app.admin_password). Vide : /admin désactivé.
@@ -35,6 +43,11 @@ class Settings:
     order_upload_max_mb: float = 300
     min_free_disk_mb: float = 2048
     unpaid_retention_days: int = 30
+    # Contre l'usage du site pour inonder une boîte : confirmations par heure vers une même adresse
+    # (au-delà, commande refusée en 429), et plafond global d'e-mails par heure (au-delà, la commande
+    # est acceptée mais l'e-mail ne part pas, erreur journalisée). Voir .env.example.
+    order_email_limit_per_hour: int = 5
+    mail_limit_per_hour: int = 100
     # E-mails au client (confirmation, changements d'état). Sans hôte ni expéditeur : désactivés.
     smtp_host: str = ""
     smtp_port: int = 587
@@ -66,6 +79,7 @@ def load_settings() -> Settings:
         static_dir=Path(env["STATIC_DIR"]) if env.get("STATIC_DIR") else defaults.static_dir,
         rate_limit_per_minute=int(env.get("RATE_LIMIT_PER_MINUTE", defaults.rate_limit_per_minute)),
         order_limit_per_minute=int(env.get("ORDER_LIMIT_PER_MINUTE", defaults.order_limit_per_minute)),
+        order_limit_per_hour=int(env.get("ORDER_LIMIT_PER_HOUR", defaults.order_limit_per_hour)),
         catalog_ttl_seconds=max(0.0, float(env.get("CATALOG_TTL_SECONDS", defaults.catalog_ttl_seconds))),
         admin_password_hash=env.get("ADMIN_PASSWORD_HASH", "").strip(),
         admin_username=env.get("ADMIN_USERNAME", "").strip() or defaults.admin_username,
@@ -77,6 +91,8 @@ def load_settings() -> Settings:
         order_upload_max_mb=float(env.get("ORDER_UPLOAD_MAX_MB", defaults.order_upload_max_mb)),
         min_free_disk_mb=float(env.get("MIN_FREE_DISK_MB", defaults.min_free_disk_mb)),
         unpaid_retention_days=int(env.get("UNPAID_RETENTION_DAYS", defaults.unpaid_retention_days)),
+        order_email_limit_per_hour=int(env.get("ORDER_EMAIL_LIMIT_PER_HOUR", defaults.order_email_limit_per_hour)),
+        mail_limit_per_hour=int(env.get("MAIL_LIMIT_PER_HOUR", defaults.mail_limit_per_hour)),
         smtp_host=env.get("SMTP_HOST", "").strip(),
         smtp_port=int(env.get("SMTP_PORT", defaults.smtp_port)),
         smtp_user=env.get("SMTP_USER", "").strip(),

@@ -46,7 +46,7 @@ Les tests Docker (`npm run test:docker`) n'ont pas pu être lancés (moteur Dock
 | Demande | Statut |
 |---|---|
 | Frais de livraison, TVA (HT / TVA / TTC) | Fait |
-| Facture à numérotation continue | Fait |
+| Facture à numérotation continue | Fait ; depuis le 4/12, une commande facturée ne se supprime plus (409, l'annuler reste possible) |
 | Paiement Stripe derrière une interface remplaçable, webhook signé | Fait (prestataire simulé) |
 | Paiement réel | **Aucun paiement réel n'a été vérifié** : aucune clé, aucun compte créé |
 
@@ -77,7 +77,7 @@ Les tests Docker (`npm run test:docker`) n'ont pas pu être lancés (moteur Dock
 | HTTPS par Caddy, activé par le nom de domaine (question dans l'installateur) | Fait — **non vérifié avec un vrai certificat** |
 | Sauvegardes nocturnes avec rotation, restauration | Fait — non vérifié en réel (Docker arrêté) |
 | Contrôles de santé, limites mémoire, journaux bornés | Fait |
-| Onglet « Mise en ligne » calculé sur l'état réel du site | Fait |
+| Onglet « Mise en ligne » calculé sur l'état réel du site | Fait ; signale PUBLIC_URL en https sans TRUST_PROXY (4/12) |
 | Migrations (Alembic) | Pas nécessaire à ce jour (seulement des ajouts) |
 | Job CI de déploiement | Prêt, sans cible |
 
@@ -85,9 +85,16 @@ Les tests Docker (`npm run test:docker`) n'ont pas pu être lancés (moteur Dock
 
 | Faille | Statut |
 |---|---|
-| Payer une pièce au prix déclaré par le navigateur (mesures falsifiables) | Corrigée : avec le tranchage actif, paiement en ligne seulement après le prix ferme ; jamais si « prix à confirmer » |
-| Remplir le disque avec des commandes jamais payées | Corrigée : quota par commande, réserve de place libre, commandes impayées effacées après 30 jours (paiement en ligne actif seulement) |
-| E-mails de confirmation vers n'importe quelle adresse | Ouverte (moyenne) |
+| Payer une pièce au prix déclaré par le navigateur (mesures falsifiables) | Corrigée (4/12) : paiement en ligne seulement quand CHAQUE pièce a son prix ferme, trancheur ou pas (sans trancheur : l'atelier confirme le prix, règlement hors ligne) ; jamais si « prix à confirmer » ; la liste de mise en ligne signale le paiement actif sans trancheur |
+| Remplir le disque avec des commandes jamais payées | Corrigée : quota par commande (tenu aussi sous envois simultanés, 4/12), réserve de place libre, commandes impayées effacées après 30 jours (paiement en ligne actif seulement ; une page de paiement ouverte protège 35 jours, recontrôlé au moment d'effacer) |
+| Échapper aux limites en changeant X-Forwarded-For | Corrigée (4/12) : uvicorn ne croit jamais ces en-têtes (lancement à la main : `python -m app`) ; l'application seulement avec TRUST_PROXY=1 ; garde-fou sur toutes les commandes des fichiers suivis |
+| Paiement reçu pour une commande effacée ou annulée | Corrigée (4/12) : erreur journalisée (référence, montant, « à rembourser »), y compris un deuxième encaissement après « payée » à la main ; alerte dans l'administration à faire |
+| Réserve de disque franchie par des envois simultanés de commandes différentes | Ouverte (faible) : contrôle au début de chaque envoi seulement |
+| Verrou d'envoi et limites de débit en mémoire | Ouverte : valables pour une seule instance |
+| E-mails de confirmation vers n'importe quelle adresse | Corrigée (4/12) : 5 confirmations par heure et par boîte si les e-mails sont actifs (429 au-delà), 20 commandes par heure et par adresse IP, plafond global de 100 confirmations/heure : au-delà, confirmation non envoyée (« failed », gérant et paiement jamais plafonnés) ; un e-mail part tout de suite ou est abandonné (« failed », journalisé), jamais remis à plus tard : plus de file d'attente (4/12, W1), nom de pièce jamais recopié |
+| Fichier déposé dont le contenu contredit le format | Corrigée (4/12) : contrôlé pendant la réception (vide, exécutable ou archive, 3MF non zip, STL de taille incohérente — compteur de triangles non exigé —, STEP sans en-tête, binaire sous un format texte, texte UTF-16 pris pour un STL binaire) → 422 |
+| Site bloqué par de nombreux envois de fichiers simultanés (500, envois sans réponse) | Corrigée (4/12) : aucune connexion à la base tenue pendant la réception, base interrogée hors boucle, 503 « réessayez » si la base est saturée |
+| Session admin fabriquée depuis l'empreinte du mot de passe | Corrigée (4/12) : clé tirée au hasard au démarrage, déconnexion qui révoque le jeton |
 | Mot de passe admin deviné depuis de nombreuses machines | Ouverte (faible) : scrypt, 12 caractères minimum, 5 essais par minute et par IP |
 | Saturation réseau massive | À parer chez l'hébergeur (pare-feu, CDN) |
 

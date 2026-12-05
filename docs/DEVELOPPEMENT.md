@@ -33,7 +33,7 @@ Sans réglage, une base SQLite locale est créée. Variables d'environnement (vo
 | `ADMIN_SESSION_HOURS` | Durée d'une session d'administration | 8 |
 | `CATALOG_TTL_SECONDS` | Durée de vie du catalogue en mémoire et en cache HTTP | 60 |
 | `ALLOWED_HOSTS` | Noms de domaine servis | localhost |
-| `TRUST_PROXY` | `1` derrière un répartiteur de charge HTTPS | 0 |
+| `TRUST_PROXY` | `1` derrière un répartiteur de charge HTTPS ; sinon X-Forwarded-* ignorés. uvicorn est toujours lancé avec `--no-proxy-headers` (image, `npm start`, tests e2e) : seule l'application lit ces en-têtes (garde-fou : `backend/tests/unit/test_lancement.py`). Lancement à la main : `python -m app --port 8000` depuis `backend/` (jamais `uvicorn` seul : il croirait ces en-têtes venant de 127.0.0.1) | 0 |
 | `RATE_LIMIT_PER_MINUTE`, `ORDER_LIMIT_PER_MINUTE`, `ADMIN_LOGIN_LIMIT_PER_MINUTE` | Limites de débit par adresse | 300, 10, 5 |
 
 Développement front avec rechargement à chaud : `npm start` dans un terminal,
@@ -54,7 +54,7 @@ npm run test:docker              # système + acceptation contre l'image Linux e
 
 | Niveau | Outil | Nombre | Portée |
 |---|---|---|---|
-| Unitaire et fonctionnel (back) | pytest | 169 | Prix, validation, API, base, transactions, cache, administration, défenses HTTP |
+| Unitaire et fonctionnel (back) | pytest | voir `npm run test:backend` | Prix, validation, API, base, transactions, cache, administration, défenses HTTP |
 | Unitaire (front) | Jasmine / Karma | 100 | Géométrie, supports, lecture de fichiers, visionneuse, panier, pages, administration |
 | Système | Playwright | 14 × 4 profils | Navigateur + API + base : ordinateur, mobile, Pixel 7, iPhone 14 |
 | Acceptation | Cucumber (Gherkin, français) | 51 scénarios × 4 profils | Parcours client et gérant : ordinateur, mobile, Pixel 7, iPhone 14 |
@@ -118,7 +118,7 @@ Le déploiement est **manuel** : onglet *Actions* → *CI/CD* → *Run workflow*
 Le job se connecte au serveur, récupère l'image qui vient d'être publiée et relance le site
 (`docker compose pull web && docker compose up -d`). Sur le serveur, `.env` contient
 `POSTGRES_PASSWORD`, `ADMIN_PASSWORD_HASH` et, derrière un proxy HTTPS, `ALLOWED_HOSTS` et
-`TRUST_PROXY=1` (à ajouter dans `docker-compose.yml`). Ajoutez des approbateurs à
+`TRUST_PROXY=1` (relayé par `docker-compose.yml` ; avec le proxy Caddy, `docker-compose.https.yml` le pose déjà). Ajoutez des approbateurs à
 l'environnement « production » pour qu'une personne valide chaque mise en production.
 
 ### Tickets de cas d'usage

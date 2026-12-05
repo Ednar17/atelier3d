@@ -18,7 +18,9 @@ Le site fonctionne sur ordinateur et sur téléphone, où il peut s'installer co
 
 > **À savoir avant de l'ouvrir au public.** Le paiement en ligne (Stripe) ne s'active qu'avec vos clés
 > dans le fichier `.env` ; sans elles, une commande reste « en attente de paiement » et vous la passez
-> vous-même à « payée » (la facture est alors émise). Les tarifs et
+> vous-même à « payée » (la facture est alors émise). Une **pièce sur mesure** n'est payable en ligne
+> que si le service de tranchage (`SLICER_URL`) a vérifié son prix ; sans lui, vous confirmez le prix
+> avec le client et le règlement se fait hors ligne (les produits du catalogue restent payables). Les tarifs et
 > produits fournis sont des **exemples** : remplacez-les par les vôtres depuis l'administration.
 
 ---

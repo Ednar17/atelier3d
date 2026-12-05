@@ -13,7 +13,7 @@ flowchart LR
 
   subgraph Cloud["Cloud"]
     CDN["CDN + WAF<br/>HTTPS, anti-DDoS, limite de débit"]
-    APP["Conteneurs FastAPI (sans état, ≥ 2)<br/>API + front compilé"]
+    APP["Conteneurs FastAPI (≥ 2, affinité de session admin)<br/>API + front compilé"]
     DB[("PostgreSQL managé<br/>catalogue, commandes")]
     OBJ[("Stockage objet privé<br/>fichiers clients")]
     Q["File de tâches"]
@@ -110,8 +110,9 @@ Traits pleins : **ce qui existe et est testé aujourd'hui**. Traits pointillés 
 4. **Pas de comptes clients ni de suivi des commandes.** L'administration règle les tarifs et
    le catalogue et affiche les commandes, mais ne change pas leur état et ne stocke aucune
    coordonnée. L'ajout de comptes clients imposera authentification, RGPD et contrôle d'accès.
-5. **Un seul compte administrateur**, sans double authentification. Le jeton de session ne peut
-   pas être révoqué avant son expiration (8 h), sauf en changeant le mot de passe.
+5. **Un seul compte administrateur**, sans double authentification. Le jeton de session est signé
+   avec une clé tirée au hasard au démarrage (jamais écrite) : la déconnexion le révoque, changer le
+   mot de passe les ferme tous, un redémarrage aussi ; avec plusieurs instances, affinité nécessaire.
 6. **Limite de débit en mémoire.** Correcte pour une instance ; avec plusieurs, la déplacer
    dans le WAF ou un Redis partagé. Même remarque pour le cache du catalogue : une autre
    instance met jusqu'à 60 s à voir une modification.
@@ -136,7 +137,7 @@ Traits pleins : **ce qui existe et est testé aujourd'hui**. Traits pointillés 
 | Catalogue gardé en mémoire 60 s (`CATALOG_TTL_SECONDS`) et cachable par le CDN | Un devis ne lit plus la base ; 4 requêtes SQL par minute au lieu de 3 à 4 par appel (testé) |
 | Sonde `/healthz` sans accès à la base, `/readyz` avec | La sonde périodique ne coûte rien et laisse une base facturée à l'usage se mettre en veille |
 | Commande validée (`commit`) avant la réponse, annulée à la moindre erreur | Une commande et ses lignes sont écrites ensemble ou pas du tout ; jamais de « succès » annoncé pour un enregistrement raté (testé) |
-| Application sans état | Mise à l'échelle horizontale par simple ajout de conteneurs |
+| Application presque sans état (sauf sessions admin, limites de débit et verrous, en mémoire) | Mise à l'échelle horizontale par ajout de conteneurs, avec affinité de session pour /api/admin (depuis le 4/12) |
 | Fabrique d'application + injection de la configuration | Chaque test démarre une application neuve sur une base vide |
 | Compression gzip des réponses de plus de 1 Ko | Scripts, lecteur STEP et catalogue voyagent 3 à 4 fois plus légers (testé) |
 | Jointure commandes + lignes dans l'administration | Une requête au lieu d'une par commande (testé) |
@@ -144,8 +145,10 @@ Traits pleins : **ce qui existe et est testé aujourd'hui**. Traits pointillés 
 
 ## 5. Déploiement cloud
 
-L'application est un **conteneur sans état** : elle se déploie telle quelle sur tout service
-de conteneurs managé, avec une base PostgreSQL managée.
+L'application est un **conteneur** qui se déploie tel quel sur tout service de conteneurs managé,
+avec une base PostgreSQL managée. Elle n'est plus sans état : la clé des sessions admin vit en mémoire
+(4/12) ; avec plusieurs conteneurs, une affinité de session est nécessaire, sinon le gérant est déconnecté
+au hasard (limites de débit et verrous d'envoi restent aussi propres à chaque conteneur).
 
 | Brique | Rôle | Exemples équivalents |
 |---|---|---|

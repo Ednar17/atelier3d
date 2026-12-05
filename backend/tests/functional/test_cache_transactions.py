@@ -129,12 +129,20 @@ def test_une_ligne_invalide_fait_echouer_toute_la_commande(client, product_item)
 @pytest.mark.parametrize("path", ["/api/config", "/api/orders/quote", "/api/orders"])
 def test_aucune_requete_ne_garde_de_connexion_a_la_base(tmp_path, product_item, path):
     # Base sur fichier : un vrai groupe de connexions, dont on peut compter les emprunts.
-    client = make_client(database_url=f"sqlite:///{(tmp_path / 'test.db').as_posix()}", order_limit_per_minute=1000)
-    for _ in range(30):  # plus que la taille du groupe : une fuite bloquerait ici
-        body = {"items": [product_item], **({"contact": CONTACT} if path == "/api/orders" else {})}
+    client = make_client(database_url=f"sqlite:///{(tmp_path / 'test.db').as_posix()}", order_limit_per_minute=1000,
+                         order_limit_per_hour=1000)
+    for i in range(30):  # plus que la taille du groupe : une fuite bloquerait ici
+        contact = {**CONTACT, "email": f"client{i}@exemple.fr"}   # une boîte par commande (limite par boîte, T2)
+        body = {"items": [product_item], **({"contact": contact} if path == "/api/orders" else {})}
         r = client.get(path) if path == "/api/config" else client.post(path, json=body)
         assert r.status_code in (200, 201)
     assert client.app.state.engine.pool.checkedout() == 0
+    if path == "/api/orders":                 # une commande refusée par la limite par boîte ne garde rien non plus
+        from tests.functional.test_tracking import FakeMailer
+        client.app.state.mailer = FakeMailer()     # limite par boîte : seulement si les e-mails partent (U2)
+        for _ in range(6):
+            client.post(path, json={"items": [product_item], "contact": CONTACT})
+        assert client.app.state.engine.pool.checkedout() == 0
     client.app.state.engine.dispose()
 
 

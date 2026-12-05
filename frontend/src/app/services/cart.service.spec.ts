@@ -1,7 +1,9 @@
 import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed, fakeAsync, tick } from '@angular/core/testing';
-import { CONFIG } from '../testing';
+import { NEVER, throwError } from 'rxjs';
+import { CONFIG, wait } from '../testing';
+import { ApiService } from './api.service';
 import { CartItem, CartService, MAX_QTY, NAVIGATE, mergeItem, sanitizeItems } from './cart.service';
 
 const item = (over: Partial<CartItem> = {}, qty = 2): CartItem => ({
@@ -101,6 +103,28 @@ describe('CartService', () => {
     expect(req.request.body.items[0].qty).toBe(6);
     req.flush({ lines: [], totalCents: 0, currency: 'EUR', needsReview: false });
   }));
+
+  it('affiche « Serveur injoignable » quand le calcul du prix échoue sans réponse du serveur', fakeAsync(() => {
+    start();
+    spyOn(TestBed.inject(ApiService), 'quoteOrder').and.returnValue(throwError(() => new Error('réseau coupé')));
+    cart.add(item());
+    TestBed.flushEffects();
+    tick(200);
+    expect(cart.error()).toBe('Serveur injoignable. Réessayez dans un instant.');
+    expect(cart.quote()).toBeNull();
+  }));
+
+  // Un minuteur qui survit à l'application finit par tourner sous l'horloge d'un autre test : en
+  // intégration continue, il levait sans fin « executing a cancelled action » (itération 9).
+  it('n’interroge plus le serveur une fois l’application détruite : aucun minuteur ne lui survit', async () => {
+    start();
+    const quote = spyOn(TestBed.inject(ApiService), 'quoteOrder').and.returnValue(NEVER);
+    cart.add(item());
+    TestBed.flushEffects();                           // le panier demande un prix : debounce en cours
+    TestBed.resetTestingModule();                    // l'application est détruite avant la fin du debounce
+    await wait(300);
+    expect(quote).not.toHaveBeenCalled();
+  });
 
   it('borne la quantité entre 1 et le maximum', () => {
     start();

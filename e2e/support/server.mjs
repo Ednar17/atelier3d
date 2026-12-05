@@ -69,7 +69,8 @@ export async function startServer(port, { quiet = true } = {}) {
   const dbUrl = process.env.E2E_DATABASE_URL ?? `sqlite:///${path.join(dir, 'test.db').replaceAll('\\', '/')}`;
   const child = spawn(
     pythonPath(),
-    ['-m', 'uvicorn', 'app.main:create_app', '--factory', '--app-dir', path.join(ROOT, 'backend'), '--port', String(port), '--log-level', 'warning'],
+    ['-m', 'uvicorn', 'app.main:create_app', '--factory', '--app-dir', path.join(ROOT, 'backend'), '--port', String(port), '--log-level', 'warning',
+     '--no-proxy-headers'],   // X-Forwarded-For jamais cru par uvicorn (backend/tests/unit/test_lancement.py)
     {
       cwd: ROOT,
       stdio: quiet ? 'ignore' : 'inherit',

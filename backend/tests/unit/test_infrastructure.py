@@ -276,3 +276,29 @@ def test_configuration_des_e_mails_et_du_suivi(monkeypatch):
     assert (str(s.upload_dir).replace("\\", "/"), s.upload_max_mb, s.upload_limit_per_minute) == ("/srv/fichiers", 50, 4)
     monkeypatch.setenv("SMTP_SECURITY", "n'importe quoi")
     assert load_settings().smtp_security == "starttls"          # valeur inconnue : la plus sûre
+
+
+def test_une_base_d_avant_l_echeance_du_paiement_est_mise_a_niveau(tmp_path):
+    """Base créée par la version précédente (sans `payment_open_since`) : la colonne est ajoutée, et une
+    commande en attente dont la page de paiement était déjà ouverte est protégée à partir de la mise à niveau
+    (la date d'ouverture est inconnue). Les autres restent à 0."""
+
+    from sqlalchemy import inspect, text
+
+    from app.models import Base
+    engine = make_engine(f"sqlite:///{(tmp_path / 'precedente.db').as_posix()}")
+    Base.metadata.create_all(engine)
+    with engine.begin() as connection:
+        if "payment_open_since" in {c["name"] for c in inspect(connection).get_columns("orders")}:
+            connection.execute(text("ALTER TABLE orders DROP COLUMN payment_open_since"))
+    with engine.begin() as connection:
+        for order_id, status, ref in (("ouverte", "pending_payment", "cs_1"), ("jamais", "pending_payment", ""),
+                                      ("payee", "paid", "cs_2")):
+            connection.execute(text(
+                "INSERT INTO orders (id, status, total_cents, currency, needs_review, created_at, payment_ref) "
+                "VALUES (:id, :status, 980, 'EUR', 0, '2026-01-01', :ref)"), {"id": order_id, "status": status, "ref": ref})
+    before = int(time.time())
+    init_db(engine)
+    with engine.connect() as connection:
+        rows = dict(connection.execute(text("SELECT id, payment_open_since FROM orders")).all())
+    assert rows["ouverte"] >= before and rows["jamais"] == 0 and rows["payee"] == 0

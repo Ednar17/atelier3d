@@ -334,6 +334,207 @@ Revue du code du point de vue d'un attaquant (lecture seule). Deux failles impor
 - **Tests** : `backend/tests/functional/test_protections.py`, test Karma de la page de suivi.
   Scénarios Gherkin non relancés en local (machine ménagée) : laissés à la CI.
 
+## 4 duodecies. Quatre failles graves fermées (4 décembre 2026, branche `equipe-agents-decembre`)
+
+Suite de l'audit de l'itération 0. Tests d'abord (un commit rouge puis un commit de correction par règle).
+
+- **Prix ferme avant tout paiement en ligne, trancheur ou pas** (`payment_hold`, `orders.py`). Remplace
+  le « Sans tranchage, le risque reste » de la section 4 undecies : sans trancheur, une commande avec une
+  pièce sur mesure n'est plus payable en ligne (409 « L'atelier doit confirmer le prix… », règlement hors
+  ligne) ; les produits du catalogue seuls le restent. Nouveau point « tranchage » de la liste de mise en
+  ligne. Test « deux pièces, une seule tranchée » : détecte le défaut volontaire `any` au lieu de `all`.
+- **X-Forwarded-For** : uvicorn le croyait (image : `--forwarded-allow-ips='*'` ; local : 127.0.0.1 par
+  défaut) et réécrivait l'adresse du client, donc toutes les limites tombaient. Désormais `--no-proxy-headers`
+  partout (Dockerfile, `run-server.mjs`, `server.mjs`), l'image ne pose plus `TRUST_PROXY=1` ; avec
+  `TRUST_PROXY=1` l'application lit seule la dernière adresse et le protocole (`security.py`). Garde-fou :
+  `tests/unit/test_lancement.py` relit chaque commande de lancement (depuis le 4/12 : retrouvée par
+  `git ls-files`, voir 4 terdecies). **Piège** : un déploiement derrière un répartiteur doit poser `TRUST_PROXY=1` lui-même.
+- **Purge** : jamais une commande avec `payment_ref` (page de paiement ouverte ; échéance de 21 jours depuis, 4 terdecies). **settle** : argent reçu pour
+  une commande introuvable, annulée ou payée par une autre session → `log.error` avec référence et montant.
+  À faire : une alerte « paiement à rembourser » visible du gérant dans l'administration.
+- **Quota par commande** : un envoi à la fois par commande (`KeyedLock`, `files.py`), test déterministe.
+  Non couvert : réserve de disque sous envois simultanés de commandes différentes ; plusieurs instances.
+- **Non vérifié** : image Docker réelle, scénarios Gherkin et Playwright (pas de navigateur). Pas de scénario
+  Gherkin pour « pièce sur mesure non payable sans trancheur » : le serveur e2e tourne avec un trancheur.
+
+## 4 terdecies. Échéance de la purge, double encaissement, lancement à la main (4 décembre 2026, même branche)
+
+Suite de l'audit de l'itération 1 (`audit-code-2`, M1 à M3) et de la revue rapide. Tests d'abord.
+
+- **Purge (S1)** : une page de paiement ouverte protège la commande 21 jours, 35 depuis (4 quattuordecies) (`PAYMENT_HOLD_SECONDS`,
+  `orders.py`) : session Stripe de 24 h au plus + paiements différés (SEPA, virement) confirmés jusqu'à deux
+  à trois semaines plus tard. Colonne `orders.payment_open_since` (heure d'ouverture, via `ADDED_COLUMNS`) ;
+  à la mise à niveau, une commande en attente déjà ouverte est protégée à partir de la mise à niveau. La purge
+  recontrôle chaque commande au moment d'effacer (`still_purgeable` : UPDATE conditionnel qui prend le verrou
+  de la ligne). Un paiement arrivé après l'échéance reste journalisé « à rembourser ».
+- **Double encaissement (S2)** : le paiement en ligne appliqué garde sa référence dans `orders.payment_online_ref`
+  (colonne via `ADDED_COLUMNS`) ; un rejeu n'est muet que si cette référence est celle de la notification.
+  Commande marquée « payée » à la main page ouverte après la mise à niveau, puis paiement en ligne : « à rembourser ».
+  Avant la mise à niveau (colonne vide, même référence, `payment_open_since` = 0) : « à vérifier » depuis le
+  4/12 (rejeu ou deuxième encaissement, indiscernables en base ; jamais un encaissement muet).
+- **Lancement (S3)** : `python -m app [--host] [--port]` depuis `backend/` (`app/__main__.py`), toujours
+  `proxy_headers=False`. Le garde-fou `test_lancement.py` retrouve dans les fichiers suivis (`git ls-files`) toute
+  commande `uvicorn …` dont les arguments commencent par une option ou une cible et contiennent une cible
+  `module:objet` (options avant ou après), les tableaux d'arguments uvicorn des scripts Node, et tout appel
+  appel Python aux fonctions `run` et `Config` d’uvicorn qui ne passe pas `proxy_headers=False` ; il interprète les commandes par
+  uvicorn. Non vus : gunicorn, hypercorn, `docker run -e`, `env_file:`, un `Dockerfile.*` (revue Fable 2, n° 2) ; il lit TRUST_PROXY dans le Dockerfile (ENV/ARG, continuations,
+  forme ancienne) et les fichiers compose (`${…:-…}`) comme Docker. **Piège** : `docker-compose.https.yml`
+  est le seul fichier où TRUST_PROXY=1 est attendu ; la lecture des compose est un motif, pas un analyseur YAML.
+- **Journal (S4)** : échec de connexion admin « depuis <client> (par le proxy <proxy>) » avec TRUST_PROXY=1
+  (`client_address`, `security.py`, partagée avec le limiteur).
+- **Docs (S5)** : README, LISEZMOI, REVUE, DEVELOPPEMENT ; point « tranchage » renommé (« rien d'encaissé en
+  ligne sans prix vérifié ») et « Sans objet » en paiement hors ligne.
+- **S6** : jeton admin arrondi à la seconde supérieure (`admin_auth.py`), test à horloge fixée.
+- **Non fait** : bouton « Payer » encore proposé par le front quand le paiement est retenu (409 affiché) ;
+  alerte « à rembourser » dans l'administration ; cookie `Secure` quand TRUST_PROXY est oublié derrière HTTPS ;
+  `event.order_id` absent dans settle (TypeError, revue n° 7). **Non vérifié** : image Docker, Caddy, front.
+
+## 4 quattuordecies. Contenu des fichiers, e-mails, sessions admin, suites (4 décembre 2026, même branche)
+
+Itération 3 de l'équipe (règles T1 à T4 de Leslie, audit `audit-code-1` n° 4 et 5). Tests d'abord, un couple
+de commits par règle.
+
+- **T1 — contenu des fichiers** (`files.py`, `ContentCheck`, appelé dans `FileStore.save`) : contrôlé au fil de
+  la réception (4 Ko de début gardés, jamais le fichier entier) ; refus 422 avec la raison, rien sur le disque :
+  fichier vide ; exécutable ou archive sous .obj, .step, .stp et .stl (sous .stl même complété à une taille
+  cohérente : G1 de l'audit 4) ; .3mf qui ne commence pas par une entête zip ; .stl ni binaire (voir U3 en
+  section 4 quindecies : taille 84 + 50 × k, k ≥ 1, compteur non exigé) ni texte (« solid » après BOM et
+  blancs, sans octet nul) ; STEP sans « ISO-10303-21 » ; octet nul dans un format texte. Dans le doute,
+  accepté (un STL binaire qui commence par « solid » passe s'il est cohérent). **Hors règle** : la géométrie.
+- **T2 — e-mails** : `ORDER_EMAIL_LIMIT_PER_HOUR` (5) confirmations par heure et par boîte (`mailbox`,
+  `security.py` : casse, « +étiquette », points Gmail) → 429 ; `MAIL_LIMIT_PER_HOUR` (100) e-mails par heure
+  au total (`notify(..., budget)`, `tracking.py`) → commande acceptée ; depuis U2 (section 4 quindecies), confirmation « pending », jamais perdue.
+  Le nom d'une pièce à imprimer n'est plus recopié (« Pièce sur mesure ») ; le nom du client ne l'était pas.
+  **Piège** : compteurs en mémoire, une instance (comme les autres limites).
+- **T3 — sessions admin** (`admin_auth.AdminSessions`) : clé HMAC = secret aléatoire du processus, lié à
+  l'empreinte (changer le mot de passe ferme tout) ; la déconnexion révoque le jeton (gardé jusqu'à son
+  expiration). **Coût** : un redémarrage déconnecte le gérant ; plusieurs instances = affinité nécessaire.
+- **T4** : protection contre la purge portée à 35 jours (source Stripe citée dans `orders.py`) ; rejeu d'une
+  commande payée avant la mise à niveau (`payment_online_ref` vide, même référence, `payment_open_since` = 0)
+  journalisé « à vérifier » ; commande purgée pendant l'ouverture du paiement → 409 (plus de 500).
+- **À proposer** : compteur global d'échecs de connexion admin (voir `rendu-dev-3.md`).
+- **Non vérifié** : front (message des 422 et 429 à l'écran), image Docker, vrai SMTP.
+
+## 4 quindecies. Envois simultanés, plafond d'e-mails, STL au compteur faux (4 décembre 2026, même branche)
+
+Itération 4 de l'équipe (règles U1 à U4 de Leslie). Tests d'abord, un couple de commits par règle.
+
+- **U1 — envois simultanés** (`main.py`, `upload_file`, `upload_room`, `record_upload`, `waiting_line`).
+  **Cause** (reproduite par `test_envois_simultanes.py`, sortie rouge : « QueuePool limit of size 5 overflow 10
+  reached ») : chaque envoi gardait sa session, donc une connexion du réservoir, pendant toute la réception ;
+  la route étant `async`, la base était interrogée sur la boucle. Au 16e envoi simultané (SQLite fichier :
+  5 + 10 connexions), l'attente d'une connexion bloquait la boucle, donc tout le site, 30 s, puis 500 ; les
+  envois bloqués ne finissaient jamais (fichiers partiels). Ce n'était pas un verrou SQLite. **Correction** :
+  deux sessions courtes, hors boucle (`run_in_threadpool`) : avant la réception (droits, ligne, reste du
+  quota), après (ligne relue, enregistrement) ; aucune connexion tenue pendant la réception. Réservoir épuisé
+  ou base verrouillée → 503 « réessayez » + Retry-After, fichier effacé. Quota R4 : toujours le verrou par
+  commande (un processus). **PostgreSQL** (lecture du code, non essayé) : réservoir 5 + 5, donc le même
+  blocage dès le 11e envoi avant correction ; après, idem SQLite (connexion rendue pendant la réception).
+- **U2 — plafond d'e-mails** (`tracking.py` : `notify`, `release_held` ; `main.py` : `schedule_mail(capped)`,
+  `release_mail`, tâche de fond « e-mails-en-attente » toutes les 60 s lancée au démarrage). Le plafond
+  `MAIL_LIMIT_PER_HOUR` ne vise plus que la confirmation de commande ; le gérant et le paiement reçu passent
+  toujours. La confirmation est « pending » en base dès la commande (même transaction, si l'envoi est actif),
+  puis « sent », envoyée dans l'ordre des événements après chaque confirmation et toutes les 60 s (reprise
+  après redémarrage). Erreur SMTP : reste « pending », plafond non consommé, relevé arrêté (ordre tenu),
+  nouvel essai au relevé suivant ; envoi coupé : rien ne bouge. Commande qui a changé d'état entre-temps
+  (payée, annulée…) : « skipped », pas envoyée (choix : l'e-mail du nouvel état fait foi). Un seul relevé à
+  la fois, verrou pris sans attente : aucun fil n'attend un envoi SMTP. **Reste** : e-mail parti puis arrêt
+  avant la validation de « sent » → renvoyé une fois (au moins une fois, jamais perdu) ; le plafond est en
+  mémoire (repart à zéro au redémarrage).
+  `ORDER_LIMIT_PER_HOUR` (20 par adresse IP) : une adresse ne prend que 20 % du plafond. La limite par boîte
+  (`ORDER_EMAIL_LIMIT_PER_HOUR`) ne joue que si l'envoi d'e-mails est actif. **Pièges** : sans `PUBLIC_URL`,
+  une confirmation retenue part avec le lien de l'hôte de la dernière requête (relatif avant toute requête
+  après un redémarrage) : régler `PUBLIC_URL` en production (m1 de l'audit 5, non corrigé) ; front : l'état « pending » n'a pas de libellé dédié (hors périmètre).
+- **U3 — STL binaire** (`files.py`, `ContentCheck.finish`) : accepté si taille ≥ 134, (taille − 84) multiple
+  de 50 et au moins un octet nul, quel que soit le compteur de triangles. Un texte quelconque n'a pas d'octet
+  nul : refusé même à une taille cohérente. **Hypothèse** : un vrai STL binaire contient toujours un octet nul
+  (attributs à 0, coordonnées nulles) ; un STL sans aucun serait refusé à tort.
+- **U4** : T1 ci-dessus corrigée (.stl cité avec les autres formats).
+- **Non vérifié** : PostgreSQL, image Docker, serveur réel (uvicorn) sous 24 envois de 3 Mo, vrai SMTP.
+
+## 4 sexdecies. File d'e-mails jamais bloquée, STL en UTF-16, « skipped » (4 décembre 2026, même branche)
+
+Itération 5 de l'équipe (règles V1 à V3 de Leslie). Remplace, pour les erreurs SMTP, ce que dit U2 ci-dessus
+(« relevé arrêté, ordre tenu ») : ce n'est plus vrai.
+
+- **V1 — un e-mail qui échoue ne bloque jamais les suivants** (`tracking.py`, `release_held`, `_definitive`).
+  Défaut corrigé (G2 de l'audit 5) : une adresse refusée par le serveur restait « pending » en tête de file et
+  arrêtait chaque relevé, à vie. Désormais le relevé passe à la confirmation suivante après tout échec, sans
+  consommer le plafond. Refus définitif (code 5xx, destinataire refusé en 5xx) → « failed » (visible du
+  gérant), plus d'essai. Erreur passagère (connexion, 4xx, tout autre échec) → reste « pending », nouvel
+  essai au relevé suivant ; « failed » au 20e essai (`MAIL_RETRIES`) ou si l'événement a plus de 24 h
+  (`MAIL_RETRY_AGE`). **Pièges** : les essais sont comptés en mémoire (remis à zéro au redémarrage ; la
+  borne de 24 h, elle, part de l'événement en base) ; un relevé a lieu toutes les 60 s et après chaque
+  commande : sous un fort trafic, 20 essais peuvent passer en moins de 20 minutes ; l'ordre d'envoi n'est
+  plus strict quand une confirmation échoue (les suivantes partent avant elle) ; SMTP injoignable : chaque
+  relevé essaie toutes les confirmations en attente (délai de 15 s par étape, dans le fil de fond).
+- **V2 — STL** (`files.py`, `_utf16_text`) : un fichier dont le début (4 Ko) se lit comme du texte UTF-16
+  (petit ou grand boutiste, avec ou sans BOM : caractères imprimables, retours à la ligne, tabulations) n'est
+  pas un STL binaire. Un vrai STL binaire donne des caractères de contrôle (compteur de triangles, zéros).
+- **V3 — « skipped » au premier relevé, plafond atteint** : pas un défaut. Une confirmation passe « skipped »
+  seulement si la commande a changé d'état (payée, annulée) ; ce contrôle précède celui du plafond, car ne
+  rien envoyer ne consomme rien. Preuve par essai : plafond de 2, 4 commandes, la 3e annulée → « skipped » au
+  relevé suivant, la 4e reste « pending ».
+- **Non vérifié** : vrai SMTP (codes réels), PostgreSQL, serveur réel.
+- **Reprise V1/V2 (revue Fable 5), remplace le premier point ci-dessus** : seul un destinataire refusé en 5xx
+  (`SMTPRecipientsRefused`) passe « failed ». Panne du serveur (connexion, délai, authentification 535,
+  expéditeur refusé, HELO, déconnexion, 421…) : relevé arrêté et journalisé, tout reste « pending », aucun
+  essai compté, plafond intact (`_server_down`). Autre échec propre à une confirmation (450, message refusé…) :
+  nouvel essai pas avant 5 min (`MAIL_RETRY_SPACING`), « failed » au 20e ou après 24 h. Élément illisible
+  (exception dans `compose` ou `event.order`) : « failed » journalisé, la file continue. V2 : tout blanc
+  Unicode (espace insécable, espace fine, saut de page) compte comme texte. **Piège** : le test
+  `test_les_confirmations_en_attente_partent_seules` échoue parfois (client0 envoyé deux fois, environ 1 fois
+  sur 4 seul, déjà avant cette reprise, essai fait sur 5d3372b) : cause non recherchée.
+
+## 4 octodecies. Cookie Secure par PUBLIC_URL, commandes facturées protégées (4 décembre 2026, même branche)
+
+Itération 7, décisions de Sami (« Oui, les deux »).
+
+- **X1** : `PUBLIC_URL` en `https://` → cookie de session admin « Secure » quelle que soit la requête, même sans
+  `TRUST_PROXY` (`admin.open_session`). Sinon inchangé. Si `PUBLIC_URL` est en https sans `TRUST_PROXY=1` : point
+  « https » de la liste de mise en ligne en échec (« proxy non déclaré ») et avertissement au démarrage
+  (`main.create_app`). **Contrepartie** : avec une adresse publique en https, une connexion admin en http simple ne
+  garde pas de session. Les tests relisent la session avec `client.base_url = "https://testserver"`.
+- **X2** : une commande avec numéro de facture ne se supprime pas. Voies de suppression trouvées : route
+  `DELETE /api/admin/orders/{id}` (qui sert aussi à l'effacement des données d'un client) → 409 « Commande
+  facturée : … sans trou. Vous pouvez l'annuler. », rien effacé ; purge des impayées (`orders._purgeable`) →
+  `invoice_number IS NULL` exigé (garde-fou : une facture n'est posée qu'au passage à « payée »). Aucune autre
+  suppression de commande dans `backend/app` (la suppression du catalogue ne touche pas les commandes).
+  Annuler une commande facturée reste possible et garde la facture.
+- **Non fait** : facture d'avoir ; sort d'une demande d'effacement d'un client facturé (anonymisation) ; front (le message du 409 n'a pas été vu dans l'interface).
+
+## 4 septdecies. File d'attente des confirmations retirée (4 décembre 2026, même branche)
+
+Itération 6 (règle W1, décision de Leslie). **Remplace U2 (4 quindecies) et toute la section 4 sexdecies pour
+les e-mails** : la file a produit un défaut grave à chaque version (adresse refusée en tête, file vidée par une
+panne, G3 adresse non ASCII sans SMTPUTF8 qui bloque tout, M4 double envoi). Ne pas la remettre.
+
+- **Un e-mail part tout de suite ou il est abandonné, jamais remis à plus tard** (`tracking.notify`, tâche de
+  fond après la validation). Plafond global atteint → confirmation « failed », avertissement au journal
+  (« plafond global … non envoyée »). Envoi refusé ou en erreur (toute exception : adresse refusée, non ASCII,
+  panne, 554…) → « failed » pour cet e-mail seul, erreur au journal ; rien d'autre n'est touché.
+- **Retirés** : `release_held`, `_refused`, `_server_down`, `_attempts`, `MAIL_RETRIES`, `MAIL_RETRY_SPACING`,
+  `MAIL_RETRY_AGE`, le fil « e-mails-en-attente » (relevé de 60 s), `app.state.release_mail`, l'état « pending »
+  écrit avec la commande, l'état « skipped ». Le test instable a disparu avec la file.
+- **Gardés** : gérant et paiement hors plafond, 20 commandes/h par IP, 5 confirmations/h par boîte (seulement
+  si les e-mails sont actifs), plafond de 100/h (`MAIL_LIMIT_PER_HOUR`), aucun texte libre d'un inconnu.
+- **M4** : `notify` ne fait rien si l'événement a déjà un état noté ; une confirmation ne part jamais deux fois.
+- **Bases existantes** : aucune colonne n'avait été ajoutée pour la file (`email_status` existait déjà). Des
+  événements restés « pending » ou « skipped » le restent : plus rien ne les lit ni ne les envoie. Le tableau
+  de bord du gérant les affiche « e-mail en cours » (libellé par défaut de `mailState`, front non modifié).
+- **Reprise (revue Fable 6)** : toute exception, composition du message comprise, donne « failed » journalisé ;
+  le plafond ne compte que les envois partis : une panne SMTP ne le consomme pas. Le paiement en ligne reçu hors
+  plafond est testé.
+- **Y1 (itération 8, remplace l'ancien `full` puis `allow`)** : jamais plus de `MAIL_LIMIT_PER_HOUR`
+  confirmations sur une heure glissante, en série comme en simultané. `RateLimiter.reserve` prend la place sous
+  le verrou AVANT l'envoi ; `release` la rend si l'e-mail n'est pas parti (composition, SMTP, base) ; le verrou
+  n'est pas tenu pendant l'envoi. Un e-mail parti garde sa place même si la base échoue ensuite. Avant : 12
+  partaient pour 3 en simultané, et 5 pour 3 « en série » avec le vrai serveur (la réponse part avant la tâche
+  d'envoi : des envois lents se chevauchent). Tests : `test_plafond_global.py` (fils réels, faux SMTP retenu).
+- **Pièges** : une confirmation refusée par le plafond est perdue (choix assumé) ; un arrêt du serveur entre la réponse et
+  la tâche de fond, ou un échec de `session.commit()` après un envoi réussi, laisse l'état vide (« e-mail en
+  cours ») : l'e-mail est parti ou non, sans renvoi, seul le journal le dit. Non vérifié : vrai SMTP, PostgreSQL.
+
 ## 4 decies. La pièce en 3D (1er décembre 2026, même branche, axe 9)
 
 Tout se passe dans le navigateur (`core/geometry.ts`, `core/viewer.ts`, page de devis) ; les prix

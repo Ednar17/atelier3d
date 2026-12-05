@@ -5,7 +5,7 @@ import secrets
 from dataclasses import asdict
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session
 
 from .catalog import Catalog
@@ -152,23 +152,50 @@ def upload_allowed(order: Order | None, token: str, now: float) -> bool:
             and hmac.compare_digest(order.upload_token, _digest(token)))
 
 
-def unpaid_to_purge(session: Session, before: datetime) -> list[Order]:
+# Une page de paiement ouverte protège la commande de la purge pendant 35 jours. Source Stripe
+# (docs.stripe.com/payments/sepa-debit, « Payment confirmation ») : la réussite ou l'échec d'un
+# prélèvement SEPA est notifié jusqu'à 14 jours ouvrés après la confirmation, soit ~20 jours
+# calendaires, plus 24 h de vie de la session Checkout ; 35 jours laissent une marge (jours fériés).
+# Au-delà, plus rien ne peut arriver par cette page ; un paiement qui arriverait quand même est
+# journalisé « à rembourser ».
+PAYMENT_HOLD_SECONDS = 35 * 86400
+
+
+def _purgeable(before: datetime, now: float):
+    return and_(Order.status == "pending_payment", Order.created_at < before, Order.note == "",
+                Order.invoice_number.is_(None),          # une commande facturée n'est jamais effacée
+                or_(Order.payment_ref == "", Order.payment_open_since < int(now) - PAYMENT_HOLD_SECONDS))
+
+
+def unpaid_to_purge(session: Session, before: datetime, now: float) -> list[Order]:
     """Commandes jamais payées, plus anciennes que `before`, auxquelles le gérant n'a pas touché (aucune
-    note) : elles ne servent qu'à occuper le disque. Celles qu'il a annotées restent, il les traite."""
-    return list(session.scalars(select(Order).where(Order.status == "pending_payment", Order.created_at < before,
-                                                    Order.note == "")))
+    note) : elles ne servent qu'à occuper le disque. Celles qu'il a annotées restent, il les traite.
+    Celles dont le client a ouvert une page de paiement depuis moins de PAYMENT_HOLD_SECONDS restent
+    aussi : l'argent peut encore arriver (paiement différé), il ne doit pas tomber sur une commande effacée."""
+    return list(session.scalars(select(Order).where(_purgeable(before, now))))
+
+
+def still_purgeable(session: Session, order: Order, before: datetime, now: float) -> bool:
+    """Recontrôle, au moment d'effacer, que la commande est toujours purgeable, en prenant le verrou
+    d'écriture sur sa ligne (UPDATE conditionnel) : une page de paiement ouverte depuis la sélection la
+    sauve, et une ouverture concurrente attend la fin de la purge (puis ne trouve plus la commande)."""
+    claimed = session.execute(update(Order).where(Order.id == order.id, _purgeable(before, now))
+                              .values(note=Order.note).execution_options(synchronize_session=False))
+    return claimed.rowcount == 1
 
 
 def payment_hold(order: Order, slicing: bool) -> str:
     """Raison de refuser le paiement en ligne pour l'instant ("" : rien ne s'y oppose).
 
     Le prix d'une pièce sur mesure est calculé d'après les mesures que le navigateur déclare : un
-    tricheur peut les fausser. Quand le tranchage est actif, on n'encaisse donc qu'une fois chaque pièce
-    tranchée par le serveur, et jamais une commande dont le prix ferme s'écarte de l'estimation : le
-    gérant la confirme d'abord avec le client."""
-    if order.price_to_confirm:
+    tricheur peut les fausser. On n'encaisse donc en ligne qu'une fois CHAQUE pièce tranchée par le
+    serveur, et jamais une commande dont le prix ferme s'écarte de l'estimation : le gérant la confirme
+    d'abord avec le client. Sans trancheur, aucune pièce ne peut être vérifiée : l'atelier confirme le
+    prix et le règlement se fait hors ligne. Les produits du catalogue ont un prix connu du serveur."""
+    unverified = not all(line.verified for line in order.lines if line.type == "print")
+    if order.price_to_confirm or (unverified and not slicing):
         return "L'atelier doit confirmer le prix de votre pièce : il vous contacte avant tout paiement."
-    if slicing and not all(line.verified for line in order.lines if line.type == "print"):
+    if unverified:
         return "Le prix de votre pièce est en cours de vérification : vous pourrez payer dans un instant, depuis votre page de suivi."
     return ""
 

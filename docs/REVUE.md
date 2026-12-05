@@ -57,7 +57,7 @@ marqués « (vérifié) » sur l'état réel du site.
 | 7 | E-mails (vérifié) | Variables `SMTP_*` et `PUBLIC_URL` dans `.env`. Aucun envoi réel vérifié. | Client |
 | 8 | Paiement en ligne (vérifié) | Clés Stripe dans `.env`, webhook à déclarer, paiement de test. Aucun paiement réel vérifié. | Client + développeur |
 | 9 | Accès à l'image | Dépôt privé : rendre le paquet public ou connecter le client au registre. | Propriétaire du dépôt |
-| 10 | Service de tranchage (facultatif) | Image à construire (version et empreinte de PrusaSlicer), valeurs de référence à enregistrer. | Développeur |
+| 10 | Service de tranchage (requis pour encaisser en ligne une pièce sur mesure) | Sans lui, une pièce sur mesure n'est jamais payable en ligne : l'atelier confirme le prix, règlement hors ligne. Image à construire (version et empreinte de PrusaSlicer), valeurs de référence à enregistrer. | Développeur |
 | 11 | Vitrine | Photos de vraies réalisations, présentation, coordonnées, délai de fabrication réaliste. | Client |
 | 11 bis | Calage sur la vraie imprimante | Dérouler `docs/FICHE-TEST-ATELIER.md` : quatre pièces imprimées, correction de la durée ajustée, orientation vérifiée. | Client (imprimeur) |
 | 12 | Vérification de bout en bout sur le serveur choisi | `npm run test:docker` (dont le test d'exploitation) et un essai réel en HTTPS : jamais lancés sur ce poste. | Développeur |

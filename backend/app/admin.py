@@ -14,11 +14,11 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from fastapi.responses import FileResponse
 from pydantic.alias_generators import to_camel
 from pydantic import Field, StrictBool, StrictInt, StrictStr, field_validator, model_validator
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from .account import AccountError, Credentials, change_credentials, check_login, current_credentials
-from .admin_auth import COOKIE, MIN_PASSWORD_LENGTH, issue_token, token_is_valid
+from .admin_auth import COOKIE, MIN_PASSWORD_LENGTH, AdminSessions
 from .catalog import CatalogCache
 from .checklist import checklist
 from .files import FileStore
@@ -26,7 +26,7 @@ from .slicing import orphan_gcode
 from .models import (Color, GalleryPhoto, Material, Order, OrderLine, PricingRules, PrinterSettings, Product, Quality,
                      ShopSettings, SiteContent)
 from .schemas import MAX_BED, MAX_QTY, OrderLineOut, Ref, _In, _Out
-from .security import RateLimiter, same_origin
+from .security import RateLimiter, client_address, same_origin
 from .settings import Settings
 from .tracking import STATUSES, TRANSITIONS, TransitionError, advance
 from .vitrine import CONTENT_KEYS, IMAGE_TYPES, MAX_IMAGE_BYTES, image_type
@@ -425,6 +425,7 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
                        mail_enabled: Callable[[], bool], payment_provider: Callable[[], str],
                        slicer_enabled: Callable[[], bool]) -> APIRouter:
     login_limit = RateLimiter(settings.admin_login_limit_per_minute, trust_proxy=settings.trust_proxy)
+    sessions = AdminSessions()           # clé tirée au hasard : un redémarrage ferme les sessions
 
     def credentials(session: Session = Depends(get_session)) -> Credentials:
         # Lus à chaque requête d'administration : un changement de compte vaut immédiatement.
@@ -435,7 +436,7 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
         return found
 
     def require_admin(request: Request, account: Credentials = Depends(credentials)) -> Credentials:
-        if not token_is_valid(request.cookies.get(COOKIE), account.password_hash):
+        if not sessions.is_valid(request.cookies.get(COOKIE), account.password_hash):
             raise HTTPException(401, "Connexion requise.")
         return account
 
@@ -454,23 +455,31 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
     # Une suppression n'a pas de corps JSON : session + contrôle de l'origine suffisent.
     deletes = [Depends(require_admin), Depends(same_origin)]
 
+    def secure_cookie(request: Request) -> bool:
+        return is_https(request) or settings.public_https
+
     def open_session(request: Request, response: Response, password_hash: str) -> None:
         lifetime = int(settings.admin_session_hours * 3600)
-        response.set_cookie(COOKIE, issue_token(password_hash, lifetime), max_age=lifetime, path="/api/admin",
-                            httponly=True, samesite="strict", secure=is_https(request))
+        response.set_cookie(COOKIE, sessions.issue(password_hash, lifetime), max_age=lifetime, path="/api/admin",
+                            httponly=True, samesite="strict",
+                            secure=secure_cookie(request))
 
     # ── Session ──
     @router.post("/login", status_code=204, dependencies=[Depends(login_limit), *write_guards])
     def login(body: LoginIn, request: Request, response: Response, account: Credentials = Depends(credentials)):
         if not check_login(account, body.username, body.password):
-            log.warning("administration : échec de connexion depuis %s", request.client.host if request.client else "inconnu")
+            peer = request.client.host if request.client else "inconnu"
+            client = client_address(request, settings.trust_proxy)      # celle que retient le limiteur
+            log.warning("administration : échec de connexion depuis %s", client if client == peer
+                        else f"{client} (par le proxy {peer})")
             raise HTTPException(401, "Identifiant ou mot de passe incorrect.")    # sans dire lequel
         open_session(request, response, account.password_hash)
         log.info("administration : connexion")
 
     @router.post("/logout", status_code=204, dependencies=[Depends(same_origin)])
-    def logout(response: Response):
-        response.delete_cookie(COOKIE, path="/api/admin", httponly=True, samesite="strict")
+    def logout(request: Request, response: Response, account: Credentials = Depends(credentials)):
+        sessions.revoke(request.cookies.get(COOKIE), account.password_hash)     # un jeton volé ne sert plus
+        response.delete_cookie(COOKIE, path="/api/admin", httponly=True, samesite="strict", secure=secure_cookie(request))
 
     @router.get("/session", response_model=AccountOut)
     def session_status(account: Credentials = Depends(require_admin)):
@@ -554,6 +563,14 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
         order = session.get(Order, order_id)
         if order is None:
             raise HTTPException(404, "Introuvable")
+        # Verrou d'écriture pris par un UPDATE conditionnel, évalué au moment même (quel que soit le niveau
+        # d'isolation) : une facture validée depuis la lecture fait échouer la suppression, et une facture
+        # en cours d'émission attend la fin de celle-ci. Refus : rien n'est effacé (commande, facture, fichiers).
+        claimed = session.execute(update(Order).where(Order.id == order_id, Order.invoice_number.is_(None))
+                                  .values(note=Order.note).execution_options(synchronize_session=False))
+        if claimed.rowcount != 1:
+            raise HTTPException(409, "Commande facturée : elle ne peut pas être supprimée, la suite des numéros "
+                                     "de facture doit rester sans trou. Vous pouvez l'annuler.")
         keys = [line.file_key for line in order.lines if line.file_key]
         gcodes = [line.gcode_key for line in order.lines if line.gcode_key]
         session.delete(order)
@@ -605,9 +622,12 @@ def build_admin_router(settings: Settings, get_session: Callable, catalog_cache:
     # ── Mise en ligne : liste de contrôle calculée ──
     @router.get("/checklist", response_model=list[CheckOut])
     def get_checklist(request: Request, account: Credentials = Depends(require_admin), session: Session = Depends(get_session)):
-        https = is_https(request) or settings.public_url.startswith("https://")
+        https = secure_cookie(request)
+        proxy_missing = settings.public_https and not settings.trust_proxy
         return [CheckOut(**vars(c)) for c in checklist(session, provisional=account.provisional, https=https,
-                                                        mail=mail_enabled(), payment=payment_provider())]
+                                                        proxy_missing=proxy_missing,
+                                                        mail=mail_enabled(), payment=payment_provider(),
+                                                        slicing=slicer_enabled())]
 
     # ── Vitrine : textes de l'atelier, réalisations ──
     def content_of(session: Session) -> dict[str, str]:

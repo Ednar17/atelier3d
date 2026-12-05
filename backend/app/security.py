@@ -1,5 +1,6 @@
 """Défenses transverses : en-têtes, taille des requêtes, débit, origine."""
 import re
+import threading
 import time
 from collections import defaultdict, deque
 
@@ -53,6 +54,10 @@ class SecurityHeadersMiddleware:
             return await self.app(scope, receive, send)
         path = scope["path"]
         https = self.trust_proxy and dict(scope["headers"]).get(b"x-forwarded-proto") == b"https"
+        if https:
+            # Derrière le proxy de confiance, l'application reprend elle-même le protocole qu'il annonce :
+            # uvicorn est lancé avec --no-proxy-headers et ne le fait plus (liens absolus en https).
+            scope = {**scope, "scheme": "https"}
 
         async def send_with_headers(message: Message):
             if message["type"] == "http.response.start":
@@ -121,6 +126,18 @@ class BodyLimitMiddleware:
         await send({"type": "http.response.body", "body": body})
 
 
+def client_address(request: Request, trust_proxy: bool) -> str:
+    """Adresse du client retenue par les limites (et le journal).
+    X-Forwarded-For n'est cru que derrière un proxy de confiance, sinon il est falsifiable.
+    On lit la DERNIÈRE adresse : c'est celle qu'a ajoutée notre proxy. Les précédentes
+    viennent du client lui-même, qui peut y écrire ce qu'il veut pour échapper à la limite."""
+    if trust_proxy:
+        forwarded = request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
+        if forwarded:
+            return forwarded
+    return request.client.host if request.client else "inconnu"
+
+
 class RateLimiter:
     """Fenêtre glissante par adresse, en mémoire.
 
@@ -131,29 +148,52 @@ class RateLimiter:
     def __init__(self, max_requests: int, window_seconds: float = 60, trust_proxy: bool = False):
         self.max_requests, self.window, self.trust_proxy = max_requests, window_seconds, trust_proxy
         self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self._lock = threading.Lock()
 
     def _client(self, request: Request) -> str:
-        # X-Forwarded-For n'est cru que derrière un proxy de confiance, sinon il est falsifiable.
-        # On lit la DERNIÈRE adresse : c'est celle qu'a ajoutée notre proxy. Les précédentes
-        # viennent du client lui-même, qui peut y écrire ce qu'il veut pour échapper à la limite.
-        if self.trust_proxy:
-            forwarded = request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
-            if forwarded:
-                return forwarded
-        return request.client.host if request.client else "inconnu"
+        return client_address(request, self.trust_proxy)
 
     def __call__(self, request: Request) -> None:
-        now = time.monotonic()
-        hits = self._hits[self._client(request)]
-        while hits and hits[0] <= now - self.window:
-            hits.popleft()
-        if len(hits) >= self.max_requests:
+        if not self.allow(self._client(request)):
             raise HTTPException(429, "Trop de requêtes, réessayez dans une minute.",
                                 headers={"Retry-After": str(int(self.window))})
-        hits.append(now)
-        if len(self._hits) > 10_000:  # borne mémoire : on oublie les adresses inactives
-            for key in [k for k, v in self._hits.items() if not v or v[-1] <= now - self.window]:
-                del self._hits[key]
+
+    def allow(self, key: str) -> bool:
+        """Compte un passage pour `key` (adresse, boîte e-mail…) ; faux si la limite est atteinte."""
+        return self.reserve(key) is not None
+
+    def release(self, key: str, slot: float) -> None:
+        """Rend une place prise par `reserve` (envoi en échec). Place déjà expirée ou oubliée : rien."""
+        with self._lock:
+            hits = self._hits.get(key, ())
+            if slot in hits:
+                hits.remove(slot)
+
+    def reserve(self, key: str) -> float | None:
+        """Prend une place pour `key`, sous le verrou ; None si la limite est atteinte. Le contrôle et le comptage
+        sont un seul geste : deux fils ne peuvent pas prendre la dernière place. Rendre la place : `release`."""
+        with self._lock:                 # appelé aussi depuis les tâches de fond (plusieurs fils)
+            now = time.monotonic()
+            hits = self._hits[key]
+            while hits and hits[0] <= now - self.window:
+                hits.popleft()
+            if len(hits) >= self.max_requests:
+                return None
+            hits.append(now)
+            if len(self._hits) > 10_000:  # borne mémoire : on oublie les clés inactives
+                for old in [k for k, v in self._hits.items() if not v or v[-1] <= now - self.window]:
+                    del self._hits[old]
+            return now
+
+
+def mailbox(email: str) -> str:
+    """Boîte de réception visée par une adresse : sans « +étiquette », ni points chez Gmail (mêmes
+    boîtes). Sert à compter les e-mails envoyés à une même personne."""
+    local, _, domain = email.strip().lower().rpartition("@")
+    local = local.split("+", 1)[0]
+    if domain in ("gmail.com", "googlemail.com"):
+        local, domain = local.replace(".", ""), "gmail.com"
+    return f"{local}@{domain}"
 
 
 def same_origin(request: Request) -> None:

@@ -1,5 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, effect, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Subject, catchError, debounceTime, map, of, switchMap } from 'rxjs';
 import { Address, Delivery, DeliveryMode, OrderCreated, OrderItem, OrderQuote } from '../core/models';
 import { ApiService } from './api.service';
@@ -115,6 +116,8 @@ export class CartService {
         switchMap(({ key, items, mode }) =>
           (items.length ? this.api.quoteOrder(items, mode).pipe(catchError((e) => of(this.fail(e)))) : of(null))
             .pipe(map((quote) => ({ key, quote })))),
+        // Aucun minuteur ne survit à l'application (en test, chaque essai la détruit).
+        takeUntilDestroyed(),
       )
       .subscribe((answer) => this.answer.set(answer));
 

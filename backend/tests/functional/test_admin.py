@@ -1,10 +1,9 @@
 """Administration : authentification, droits, modification des tarifs et du catalogue."""
-import time
 
 import pytest
 from sqlalchemy import event
 
-from app.admin_auth import COOKIE, hash_password, issue_token, token_is_valid, verify_password
+from app.admin_auth import COOKIE, AdminSessions, hash_password, verify_password
 from tests.conftest import CONTACT, make_client
 
 PASSWORD = "mot-de-passe-de-test-1234"       # valeur de test, jamais utilisée hors des tests
@@ -49,6 +48,8 @@ def test_empreinte_du_mot_de_passe():
 
 
 def test_jeton_de_session_signe_et_a_duree_limitee():
+    sessions = AdminSessions()
+    issue_token, token_is_valid = sessions.issue, sessions.is_valid
     token = issue_token(HASH, 3600, now=1000)
     assert token_is_valid(token, HASH, now=1000 + 3599)
     assert not token_is_valid(token, HASH, now=1000 + 3601)            # expiré
@@ -58,6 +59,13 @@ def test_jeton_de_session_signe_et_a_duree_limitee():
     for forged in (None, "", "a.b", "a.b.c", "1.2.3.4", "x" * 500):
         assert not token_is_valid(forged, HASH, now=1001)
     assert not token_is_valid(token, "", now=1001)
+    assert not AdminSessions().is_valid(token, HASH, now=1001)       # autre processus, autre clé
+    other = issue_token(HASH, 3600, now=1000)
+    sessions.revoke(token, HASH, now=1001)                           # déconnexion
+    sessions.revoke("x.y.z", HASH, now=1001)                         # jeton invalide : rien de retenu
+    assert not token_is_valid(token, HASH, now=1001) and token_is_valid(other, HASH, now=1001)
+    sessions.revoke(other, HASH, now=1000 + 3601)                    # expiré : l'aléa révoqué est oublié
+    assert sessions._revoked == {}
 
 
 # ── Accès ──────────────────────────────────────────────────────────────────
@@ -104,6 +112,21 @@ def test_cookie_secure_derriere_un_proxy_https():
     assert "Secure" in r.headers["set-cookie"]
 
 
+def test_cookie_secure_des_que_l_adresse_publique_est_en_https():
+    """Décision du 4/12 : PUBLIC_URL en https suffit, même si TRUST_PROXY est oublié et la requête en http.
+    Contrepartie : une connexion en http simple ne garde pas sa session (le navigateur ignore le cookie)."""
+    for public_url in ("https://atelier.example.fr", "https://atelier.example.fr/"):
+        client = admin_client(public_url=public_url)
+        r = client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD})
+        assert r.status_code == 204 and "Secure" in r.headers["set-cookie"]
+        assert client.get("/api/admin/session").status_code == 401         # contrepartie : en http, pas de session
+        client.base_url = "https://testserver"
+        assert client.get("/api/admin/session").json()["authenticated"] is True
+    for public_url in ("http://atelier.example.fr", ""):                       # sinon : comportement inchangé
+        r = admin_client(public_url=public_url).post("/api/admin/login", json={"username": "admin", "password": PASSWORD})
+        assert r.status_code == 204 and "Secure" not in r.headers["set-cookie"]
+
+
 def test_les_tentatives_de_connexion_sont_limitees():
     client = admin_client(admin_login_limit_per_minute=3)
     codes = [client.post("/api/admin/login", json={"username": "admin", "password": f"essai-numero-{i}"}).status_code for i in range(5)]
@@ -117,10 +140,42 @@ def test_deconnexion(admin):
     assert admin.get("/api/admin/state").status_code == 401
 
 
+def forged_from_hash(stored_hash: str) -> str:
+    """Jeton signé avec une clé déduite de la seule empreinte (ce que peut faire qui lit .env ou la base)."""
+    import hashlib
+    import hmac
+    key = hashlib.sha256(b"atelier3d-admin-session:" + stored_hash.encode()).digest()
+    payload = "9999999999." + "ab" * 16
+    return f"{payload}.{hmac.new(key, payload.encode(), hashlib.sha256).hexdigest()}"
+
+
+def test_l_empreinte_seule_ne_fabrique_pas_de_session(anonymous):
+    """Qui lit l'empreinte (.env, base, sauvegarde) ne peut pas fabriquer un jeton accepté."""
+    anonymous.cookies.set(COOKIE, forged_from_hash(HASH), path="/api/admin")
+    assert anonymous.get("/api/admin/session").status_code == 401
+
+
+def test_apres_deconnexion_l_ancien_jeton_est_refuse(admin):
+    """Un jeton volé avant la déconnexion ne rouvre pas la session."""
+    token = admin.cookies.get(COOKIE)
+    assert token and admin.get("/api/admin/session").status_code == 200
+    assert admin.post("/api/admin/logout", json={}).status_code == 204
+    admin.cookies.set(COOKIE, token, path="/api/admin")
+    assert admin.get("/api/admin/session").status_code == 401
+
+
+def test_un_redemarrage_ferme_les_sessions(admin):
+    """Coût du mécanisme : la clé des sessions ne vit qu'en mémoire, un redémarrage déconnecte le gérant."""
+    token = admin.cookies.get(COOKIE)
+    restarted = admin_client()
+    restarted.cookies.set(COOKIE, token, path="/api/admin")
+    assert restarted.get("/api/admin/session").status_code == 401
+
+
 def test_jeton_falsifie_ou_expire_refuse(anonymous):
     anonymous.cookies.set(COOKIE, "9999999999.abcd.0000", path="/api/admin")
     assert anonymous.get("/api/admin/state").status_code == 401
-    anonymous.cookies.set(COOKIE, issue_token(HASH, -10), path="/api/admin")
+    anonymous.cookies.set(COOKIE, AdminSessions().issue(HASH, -10), path="/api/admin")
     assert anonymous.get("/api/admin/state").status_code == 401
 
 
@@ -362,12 +417,20 @@ def test_une_panne_pendant_l_enregistrement_ne_laisse_rien(admin, monkeypatch):
     assert state["printer"]["timeFactor"] == 1.0
 
 
-def test_session_expiree_apres_la_duree_configuree():
-    client = admin_client(admin_session_hours=1 / 3600)             # une seconde
-    client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD})
-    assert client.get("/api/admin/session").status_code == 200
-    time.sleep(1.2)
-    assert client.get("/api/admin/session").status_code == 401
+def test_session_expiree_apres_la_duree_configuree(monkeypatch):
+    """Horloge du jeton fixée (aucune attente) : connexion à une fraction de seconde près de la seconde
+    suivante. La session vit au moins la durée configurée, et pas une seconde entière de plus."""
+    import types
+
+    import app.admin_auth
+
+    clock = [1_000_000.9]
+    monkeypatch.setattr(app.admin_auth, "time", types.SimpleNamespace(time=lambda: clock[0]))
+    client = admin_client(admin_session_hours=1)                     # une heure
+    assert client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD}).status_code == 204
+    for elapsed, code in ((0, 200), (3599.5, 200), (3600.95, 401)):
+        clock[0] = 1_000_000.9 + elapsed
+        assert client.get("/api/admin/session").status_code == code, elapsed
 
 
 # ── Commandes : coordonnées du client et droit à l'effacement ──────────────
@@ -396,6 +459,88 @@ def test_supprimer_une_commande_efface_aussi_ses_lignes_et_ses_coordonnees(admin
     assert admin.delete(f"/api/admin/orders/{ids[0]}").status_code == 404
     assert admin.delete("/api/admin/orders/pas-un-identifiant").status_code == 422
     assert admin.delete(f"/api/admin/orders/{ids[1]}", headers={"origin": "https://pirate.example"}).status_code == 403
+
+
+def test_une_commande_facturee_ne_se_supprime_pas(admin, product_item, print_item):
+    """La suite des numéros de facture reste sans trou : 409 avec la raison, rien n'est effacé ;
+    annuler reste possible et garde la facture. Une commande sans facture reste supprimable."""
+    from sqlalchemy.orm import Session
+
+    from app.models import Order
+
+    billed, free = (admin.post("/api/orders", json={"contact": CONTACT, "items": [product_item, print_item]}).json()
+                    for _ in range(2))
+    assert admin.put(f"/api/admin/orders/{billed['id']}/status", json={"status": "paid"}).status_code == 200
+    r = admin.delete(f"/api/admin/orders/{billed['id']}")
+    assert r.status_code == 409
+    reason = r.json()["error"]                                     # le message que l'administration affiche
+    assert "facture" in reason and "sans trou" in reason and "annuler" in reason
+    with Session(admin.app.state.engine) as s:
+        kept = s.get(Order, billed["id"])
+        assert kept is not None and kept.invoice_number == 1 and len(kept.lines) == 2 and kept.customer_email
+    assert admin.put(f"/api/admin/orders/{billed['id']}/status", json={"status": "cancelled"}).status_code == 200
+    assert admin.delete(f"/api/admin/orders/{billed['id']}").status_code == 409       # annulée : toujours facturée
+    assert admin.get(f"/api/track/{billed['trackingToken']}").json()["invoice"] is True
+    assert admin.delete(f"/api/admin/orders/{free['id']}").status_code == 204
+
+
+def test_facture_emise_pendant_la_suppression(admin, product_item, monkeypatch):
+    """Course : la facture est validée (autre transaction) entre la lecture de la commande et l'effacement.
+    L'effacement est conditionnel à l'absence de facture au moment même : 409, rien n'est effacé."""
+    from sqlalchemy.orm import Session
+
+    from app.models import Order
+
+    placed = admin.post("/api/orders", json={"contact": CONTACT, "items": [product_item]}).json()
+    real_get = Session.get
+    engine = admin.app.state.engine
+
+    def get_then_invoice(self, entity, ident, *args, **kwargs):
+        found = real_get(self, entity, ident, *args, **kwargs)
+        if entity is Order and ident == placed["id"]:
+            monkeypatch.setattr(Session, "get", real_get)
+            with Session(engine) as other:                      # le paiement arrive à cet instant
+                real_get(other, Order, ident).invoice_number = 42
+                other.commit()
+        return found
+
+    monkeypatch.setattr(Session, "get", get_then_invoice)
+    r = admin.delete(f"/api/admin/orders/{placed['id']}")
+    assert r.status_code == 409 and "sans trou" in r.json()["error"]
+    with Session(engine) as s:
+        assert s.get(Order, placed["id"]).invoice_number == 42
+
+
+def test_https_de_l_adresse_publique_insensible_a_la_casse_et_aux_espaces(caplog):
+    import logging
+
+    from app.settings import Settings
+    for url in ("HTTPS://atelier.example.fr", "  https://atelier.example.fr", "Https://atelier.example.fr"):
+        assert Settings(public_url=url).public_https is True
+        caplog.clear()
+        caplog.set_level(logging.WARNING, logger="atelier3d")
+        client = admin_client(public_url=url)
+        assert "TRUST_PROXY" in caplog.text
+        r = client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD})
+        assert "Secure" in r.headers["set-cookie"]
+        client.base_url = "https://testserver"
+        assert client.get("/api/admin/checklist").json()[1]["ok"] is False          # proxy non déclaré
+    for url in ("http://atelier.example.fr", "", " ftp://https://x"):
+        assert Settings(public_url=url).public_https is False
+
+
+def test_deconnexion_et_renouvellement_portent_secure():
+    client = admin_client(public_url="https://atelier.example.fr")
+    client.base_url = "https://testserver"
+    client.post("/api/admin/login", json={"username": "admin", "password": PASSWORD})
+    r = client.put("/api/admin/account", json={"currentPassword": PASSWORD, "username": "gerant",
+                                               "newPassword": "un-autre-mot-de-passe-5678"})
+    assert r.status_code == 200 and "Secure" in r.headers["set-cookie"]
+    r = client.post("/api/admin/logout", json={})
+    assert r.status_code == 204 and "Secure" in r.headers["set-cookie"] and 'Max-Age=0' in r.headers["set-cookie"]
+    plain = admin_client()
+    plain.post("/api/admin/login", json={"username": "admin", "password": PASSWORD})
+    assert "Secure" not in plain.post("/api/admin/logout", json={}).headers["set-cookie"]
 
 
 def test_supprimer_une_commande_exige_une_session(anonymous, product_item):
@@ -499,3 +644,19 @@ def TestClientOnSameApp(client):
     """Un second navigateur (cookies séparés) sur la même application."""
     from fastapi.testclient import TestClient
     return TestClient(client.app, raise_server_exceptions=False)
+
+
+def test_echec_de_connexion_journalise_l_adresse_retenue_par_le_limiteur(caplog):
+    """Derrière le proxy déclaré (TRUST_PROXY=1), le journal donne l'adresse du client, celle que retient
+    le limiteur (la dernière de X-Forwarded-For), et celle du proxy. Sans proxy déclaré, l'en-tête est ignoré."""
+    import logging
+
+    caplog.set_level(logging.WARNING, logger="atelier3d")
+    for trust, expected in ((True, "198.51.100.2 (par le proxy testclient)"), (False, "testclient")):
+        caplog.clear()
+        client = admin_client(trust_proxy=trust)
+        r = client.post("/api/admin/login", json={"username": "admin", "password": "faux"},
+                        headers={"x-forwarded-for": "203.0.113.9, 198.51.100.2"})
+        assert r.status_code == 401
+        failures = [m for m in caplog.messages if "échec de connexion" in m]
+        assert failures == [f"administration : échec de connexion depuis {expected}"], failures

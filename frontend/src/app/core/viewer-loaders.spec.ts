@@ -123,18 +123,16 @@ describe('lecture des fichiers client', () => {
   });
 
   it('abandonne un STEP qui ne répond pas au bout de deux minutes', async () => {
-    jasmine.clock().install();
-    try {
-      const pending = loadModelFile(file('x', 'bloque.step'));
-      const outcome = pending.then(() => 'lu', (e: Error) => e.message);
-      for (let i = 0; i < 20; i++) await Promise.resolve();   // laisse le fichier se lire et le worker démarrer
-      await new Promise<void>((resolve) => { const reader = new FileReader(); reader.onloadend = () => resolve(); reader.readAsArrayBuffer(new Blob(['x'])); });
-      for (let i = 0; i < 20; i++) await Promise.resolve();
-      jasmine.clock().tick(120_001);
-      expect(await outcome).toBe('Ce fichier est illisible ou endommagé.');
-    } finally {
-      jasmine.clock().uninstall();
-    }
+    // Seul le minuteur de deux minutes est intercepté. Une horloge simulée globale (jasmine.clock)
+    // fausserait aussi les minuteurs réels encore en vie, qui ne pourraient plus être arrêtés.
+    const realSetTimeout = window.setTimeout.bind(window);
+    let expire: (() => void) | undefined;
+    spyOn(window, 'setTimeout').and.callFake(((handler: () => void, ms?: number) =>
+      ms === 120_000 ? (expire = handler, 0) : realSetTimeout(handler, ms)) as unknown as typeof window.setTimeout);
+    const outcome = loadModelFile(file('x', 'bloque.step')).then(() => 'lu', (e: Error) => e.message);
+    for (let i = 0; i < 400 && !expire; i++) await new Promise((resolve) => realSetTimeout(resolve, 5));
+    expire!();
+    expect(await outcome).toBe('Ce fichier est illisible ou endommagé.');
   });
 
   it('fournit une pièce d’exemple exploitable', () => {
@@ -314,14 +312,20 @@ describe('visionneuse 3D', () => {
   });
 
   it('ne redessine pas dans un conteneur masqué et suit les redimensionnements', async () => {
-    const render = spyOn(viewer, 'render').and.callThrough();
+    const draw = spyOn(internals().renderer, 'render').and.callThrough();
     host.style.display = 'none';
     internals().resize();
-    expect(render).not.toHaveBeenCalled();
+    expect(draw).not.toHaveBeenCalled();
     host.style.display = '';
     host.style.width = '400px';
     await wait(500);                                  // ResizeObserver
-    expect(render).toHaveBeenCalled();
+    expect(draw).toHaveBeenCalled();
+    draw.calls.reset();
+    viewer.fit([20, 20, 20]);                         // rendu demandé pour la prochaine image…
+    internals().resize();                             // …mais setSize efface le canevas : dessin immédiat, sans clignotement
+    expect(draw).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    expect(draw).withContext('le rendu en attente est devenu inutile').toHaveBeenCalledTimes(1);
     expect(internals().camera.aspect).toBeCloseTo(400 / 240, 2);
   });
 
@@ -332,6 +336,32 @@ describe('visionneuse 3D', () => {
     expect(render).not.toHaveBeenCalled();            // rien ne change : aucun rendu
     viewer.fit([10, 10, 10]);
     expect(render).toHaveBeenCalled();
+  });
+
+  it('dessine une seule fois par image, même après plusieurs changements à la suite', async () => {
+    await wait(100);                                  // laisse passer le premier dimensionnement
+    const draw = spyOn(internals().renderer, 'render').and.callThrough();
+    viewer.setModel(cubePositions(40), new Uint8Array(12), LOOK);
+    viewer.setBedAlert(true);
+    viewer.setMeasure([]);
+    viewer.setSupports([0, 0, 0, 10], 2);
+    viewer.fit([40, 40, 40]);
+    expect(draw).withContext('rien de dessiné pendant les changements').not.toHaveBeenCalled();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    expect(draw).toHaveBeenCalledTimes(1);
+  });
+
+  it('n’essaie plus de dessiner une fois détruite', async () => {
+    const other = document.createElement('div');
+    other.style.cssText = 'width:100px;height:100px';
+    document.body.appendChild(other);
+    const second = new Viewer(other, [100, 100, 100]);
+    const draw = spyOn((second as unknown as { renderer: THREE.WebGLRenderer }).renderer, 'render');
+    second.fit([10, 10, 10]);                         // rendu demandé…
+    second.dispose();                                 // …puis visionneuse détruite avant l'image suivante
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    expect(draw).not.toHaveBeenCalled();
+    other.remove();
   });
 
   it('libère le canevas et la mémoire graphique à la destruction', () => {

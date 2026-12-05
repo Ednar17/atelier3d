@@ -43,8 +43,23 @@ def examples_left(session: Session) -> list[str]:
     return left
 
 
+def _slicing_check(payment: str, slicing: bool) -> Check:
+    # Sans trancheur, une pièce sur mesure n'est jamais payable en ligne (son prix n'est pas vérifié).
+    if slicing:
+        detail = "Trancheur configuré : pièces sur mesure payables en ligne après vérification de leur prix."
+    elif payment:
+        detail = ("Paiement en ligne actif sans trancheur : les pièces sur mesure ne sont pas payables en ligne, "
+                  "l'atelier confirme leur prix (SLICER_URL du fichier .env).")
+    else:
+        detail = ("Sans objet : paiement hors ligne, aucun prix n'est vérifié par le serveur ; l'atelier confirme "
+                  "le prix des pièces sur mesure avec le client.")
+    # Le libellé dit la règle tenue (rien n'est encaissé en ligne sur un prix non vérifié), pas « prix vérifié ».
+    return Check("tranchage", "Pièces sur mesure : rien d'encaissé en ligne sans prix vérifié par le trancheur",
+                 slicing or not payment, detail)
+
+
 def checklist(session: Session, *, provisional: bool, https: bool, mail: bool, payment: str,
-              now: datetime | None = None) -> list[Check]:
+              slicing: bool = False, now: datetime | None = None, proxy_missing: bool = False) -> list[Check]:
     now = now or datetime.now(UTC)
     texts = {row.key: row.value.strip() for row in session.scalars(select(SiteContent))}
     missing_pages = [label for key, label in (("legal_mentions", "mentions légales"), ("cgv", "CGV"),
@@ -63,8 +78,9 @@ def checklist(session: Session, *, provisional: bool, https: bool, mail: bool, p
     return [
         Check("identifiants", "Identifiants de départ remplacés", not provisional,
               "Onglet Compte." if provisional else "Identifiants personnels en place."),
-        Check("https", "Site servi en HTTPS", https,
-              "Connexion chiffrée." if https else "Indiquez votre nom de domaine au script d'installation (proxy HTTPS)."),
+        Check("https", "Site servi en HTTPS", https and not proxy_missing,
+              "Adresse publique en https mais proxy non déclaré : ajoutez TRUST_PROXY=1 au fichier .env." if proxy_missing
+              else "Connexion chiffrée." if https else "Indiquez votre nom de domaine au script d'installation (proxy HTTPS)."),
         Check("pages-legales", "Pages légales rédigées", not missing_pages,
               "À rédiger (onglet Vitrine) : " + ", ".join(missing_pages) + "." if missing_pages else "Les trois pages sont rédigées."),
         Check("vendeur", "Coordonnées du vendeur pour les factures", bool(shop.seller_name and shop.seller_siret),
@@ -75,4 +91,5 @@ def checklist(session: Session, *, provisional: bool, https: bool, mail: bool, p
         Check("e-mail", "Envoi d'e-mails configuré", mail, "Serveur SMTP en place." if mail else "Variables SMTP_* du fichier .env."),
         Check("paiement", "Paiement en ligne configuré", payment == "stripe",
               "Stripe configuré." if payment == "stripe" else "Clés STRIPE_* du fichier .env (sinon paiement hors ligne)."),
+        _slicing_check(payment, slicing),
     ]
