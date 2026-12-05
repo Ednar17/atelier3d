@@ -1,8 +1,7 @@
 # Pièces d'exemple très complexes (5/12)
 
-Ces fichiers servent à éprouver le configurateur : lecture, orientation, supports, parois fines et prix. Ils ne
-sont pas suivis par Git (environ 74 Mo) : ne pas les ajouter au dépôt. Pour les garder, on peut versionner
-le générateur à la place.
+Ces fichiers servent à éprouver le configurateur : lecture, orientation, supports, parois fines et prix. Ils pèsent
+environ 74 Mo : ne pas les brancher dans les tests Karma, et les tenir hors de l'image Docker.
 
 ## Les cinq pièces
 
