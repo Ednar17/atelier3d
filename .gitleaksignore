@@ -1,3 +1,5 @@
 # Faux positifs de Gitleaks, vérifiés à la main.
 # Nom d'une entrée du stockage du navigateur (« atelier3d.catalogue.v »), pas une clé d'API :
 89c3cf39dc18e836040b2ce3a61a53e8955d99e1:frontend/src/app/services/api.service.ts:generic-api-key:6
+# Mot de passe d'essai dans un test du backend (changement de mot de passe de l'administrateur), aucun compte réel :
+efe2980033f2149d1697f2e4f01da325af4fb33c:backend/tests/functional/test_admin.py:generic-api-key:537
