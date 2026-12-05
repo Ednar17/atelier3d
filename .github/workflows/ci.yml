@@ -170,7 +170,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }             # tout l'historique : un secret retiré reste dans Git
-      - run: docker run --rm -v "$PWD:/depot" zricethezav/gitleaks:latest detect --source /depot --redact --no-banner
+      - run: docker run --rm -v "$PWD:/depot" zricethezav/gitleaks:latest detect --source /depot --redact --verbose --no-banner
 
   # ── image ───────────────────────────────────────────────────────────────
   image:
