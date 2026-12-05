@@ -123,18 +123,16 @@ describe('lecture des fichiers client', () => {
   });
 
   it('abandonne un STEP qui ne répond pas au bout de deux minutes', async () => {
-    jasmine.clock().install();
-    try {
-      const pending = loadModelFile(file('x', 'bloque.step'));
-      const outcome = pending.then(() => 'lu', (e: Error) => e.message);
-      for (let i = 0; i < 20; i++) await Promise.resolve();   // laisse le fichier se lire et le worker démarrer
-      await new Promise<void>((resolve) => { const reader = new FileReader(); reader.onloadend = () => resolve(); reader.readAsArrayBuffer(new Blob(['x'])); });
-      for (let i = 0; i < 20; i++) await Promise.resolve();
-      jasmine.clock().tick(120_001);
-      expect(await outcome).toBe('Ce fichier est illisible ou endommagé.');
-    } finally {
-      jasmine.clock().uninstall();
-    }
+    // Seul le minuteur de deux minutes est intercepté. Une horloge simulée globale (jasmine.clock)
+    // fausserait aussi les minuteurs réels encore en vie, qui ne pourraient plus être arrêtés.
+    const realSetTimeout = window.setTimeout.bind(window);
+    let expire: (() => void) | undefined;
+    spyOn(window, 'setTimeout').and.callFake(((handler: () => void, ms?: number) =>
+      ms === 120_000 ? (expire = handler, 0) : realSetTimeout(handler, ms)) as unknown as typeof window.setTimeout);
+    const outcome = loadModelFile(file('x', 'bloque.step')).then(() => 'lu', (e: Error) => e.message);
+    for (let i = 0; i < 400 && !expire; i++) await new Promise((resolve) => realSetTimeout(resolve, 5));
+    expire!();
+    expect(await outcome).toBe('Ce fichier est illisible ou endommagé.');
   });
 
   it('fournit une pièce d’exemple exploitable', () => {
